@@ -25,7 +25,16 @@ jobs:
     env:
       TARGET: ${{ matrix.target }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Cache Cargo registry downloads
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+          key: cargo-registry-${{ matrix.target }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
       - name: Install pinned Rust and verify native toolchain
         shell: bash
         run: |
@@ -78,13 +87,25 @@ jobs:
           cargo metadata --locked --format-version 1
           cargo fmt --all -- --check
           cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
-          cargo check --workspace --locked
+          cargo check --workspace --all-targets --all-features --locked
           cargo test --workspace --all-targets --all-features --locked -- --list
           cargo test --workspace --all-targets --all-features --locked
           cargo run --locked --bin lanlink -- /help
           cargo run --locked --bin lanlink -- /version
           set +e
           cargo run --locked --bin lanlink -- /sendtext
+          rc=$?
+          set -e
+          test "$rc" -eq 2
+          cargo build --workspace --all-features --release --locked
+          release_bin=target/release/lanlink
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            release_bin="$release_bin.exe"
+          fi
+          "$release_bin" /help | grep -F 'Usage: lanlink'
+          "$release_bin" /version
+          set +e
+          "$release_bin" /sendtext
           rc=$?
           set -e
           test "$rc" -eq 2

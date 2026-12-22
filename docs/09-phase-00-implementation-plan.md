@@ -1,7 +1,7 @@
 # 09 · P00 工程基础建设实施计划 V0.1
 
 制定日期：2026-12-22
-状态：in-progress；P00.01–.04 在 Windows/Linux CI 环境验证通过；真实结果见各子任务证据。
+状态：in-progress；P00.01–.04 在 Windows/Linux CI 环境验证通过；P00.05 CI 工作流已验证，仓库级保护配置及红灯不可合并验证 blocked；真实结果见各子任务证据。
 前置：[项目目标](00-project-objectives.md)、[产品路线](01-product-roadmap.md)、[架构](03-architecture.md)、[验证规范](04-development-and-verification.md)。
 
 ## 1. 阶段目标
@@ -18,7 +18,7 @@
 | P00.02 | Cargo Workspace 与最小 CLI | .01 | workspace、core、CLI 骨架、Cargo.lock、目录/构建说明 | verified（Windows/Linux CI；实机 P00.07） |
 | P00.03 | 编码规范、静态检查与文件日志 | .02 | fmt、Clippy、错误/依赖规范、共享文件日志基础、检查命令；[工程规范与日志](11-engineering-logging.md) | verified（Windows/Linux CI；实机 P00.07） |
 | P00.04 | 自动化测试基础 | .02,.03 | core 单测、CLI 进程集成测试、合成数据/临时目录约定；[自动化测试规范](12-automated-testing.md) | verified（Windows/Linux CI；实机 P00.07） |
-| P00.05 | 多平台 CI 与合并门禁 | .03,.04 | PR/push 工作流、平台矩阵及检查、失败验证、仓库门禁配置记录 | planned |
+| P00.05 | 多平台 CI 与合并门禁 | .03,.04 | PR/push 工作流、平台矩阵及检查、失败验证、仓库门禁配置记录；[CI 与合并门禁](13-ci-quality-gate.md) | blocked（CI 已验证；仓库级保护待核实） |
 | P00.06 | 版本与构建产物追溯 | .05 | debug/release 构建产物、版本信息、构建清单/校验和、trial/release 发布约定 | planned |
 | P00.07 | P00 综合验收与 P01 交接 | .01–.06 | CI 证据、实机记录、能力矩阵、遗留项及 P01 边界 | planned |
 
@@ -125,6 +125,10 @@ P00.04 实施证据（2026-12-22）：[PR #6](https://github.com/valuetodays/lan
 
 验收：真实 PR CI 对应同一 head SHA，Windows/Linux 必需检查绿色；用临时未合并分支触发受控失败，确认不应被合并并恢复，提交证据；macOS 与仓库保护状态独立记录。
 
+P00.05 实施证据（2026-12-22）：[PR #7](https://github.com/valuetodays/lanlink/pull/7)；[CI #17](https://github.com/valuetodays/lanlink/actions/runs/51031287708) 在两端正常测试和 Release 构建运行后执行临时错误版本断言，退出 1；已恢复。[CI #18](https://github.com/valuetodays/lanlink/actions/runs/51031526202) 双平台成功（Windows 19/19，Ubuntu 20/20；Release 编译 3.99s/2.57s；workspace 检查 16s/9s），cache miss 仍构建并保存缓存。升级官方 checkout/cache v5 并固定实际运行 SHA。保留稳定 job 名 Toolchain (ubuntu-22.04) 与 Toolchain (windows-2022)，macOS 暂不纳入必需检查；未发布产物。最终 head 与 main CI 见 PR 记录。
+
+仓库设置：连接器无保护规则接口、gh 未登录、浏览器设置页未认证，无法验证实际规则，**P00.05 仍 blocked**。维护者核实并配置 main 必需 checks 后，另开非 draft PR 验证红灯实际不可合并；不得把 CI 失败等同仓库强制门禁。见 [CI 与合并门禁](13-ci-quality-gate.md)。P00.06 仍待 P00.05 验收。
+
 ### P00.06 版本与构建产物追溯
 
 工作：
@@ -158,4 +162,4 @@ P00.04 实施证据（2026-12-22）：[PR #6](https://github.com/valuetodays/lan
 
 不开发局域网设备发现、真正的消息/图片/文件收发、Daemon/IPC 服务、GUI、持久化、监控端点或自有协议。不要求基础网络实验先全部完成。不锁定未来的运行时、IPC 库或 GUI 框架。
 
-P00.01 证据：[基线说明](10-toolchain-baseline.md) 与 [CI #1](https://github.com/valuetodays/lanlink/actions/runs/51020517163)，两端编译执行探测成功。下一步：P00.05。实际执行后在本文件逐项更新状态、commit、CI/证据路径及未验证内容。
+P00.01 证据：[基线说明](10-toolchain-baseline.md) 与 [CI #1](https://github.com/valuetodays/lanlink/actions/runs/51020517163)，两端编译执行探测成功。下一步：补齐 P00.05 main 保护及实际阻止合并证据，随后 P00.06。实际执行后在本文件逐项更新状态、commit、CI/证据路径及未验证内容。
