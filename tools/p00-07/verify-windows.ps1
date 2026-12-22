@@ -28,11 +28,10 @@ try {
     $expectedPaths = @('BUILD-MANIFEST.txt','LICENSE','debug/build-info.txt','debug/lanlink.exe','release/build-info.txt','release/lanlink.exe')
     $seen = @()
     foreach ($line in (Get-Content -LiteralPath (Join-Path $root 'SHA256SUMS'))) {
-        Assert-Check ($line -cmatch '^([0-9a-f]{64})  ([A-Za-z0-9_./-]+)$') 'checksum line'
-        # PowerShell function scopes do not preserve automatic Matches reliably; parse after validation.
-        $parts = $line -split '  ', 2
-        $digest = $parts[0]
-        $path = $parts[1]
+        Assert-Check ($line -cmatch '^([0-9a-f]{64}) [ *]([A-Za-z0-9_./-]+)$') 'checksum line'
+        # GNU checksum format uses a space (text) or '*' (binary) marker.
+        $digest = $line.Substring(0, 64)
+        $path = $line.Substring(66)
         Assert-Check (($expectedPaths -ccontains $path) -and ($seen -cnotcontains $path)) 'checksum path'
         $seen += $path
         $actual = (Get-FileHash -LiteralPath (Join-Path $root $path) -Algorithm SHA256).Hash
