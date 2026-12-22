@@ -9,6 +9,18 @@ pub const PRODUCT_NAME: &str = "lanlink";
 /// Current development version inherited from the workspace.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
+pub const BUILD_COMMIT: &str = env!("LANLINK_BUILD_COMMIT");
+pub const BUILD_TAG: &str = env!("LANLINK_BUILD_TAG");
+pub const BUILD_TARGET: &str = env!("LANLINK_BUILD_TARGET");
+pub const BUILD_PROFILE: &str = env!("LANLINK_BUILD_PROFILE");
+
+/// Compile-time provenance; local builds may explicitly report unknown.
+pub fn build_info() -> String {
+    format!(
+        "product={PRODUCT_NAME}\nversion={VERSION}\ngit_commit={BUILD_COMMIT}\ngit_tag={BUILD_TAG}\ntarget={BUILD_TARGET}\nprofile={BUILD_PROFILE}"
+    )
+}
+
 /// Stable, single-line product and version identity.
 pub fn version_line() -> String {
     format!("{PRODUCT_NAME} {VERSION}")
@@ -17,6 +29,16 @@ pub fn version_line() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn build_info_has_fixed_fields() {
+        let info = build_info();
+        assert_eq!(info.lines().count(), 6);
+        assert!(info.contains(&format!("git_commit={BUILD_COMMIT}")));
+        assert!(info.contains(&format!("git_tag={BUILD_TAG}")));
+        assert!(info.contains(&format!("target={BUILD_TARGET}")));
+        assert!(info.contains(&format!("profile={BUILD_PROFILE}")));
+    }
 
     #[test]
     fn version_line_uses_workspace_version() {

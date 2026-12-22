@@ -213,8 +213,19 @@ impl Logger {
         let elapsed = event
             .elapsed
             .map_or_else(|| "-".to_owned(), |value| value.as_millis().to_string());
+        let build = if event.name == "started" {
+            format!(
+                " commit={} tag={} target={} profile={}",
+                crate::BUILD_COMMIT,
+                crate::BUILD_TAG,
+                crate::BUILD_TARGET,
+                crate::BUILD_PROFILE
+            )
+        } else {
+            String::new()
+        };
         let line = format!(
-            "{} {} [{}] role={} pid={} version={} event={} request_id={} result={} elapsed_ms={}\n",
+            "{} {} [{}] role={} pid={} version={} event={} request_id={} result={} elapsed_ms={}{}\n",
             timestamp,
             event.level.label(),
             event.component,
@@ -224,7 +235,8 @@ impl Logger {
             event.name,
             request,
             result,
-            elapsed
+            elapsed,
+            build
         );
         let len = line.len() as u64;
         if len > self.config.max_file_bytes {

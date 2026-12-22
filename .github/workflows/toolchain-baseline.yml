@@ -64,6 +64,8 @@ jobs:
           "$tmp/probe.exe" | grep -Fx 'lanlink-toolchain-ok'
       - name: Verify workspace and minimal CLI
         shell: bash
+        env:
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
           start=$(date +%s)
@@ -84,12 +86,16 @@ jobs:
           if [[ "$RUNNER_OS" == Windows ]]; then
             export LANLINK_LOG_DIR="$(cygpath -w "$LANLINK_LOG_DIR")"
           fi
+          export LANLINK_BUILD_COMMIT="$(git rev-parse HEAD)"
+          test "$LANLINK_BUILD_COMMIT" = "$GITHUB_SHA"
+          export LANLINK_BUILD_TAG=none
           cargo metadata --locked --format-version 1
           cargo fmt --all -- --check
           cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
           cargo check --workspace --all-targets --all-features --locked
           cargo test --workspace --all-targets --all-features --locked -- --list
           cargo test --workspace --all-targets --all-features --locked
+          cargo build --workspace --all-features --locked
           cargo run --locked --bin lanlink -- /help
           cargo run --locked --bin lanlink -- /version
           set +e
@@ -110,3 +116,85 @@ jobs:
           set -e
           test "$rc" -eq 2
           git diff --exit-code -- Cargo.lock
+          # Package the exact checked-out revision (PR CI uses a merge commit).
+          bin_name=lanlink
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            bin_name=lanlink.exe
+          fi
+          mkdir -p ci-artifacts/debug ci-artifacts/release
+          cp "target/debug/$bin_name" ci-artifacts/debug/
+          cp "target/release/$bin_name" ci-artifacts/release/
+          cp LICENSE ci-artifacts/
+          for profile in debug release; do
+            "ci-artifacts/$profile/$bin_name" /buildinfo > "ci-artifacts/$profile/build-info.txt"
+            grep -Fx "git_commit=$LANLINK_BUILD_COMMIT" "ci-artifacts/$profile/build-info.txt"
+            grep -Fx "git_tag=none" "ci-artifacts/$profile/build-info.txt"
+            grep -Fx "target=$TARGET" "ci-artifacts/$profile/build-info.txt"
+            grep -Fx "profile=$profile" "ci-artifacts/$profile/build-info.txt"
+          done
+          (
+            cd ci-artifacts
+            {
+              echo "git_commit=$LANLINK_BUILD_COMMIT"
+              echo "git_tag=none"
+              echo "event=$GITHUB_EVENT_NAME"
+              echo "pr_head_sha=${PR_HEAD_SHA:-none}"
+              echo "target=$TARGET"
+              echo "runner_os=$RUNNER_OS"
+              echo "run_id=$GITHUB_RUN_ID"
+              echo "run_attempt=$GITHUB_RUN_ATTEMPT"
+              echo "build_command_debug=cargo build --workspace --all-features --locked"
+              echo "build_command_release=cargo build --workspace --all-features --release --locked"
+              echo "debug_size_bytes=$(wc -c < "debug/$bin_name" | tr -d '[:space:]')"
+              echo "release_size_bytes=$(wc -c < "release/$bin_name" | tr -d '[:space:]')"
+              grep -Fx "version=$(sed -n 's/^version=//p' release/build-info.txt)" debug/build-info.txt
+              rustc -Vv
+              cargo -V
+            } > BUILD-MANIFEST.txt
+            sha256sum "debug/$bin_name" "release/$bin_name" debug/build-info.txt release/build-info.txt BUILD-MANIFEST.txt LICENSE > SHA256SUMS
+            sha256sum --check SHA256SUMS
+            cat BUILD-MANIFEST.txt SHA256SUMS
+          )
+      - name: Upload traceable CI binaries
+        id: upload
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: lanlink-${{ matrix.target }}-${{ github.sha }}-${{ github.run_attempt }}
+          path: ci-artifacts/
+          if-no-files-found: error
+          retention-days: 30
+      - name: Download uploaded artifact
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: lanlink-${{ matrix.target }}-${{ github.sha }}-${{ github.run_attempt }}
+          path: ci-download
+      - name: Verify downloaded artifact and execute Release binary
+        shell: bash
+        run: |
+          set -euo pipefail
+          start=$(date +%s)
+          finish() {
+            rc=$?
+            trap - EXIT
+            echo "[END] $(date -u +%FT%TZ) elapsed=$(( $(date +%s) - start ))s exit=$rc"
+            exit "$rc"
+          }
+          trap finish EXIT
+          echo "[START] $(date -u +%FT%TZ)"
+          export MSYS2_ARG_CONV_EXCL='*'
+          export LANLINK_LOG_LEVEL=OFF
+          cd ci-download
+          sha256sum --check SHA256SUMS
+          bin_name=lanlink
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            bin_name=lanlink.exe
+          else
+            chmod +x "release/$bin_name" "debug/$bin_name"
+          fi
+          "./release/$bin_name" /help | grep -F 'Usage: lanlink'
+          "./release/$bin_name" /version
+          "./release/$bin_name" /buildinfo > verified-build-info.txt
+          cmp verified-build-info.txt release/build-info.txt
+          grep -Fx "git_commit=$GITHUB_SHA" verified-build-info.txt
+          grep -Fx "target=$TARGET" verified-build-info.txt
+          grep -Fx "profile=release" verified-build-info.txt

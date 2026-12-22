@@ -12,6 +12,7 @@ fn help_aliases_are_equivalent() {
     assert!(text.contains("Usage: lanlink"));
     assert!(text.contains("/help"));
     assert!(text.contains("/version"));
+    assert!(text.contains("/buildinfo"));
     assert!(text.contains("not implemented yet"));
 
     for alias in ["help", "/help", "--help", "-h"] {
@@ -36,6 +37,31 @@ fn version_aliases_use_workspace_version() {
 }
 
 #[test]
+fn build_info_is_compile_time_provenance() {
+    let temp = Temp::new();
+    for alias in ["buildinfo", "/buildinfo", "--build-info"] {
+        let result = output(
+            isolated(&temp)
+                .env("LANLINK_BUILD_COMMIT", "runtime-not-build")
+                .env("LANLINK_BUILD_TAG", "runtime-not-tag")
+                .arg(alias),
+        );
+        assert!(result.status.success());
+        assert!(result.stderr.is_empty());
+        assert_eq!(
+            String::from_utf8(result.stdout).expect("UTF-8 build info"),
+            format!("{}\n", lanlink_core::build_info())
+        );
+    }
+    let logs = read_logs(&temp);
+    assert!(logs.contains(&format!("commit={}", lanlink_core::BUILD_COMMIT)));
+    assert!(logs.contains(&format!("tag={}", lanlink_core::BUILD_TAG)));
+    assert!(logs.contains(&format!("target={}", lanlink_core::BUILD_TARGET)));
+    assert!(logs.contains(&format!("profile={}", lanlink_core::BUILD_PROFILE)));
+    assert!(!logs.contains("runtime-not-build"));
+}
+
+#[test]
 fn unknown_command_fails_without_reflecting_input() {
     let output = invoke(&["invented-private-command"]);
     assert_eq!(output.status.code(), Some(2));
@@ -56,7 +82,7 @@ fn unimplemented_send_does_not_report_success() {
 
 #[test]
 fn extra_arguments_are_rejected() {
-    for command in ["/help", "/version"] {
+    for command in ["/help", "/version", "/buildinfo"] {
         let output = invoke(&[command, "unexpected"]);
         assert_eq!(output.status.code(), Some(2));
         assert!(output.stdout.is_empty());
