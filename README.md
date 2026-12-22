@@ -46,7 +46,7 @@ lanlink/
 
 ## 如何开始
 
-当前 P00.01：确认工具链和平台基线，按 [P00 实施计划](docs/09-phase-00-implementation-plan.md) 逐项执行。近期里程碑为 P05 完成 Windows 和 Linux 下 CLI 文字、图片、文件双向收发及目标飞秋互通；桌面界面随后实施。CLI 是正式产品，不是临时实验工具。
+P00.01 工具链已通过 CI 探测；下一步 P00.02：Cargo Workspace 与最小 CLI，按 [P00 实施计划](docs/09-phase-00-implementation-plan.md) 逐项执行。近期里程碑为 P05 完成 Windows 和 Linux 下 CLI 文字、图片、文件双向收发及目标飞秋互通；桌面界面随后实施。CLI 是正式产品，不是临时实验工具。
 
 ## License
 
