@@ -73,7 +73,7 @@ cargo test --workspace --all-targets --all-features --locked
 
 直接运行构建后的 lanlink 可使用 `/help` 或 `--help`、`/version` 或 `--version`。未知命令（含尚未实现的发送命令）返回退出码 2，错误信息写 stderr；成功返回 0。`0.1.0-dev` 为内部开发版本，非正式发布 tag。`/buildinfo` 查看编译时 commit、tag、target 与 profile；本地未注入元数据时明确显示 unknown。
 
-P00.01 工具链已通过 CI 探测；P00.02 的 Cargo Workspace 与最小 CLI 已通过双平台 CI；P00.03 文件日志和静态检查已通过双平台 CI；P00.04 自动化测试基础已通过双平台 CI；P00.05 双平台 Release CI 已通过，main Ruleset 与实际阻止合并已验证；P00.06 双平台归档上传、下载校验和构建追溯已验证；P00.07 三目标机实机验收已通过，详见 [验收证据](docs/15-phase-00-acceptance.md)。下一步 [P01.02](docs/16-phase-01-implementation-plan.md)。近期里程碑为 P05 完成 Windows 和 Linux 下 CLI 文字、图片、文件双向收发及目标飞秋互通；桌面界面随后实施。CLI 是正式产品，不是临时实验工具。
+P00.01 工具链已通过 CI 探测；P00.02 的 Cargo Workspace 与最小 CLI 已通过双平台 CI；P00.03 文件日志和静态检查已通过双平台 CI；P00.04 自动化测试基础已通过双平台 CI；P00.05 双平台 Release CI 已通过，main Ruleset 与实际阻止合并已验证；P00.06 双平台归档上传、下载校验和构建追溯已验证；P00.07 三目标机实机验收已通过，详见 [验收证据](docs/15-phase-00-acceptance.md)。下一步 [P01.03](docs/16-phase-01-implementation-plan.md)。近期里程碑为 P05 完成 Windows 和 Linux 下 CLI 文字、图片、文件双向收发及目标飞秋互通；桌面界面随后实施。CLI 是正式产品，不是临时实验工具。
 
 ## 文件日志
 
