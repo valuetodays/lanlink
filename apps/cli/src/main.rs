@@ -1,10 +1,12 @@
 //! Initial LanLink command-line entry point.
 #![forbid(unsafe_code)]
 
+use lanlink_core::logging::{Event, Level, LogConfig, Logger, Role};
 use std::env;
 use std::ffi::OsString;
 use std::io::{self, Write};
 use std::process::ExitCode;
+use std::time::Instant;
 
 const HELP: &str = "\
 Usage: lanlink [COMMAND]
@@ -58,15 +60,44 @@ fn run(args: &[OsString], out: &mut impl Write, err: &mut impl Write) -> io::Res
     }
 }
 
+fn cli_event(level: Level, name: &'static str, code: Option<u8>, start: Instant) -> Event {
+    Event {
+        level,
+        component: "cli",
+        name,
+        request_id: None,
+        result: code,
+        elapsed: Some(start.elapsed()),
+    }
+}
+
 fn main() -> ExitCode {
+    let start = Instant::now();
     let args: Vec<OsString> = env::args_os().skip(1).collect();
     let mut out = io::stdout().lock();
     let mut err = io::stderr().lock();
-    match run(&args, &mut out, &mut err) {
-        Ok(code) => ExitCode::from(code),
+    let logger = match LogConfig::from_env().and_then(|config| Logger::new(config, Role::Cli)) {
+        Ok(logger) => logger,
+        Err(_) => {
+            let _ = writeln!(err, "Error: unable to initialize file logging.");
+            return ExitCode::FAILURE;
+        }
+    };
+    if logger.record(cli_event(Level::Info, "started", None, start)).is_err() {
+        let _ = writeln!(err, "Error: unable to write diagnostic log.");
+        return ExitCode::FAILURE;
+    }
+    let (code, level, event) = match run(&args, &mut out, &mut err) {
+        Ok(0) => (0, Level::Info, "command_completed"),
+        Ok(code) => (code, Level::Warn, "command_rejected"),
         Err(_) => {
             let _ = writeln!(err, "Error: unable to write command output.");
-            ExitCode::FAILURE
+            (1, Level::Error, "output_failed")
         }
+    };
+    if logger.record(cli_event(level, event, Some(code), start)).is_err() {
+        let _ = writeln!(err, "Error: unable to write diagnostic log.");
+        return ExitCode::FAILURE;
     }
+    ExitCode::from(code)
 }
