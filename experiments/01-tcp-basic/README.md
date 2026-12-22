@@ -66,4 +66,4 @@ sudo tcpdump -i ens33 -nn -S -tttt -vv 'tcp port 9000'
 - [ ] 区分 TCP ACK、write_all 成功和应用处理确认。
 - [ ] 按 [模板](../TEMPLATE.md) 提交脱敏记录，更新 C01 实际验证状态与限制。
 
-下一实验 EXP-02 UDP；不要直接开始桌面开发。
+关联后续实验 EXP-02 UDP；按产品需求选择下一项，桌面框架实验可独立推进。

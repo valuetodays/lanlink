@@ -2,7 +2,7 @@
 
 本仓库兼顾产品、工程与网络学习。AI 代理应以可理解、可复现的增量交付为目标。
 
-1. 修改前阅读 README.md、docs/00-project-objectives.md、docs/04-development-and-verification.md、docs/07-capability-matrix.md 与当前实验 README。
+1. 修改前阅读 README.md、docs/00-project-objectives.md、docs/04-development-and-verification.md、docs/07-capability-matrix.md、docs/01-product-roadmap.md、docs/08-product-driven-research.md 与当前任务相关实验 README。
 2. 一次只完成用户指定实验或功能，先说明假设、涉及文件、验证方式，不提前生成后续功能，不自动引入 Tokio、Tauri 等依赖。
 3. 初期实验使用 Rust std::net 和标准库，展示关键 Socket 调用、数据流、异常、资源释放；不能隐藏学习所需的网络行为。
 4. 写测试、运行实际可执行的检查；未执行注明原因。不得捏造抓包、耗时、成功率、测试结果或将计划标为 verified。
@@ -13,4 +13,7 @@
 9. 保留既有 LICENSE、用户修改和不相关文件，不做无关重构。发现冲突或无法验证，应报告并停止相关操作。
 10. 优先提交可审查的小改动；描述已做事项、实际测试、尚未验证和下一步。
 
-当前下一步：先完成 EXP-00，然后按 experiments/01-tcp-basic/README.md 只实现第一个 TCP 实验。
+11. 产品功能与知识文档双路线并行；每个知识专题以 LanLink 的具体功能问题为研究背景，解释原理、实证与实现关联，并能独立阅读。缺少历史实验记录时标为未验证，不虚构证据。参照 docs/08-product-driven-research.md。
+12. UI 框架尚未选定；优先开发便利度，按实测性能决策，不强制自绘，也不使用默认系统外观作为设计目标。监控和 UI 不耦合业务核心。
+
+当前下一步：暂缓开发。用户恢复研发后，从飞秋协议兼容研究及最小互通能力开始；按需求选择实验，不必按 EXP 编号全量前置执行。
