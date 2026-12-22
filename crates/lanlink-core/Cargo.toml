@@ -1,0 +1,9 @@
+[package]
+name = "lanlink-core"
+description = "Shared, platform-neutral LanLink core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
