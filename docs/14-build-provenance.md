@@ -17,7 +17,7 @@ PR / main native Windows MSVC x64 与 Ubuntu GNU x64 均运行 locked debug 和 
 - SHA256SUMS：两个 binary、两个 build-info、manifest、LICENSE 的 SHA-256。
 - LICENSE。
 
-CI 上传后通过 GitHub 官方 download-artifact 下载并校验 SHA256SUMS，再执行下载的 Release /help、/version、/buildinfo，核对实际 commit、target、profile 和原 build-info 文件。upload v6/download v7 的 Node 24 实际 tag commit 已从官方仓库读取并固定；不依赖自建发布服务。
+CI 上传后通过 GitHub 官方 REST 按上传步骤返回的唯一 artifact ID 下载 ZIP（详见 [归档稳定性修复](13-ci-quality-gate.md#5-归档下载稳定性修复p0103a-后2026-12-22)）。先对照上传步骤的 ZIP SHA-256 摘要，严格限定 7 个归档文件，解压后将 BUILD-MANIFEST.txt 与 SHA256SUMS 和当次构建原件逐字节比较、核对 run ID/attempt，并执行 SHA256SUMS 校验，再执行下载的 Release /help、/version、/buildinfo，核对实际 commit、target、profile 和原 build-info 文件。upload v6 的 Node 24 实际 tag commit 已从官方仓库读取并固定；保留历史 download v7 验收证据，新方案不依赖自建发布服务或名称查询。官方 API：https://docs.github.com/en/rest/actions/artifacts#download-an-artifact 。
 
 ## 3. 开发者与实机验收
 

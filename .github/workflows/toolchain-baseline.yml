@@ -8,6 +8,7 @@ on:
 
 permissions:
   contents: read
+  actions: read # Exact current-run artifact download via the official REST API.
 
 jobs:
   baseline:
@@ -163,11 +164,17 @@ jobs:
           path: ci-artifacts/
           if-no-files-found: error
           retention-days: 30
+      - name: Verify artifact downloader regression cases
+        shell: bash
+        run: python -m unittest discover -s tools/ci -p 'test_download_artifact.py' -v
       - name: Download uploaded artifact
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
-        with:
-          name: lanlink-${{ matrix.target }}-${{ github.sha }}-${{ github.run_attempt }}
-          path: ci-download
+        timeout-minutes: 5
+        shell: bash
+        env:
+          ARTIFACT_ID: ${{ steps.upload.outputs.artifact-id }}
+          ARTIFACT_DIGEST: ${{ steps.upload.outputs.artifact-digest }}
+          GH_TOKEN: ${{ github.token }}
+        run: python tools/ci/download_artifact.py
       - name: Verify downloaded artifact and execute Release binary
         shell: bash
         run: |
@@ -184,6 +191,10 @@ jobs:
           export MSYS2_ARG_CONV_EXCL='*'
           export LANLINK_LOG_LEVEL=OFF
           cd ci-download
+          cmp BUILD-MANIFEST.txt ../ci-artifacts/BUILD-MANIFEST.txt
+          cmp SHA256SUMS ../ci-artifacts/SHA256SUMS
+          grep -Fx "run_id=$GITHUB_RUN_ID" BUILD-MANIFEST.txt
+          grep -Fx "run_attempt=$GITHUB_RUN_ATTEMPT" BUILD-MANIFEST.txt
           sha256sum --check SHA256SUMS
           bin_name=lanlink
           if [[ "$RUNNER_OS" == Windows ]]; then
