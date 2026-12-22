@@ -260,6 +260,12 @@ public static class LanLinkPipeProbe {
             RejectedFrame(name, sid, new byte[] {0, 1, 0, 1}, false);
             RejectedFrame(name, sid, new byte[] {0}, true);
             Console.WriteLine("[PASS] oversized and stalled frames rejected");
+            Request(name, sid, "st\\u0061tus", "\"ok\":true,\"result\":{\"state\":\"running\"}");
+            string valid = "{\"v\":1,\"kind\":\"request\",\"request_id\":\"r-1\",\"method\":\"status\",\"params\":{}}";
+            RejectedFrame(name, sid, Frame(valid.Replace("\"v\":1", "\"v\":1,\"\\u0076\":1")), false);
+            RejectedFrame(name, sid, Frame(valid.Replace("\"v\":1", "\"v\":2")), false);
+            RejectedFrame(name, sid, Frame(valid.Replace("\"params\":{}", "\"params\":[]")), false);
+            Console.WriteLine("[PASS] JSON escapes, duplicate fields, version and object shape");
             Request(name, sid, "unknown", "\"ok\":false,\"error\":{\"code\":\"UNKNOWN_METHOD\"}");
             Request(name, sid, "status", "\"ok\":true,\"result\":{\"state\":\"running\"}");
         }

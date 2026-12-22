@@ -4,7 +4,7 @@ A lightweight, decentralized LAN messenger and file transfer application built w
 
 一个轻量、去中心化、无需中心服务器的局域网即时通信与文件传输工具。同时也是 Rust 网络编程、计算机网络与可观测性的实践工程。
 
-> 当前状态：总体路线 V0.1 已确定；P00 工程基础建设已验收（Windows 10/11、Ubuntu Server x64）；P01.01 原生 IPC 选型与探针已通过；P01.02A 前台 Daemon 骨架已通过双平台 CI，P01.02B1 Linux 原生端点及真实进程验证通过 CI；B2 Windows 原生连接及实际进程验证通过 CI；B3 有界生命周期控制服务已通过双平台 CI，下一步 P01.03。尚未实现通信功能，性能目标待验证。
+> 当前状态：总体路线 V0.1 已确定；P00 工程基础建设已验收（Windows 10/11、Ubuntu Server x64）；P01.01 原生 IPC 选型与探针已通过；P01.02A 前台 Daemon 骨架已通过双平台 CI，P01.02B1 Linux 原生端点及真实进程验证通过 CI；B2 Windows 原生连接及实际进程验证通过 CI；B3 有界生命周期控制服务已通过双平台 CI，P01.03A 共享正式协议已通过双平台 CI，下一步 P01.03B。尚未实现通信功能，性能目标待验证。
 
 ## 三个目标
 
@@ -37,6 +37,7 @@ A lightweight, decentralized LAN messenger and file transfer application built w
 | [P01 实施计划](docs/16-phase-01-implementation-plan.md) | Daemon、IPC、CLI 基础任务及门槛 |
 | [P01.01 本机 IPC 选型与契约](docs/17-local-ipc-contract.md) | OS 原生 IPC、权限负例、协议与边界 |
 | [P01.02 Daemon 生命周期](docs/18-daemon-lifecycle.md) | 前台、所有权与验证边界 |
+| [P01.03 正式 IPC 与 CLI](docs/19-ipc-cli-lifecycle.md) | 共享 codec、客户端与命令验收 |
 | [实验总目录](experiments/README.md) | 实验编号、依赖、输出、验收 |
 | [第一个 TCP 实验](experiments/01-tcp-basic/README.md) | 从 Socket 到完整抓包分析 |
 | [实验记录模板](experiments/TEMPLATE.md) | 可复用报告格式 |
@@ -56,9 +57,9 @@ lanlink/
 └── experiments/           # 独立实验及验证记录
 ```
 
-## Daemon 开发预览（P01.02A）
+## Daemon 开发预览（P01.02B3 / P01.03A）
 
-`cargo run --locked --bin lanlink-daemon -- --foreground`：取得本用户独占所有权后输出 `READY` 并等待 Ctrl+C（Linux 也支持 SIGTERM）。暂不处理 IPC 请求、设备发现或消息，不支持 CLI start/status/stop。不是正式发布产物。
+`cargo run --locked --bin lanlink-daemon -- --foreground`：取得本用户独占所有权后输出 `READY` 并等待 Ctrl+C（Linux 也支持 SIGTERM）。支持经过 OS 权限校验的本机生命周期 status/stop 请求；暂不支持公开 CLI start/status/stop、设备发现或消息。不是正式发布产物。
 
 ## 如何开始
 
@@ -73,11 +74,11 @@ cargo test --workspace --all-targets --all-features --locked
 
 直接运行构建后的 lanlink 可使用 `/help` 或 `--help`、`/version` 或 `--version`。未知命令（含尚未实现的发送命令）返回退出码 2，错误信息写 stderr；成功返回 0。`0.1.0-dev` 为内部开发版本，非正式发布 tag。`/buildinfo` 查看编译时 commit、tag、target 与 profile；本地未注入元数据时明确显示 unknown。
 
-P00.01 工具链已通过 CI 探测；P00.02 的 Cargo Workspace 与最小 CLI 已通过双平台 CI；P00.03 文件日志和静态检查已通过双平台 CI；P00.04 自动化测试基础已通过双平台 CI；P00.05 双平台 Release CI 已通过，main Ruleset 与实际阻止合并已验证；P00.06 双平台归档上传、下载校验和构建追溯已验证；P00.07 三目标机实机验收已通过，详见 [验收证据](docs/15-phase-00-acceptance.md)。下一步 [P01.03](docs/16-phase-01-implementation-plan.md)。近期里程碑为 P05 完成 Windows 和 Linux 下 CLI 文字、图片、文件双向收发及目标飞秋互通；桌面界面随后实施。CLI 是正式产品，不是临时实验工具。
+P00.01 工具链已通过 CI 探测；P00.02 的 Cargo Workspace 与最小 CLI 已通过双平台 CI；P00.03 文件日志和静态检查已通过双平台 CI；P00.04 自动化测试基础已通过双平台 CI；P00.05 双平台 Release CI 已通过，main Ruleset 与实际阻止合并已验证；P00.06 双平台归档上传、下载校验和构建追溯已验证；P00.07 三目标机实机验收已通过，详见 [验收证据](docs/15-phase-00-acceptance.md)。下一步 [P01.03B](docs/16-phase-01-implementation-plan.md)。近期里程碑为 P05 完成 Windows 和 Linux 下 CLI 文字、图片、文件双向收发及目标飞秋互通；桌面界面随后实施。CLI 是正式产品，不是临时实验工具。
 
 ## 文件日志
 
-默认 INFO、按 UTC 日期/大小轮转、保留 14 天，每文件 10 MiB、同目录 200 MiB。使用 LANLINK_LOG_DIR、LANLINK_LOG_LEVEL 等配置；详情见 [工程规范与文件日志](docs/11-engineering-logging.md)。当前仅 CLI 接入，Daemon 与 Desktop 尚未实现。
+默认 INFO、按 UTC 日期/大小轮转、保留 14 天，每文件 10 MiB、同目录 200 MiB。使用 LANLINK_LOG_DIR、LANLINK_LOG_LEVEL 等配置；详情见 [工程规范与文件日志](docs/11-engineering-logging.md)。CLI 和 Daemon 已接入，Desktop 尚未实现。
 
 ## License
 
