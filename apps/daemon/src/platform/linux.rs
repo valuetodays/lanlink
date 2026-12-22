@@ -254,24 +254,26 @@ impl Instance {
     pub fn poll(&mut self) -> io::Result<()> {
         match self.accept() {
             Ok(Some(mut stream)) => {
-                let result = control::serve(|buffer, write, deadline| loop {
-                    if STOP.load(Ordering::Relaxed) {
-                        return Err(io::Error::from(io::ErrorKind::Interrupted));
-                    }
-                    if Instant::now() >= deadline {
-                        return Err(io::Error::from(io::ErrorKind::TimedOut));
-                    }
-                    let result = if write {
-                        stream.write(buffer)
-                    } else {
-                        stream.read(buffer)
-                    };
-                    match result {
-                        Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
-                            thread::sleep(Duration::from_millis(5));
+                let result = control::serve(|buffer, write, deadline| {
+                    loop {
+                        if STOP.load(Ordering::Relaxed) {
+                            return Err(io::Error::from(io::ErrorKind::Interrupted));
                         }
-                        Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
-                        other => return other,
+                        if Instant::now() >= deadline {
+                            return Err(io::Error::from(io::ErrorKind::TimedOut));
+                        }
+                        let result = if write {
+                            stream.write(buffer)
+                        } else {
+                            stream.read(buffer)
+                        };
+                        match result {
+                            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                                thread::sleep(Duration::from_millis(5));
+                            }
+                            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+                            other => return other,
+                        }
                     }
                 });
                 if matches!(result, Ok(true)) {
