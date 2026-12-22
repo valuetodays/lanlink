@@ -1,6 +1,6 @@
 # 18 · P01.02 Daemon 生命周期
 
-状态：P01.02A implemented + 双平台 CI verified；P01.02B1 implemented + CI verified（Linux 端点及实际进程验证）；B2 implemented（CI 待验证），B3 planned。
+状态：P01.02A implemented + 双平台 CI verified；P01.02B1 implemented + CI verified（Linux 端点及实际进程验证）；B2 implemented + Windows CI verified（原生连接与实际进程），B3 planned。
 
 ## .02A 范围
 
@@ -50,5 +50,17 @@ Linux：检查 XDG_RUNTIME_DIR 绝对路径、目录实际 UID/0700 和可信祖
 
 - 保留当前 SID 显式 owner、protected DACL exact-user allow、NETWORK deny、PIPE_REJECT_REMOTE_CLIENTS、FIRST_PIPE_INSTANCE；首个 pipe 句柄持续持有，跨连接不会释放所有权。使用 FILE_FLAG_OVERLAPPED 与独立 manual-reset event、stable heap OVERLAPPED，非阻塞 ConnectNamedPipe / GetOverlappedResult 轮询；处理连接先于 accept 及客户端提前关闭，当前不读取、不响应协议，只断开后继续接受。服务端边界由内核 DACL/remote reject 执行，不使用客户端自报 PID/用户名。
 - 请求取消时 CancelIoEx 后等待操作实际完成再释放 OVERLAPPED、event、pipe（Microsoft 文档明确取消不等于完成）；本机管道预期快速收敛，但不声称内核故障下硬截止。Rust fixture 使用实际同 SID client 最小权限与 SQOS Identification，在发送前 GetSecurityInfo 核对 owner，验证双向合成字节、owner 不符、空闲 accept 取消、read 超时及主动取消之后重用管道。客户端及 read/write wrapper 当前只在 fixture 编译，B3 将接入正式控制服务，不暴露临时命令；尚无阻塞写取消/跨 Windows 账户或远程实际负例证据。无新增 Cargo 依赖。
-- CI 增加 Windows Release 实际进程测试：启动、重复启动拒绝、restricted token 内核 DACL 拒绝、连续三个客户端连接并断开、强杀后重启。restricted token 不是实际另一用户；生产 binary 的正常 Ctrl+C 退出与正式 status/stop 留 B3/.05/.06。验证只在授权一次性 CI runner 执行；保留 P00/P01.01/B1 回归。当前本地无 Rust 工具链，CI 待执行。
+- CI 增加 Windows Release 实际进程测试：启动、重复启动拒绝、restricted token 内核 DACL 拒绝、连续三个客户端连接并断开、强杀后重启。restricted token 不是实际另一用户；生产 binary 的正常 Ctrl+C 退出与正式 status/stop 留 B3/.05/.06。验证只在授权一次性 CI runner 执行；保留 P00/P01.01/B1 回归。当前本地无 Rust 工具链，CI 证据如下。
 - 官方依据：[ConnectNamedPipe](https://learn.microsoft.com/windows/win32/api/namedpipeapi/nf-namedpipeapi-connectnamedpipe)、[CancelIoEx](https://learn.microsoft.com/windows/win32/api/ioapiset/nf-ioapiset-cancelioex)、[GetOverlappedResult](https://learn.microsoft.com/windows/win32/api/ioapiset/nf-ioapiset-getoverlappedresult)、[Named Pipe Security](https://learn.microsoft.com/windows/win32/ipc/named-pipe-security-and-access-rights)、[GetSecurityInfo](https://learn.microsoft.com/windows/win32/api/aclapi/nf-aclapi-getsecurityinfo)。
+
+### .02B2 CI 证据（2026-12-22）
+
+[PR #16](https://github.com/valuetodays/lanlink/pull/16) 代码及测试 head `01e9fea1ae7181cff449604f93679d007c60618f`。
+
+| 验证 | 实际结果 |
+| --- | --- |
+| Windows daemon 测试（[CI #46](https://github.com/valuetodays/lanlink/actions/runs/51069538396) attempt 1） | 6 passed / 0 failed，0.16s；原生双向交换、owner 不符拒绝、pending accept 取消、read 超时和主动取消后复用 |
+| Windows Server 2022 Release 真实进程（[CI #47](https://github.com/valuetodays/lanlink/actions/runs/51070122192)） | 13:32:25.788–13:32:26.638 UTC，脚本 elapsed=0.930s，exit=0；实际重复启动 exit=1，restricted token 拒绝，三次连续连接后断开（首次及重启后各三次），强制终止恢复 PASS |
+| Ubuntu 22.04 | CI #46 attempt 1 全套回归成功；CI #47 初次 job 在产物下载失败，不视为最终门禁成功 |
+
+CI #45 两平台 rustfmt 函数声明换行失败后修复；CI #46 attempt 1 Windows 产物下载失败，attempt 2 Windows 真实进程脚本退出码断言失败；改用 Diagnostics.Process.Start 持有实际子进程句柄、捕获 stdout/stderr 并保留严格断言，CI #47 Windows 实际报告 exit=1 与 ownership unavailable 并通过。最终精确 PR head 及 main CI 见 PR 验收评论。不将 fixture I/O 视作正式 CLI、完整协议、写阻塞取消或 Windows 实机验收。下一步 P01.02B3。
