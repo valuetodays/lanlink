@@ -29,6 +29,7 @@ A lightweight, decentralized LAN messenger and file transfer application built w
 | [双路线研发与知识索引](docs/08-product-driven-research.md) | 研究背景、知识体系、文档模板及恢复研发约定 |
 | [P00 详细实施计划](docs/09-phase-00-implementation-plan.md) | 工程基础建设任务、依赖与验收 |
 | [工具链与平台基线](docs/10-toolchain-baseline.md) | P00.01 选型、版本和验证记录 |
+| [工程规范与文件日志](docs/11-engineering-logging.md) | P00.03 配置、轮转、测试及约束 |
 | [实验总目录](experiments/README.md) | 实验编号、依赖、输出、验收 |
 | [第一个 TCP 实验](experiments/01-tcp-basic/README.md) | 从 Socket 到完整抓包分析 |
 | [实验记录模板](experiments/TEMPLATE.md) | 可复用报告格式 |
@@ -60,6 +61,10 @@ cargo test --workspace --locked
 直接运行构建后的 lanlink 可使用 `/help` 或 `--help`、`/version` 或 `--version`。未知命令（含尚未实现的发送命令）返回退出码 2，错误信息写 stderr；成功返回 0。`0.1.0-dev` 为内部开发版本，非正式发布 tag。
 
 P00.01 工具链已通过 CI 探测；P00.02 的 Cargo Workspace 与最小 CLI 已通过双平台 CI；下一步 P00.03：编码规范、静态检查与文件日志，按 [P00 实施计划](docs/09-phase-00-implementation-plan.md) 逐项执行。近期里程碑为 P05 完成 Windows 和 Linux 下 CLI 文字、图片、文件双向收发及目标飞秋互通；桌面界面随后实施。CLI 是正式产品，不是临时实验工具。
+
+## 文件日志
+
+默认 INFO、按 UTC 日期/大小轮转、保留 14 天，每文件 10 MiB、同目录 200 MiB。使用 LANLINK_LOG_DIR、LANLINK_LOG_LEVEL 等配置；详情见 [工程规范与文件日志](docs/11-engineering-logging.md)。当前仅 CLI 接入，Daemon 与 Desktop 尚未实现。
 
 ## License
 
