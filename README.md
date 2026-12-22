@@ -34,19 +34,32 @@ A lightweight, decentralized LAN messenger and file transfer application built w
 | [实验记录模板](experiments/TEMPLATE.md) | 可复用报告格式 |
 | [AI 协作规则](AGENTS.md) | 对 Codex 等开发代理的约束 |
 
-## 计划中的目录结构
+## 工程目录结构（逐阶段完善）
 
 ```text
 lanlink/
+├── Cargo.toml
+├── Cargo.lock
+├── rust-toolchain.toml
+├── crates/lanlink-core/   # 平台无关核心
+├── apps/cli/              # lanlink CLI
 ├── docs/                  # 目标、架构、流程、决策
-├── experiments/           # 独立实验及验证记录
-├── crates/                # 跨平台核心（P00 起按需建立）
-└── apps/                  # CLI、daemon、desktop（按阶段建立）
+└── experiments/           # 独立实验及验证记录
 ```
 
 ## 如何开始
 
-P00.01 工具链已通过 CI 探测；下一步 P00.02：Cargo Workspace 与最小 CLI，按 [P00 实施计划](docs/09-phase-00-implementation-plan.md) 逐项执行。近期里程碑为 P05 完成 Windows 和 Linux 下 CLI 文字、图片、文件双向收发及目标飞秋互通；桌面界面随后实施。CLI 是正式产品，不是临时实验工具。
+在仓库根目录，使用 P00.01 的固定工具链；最小 CLI 当前只提供帮助与版本信息，不具备通信能力。
+
+```bash
+cargo run --locked --bin lanlink -- /help
+cargo run --locked --bin lanlink -- /version
+cargo test --workspace --locked
+```
+
+直接运行构建后的 lanlink 可使用 `/help` 或 `--help`、`/version` 或 `--version`。未知命令（含尚未实现的发送命令）返回退出码 2，错误信息写 stderr；成功返回 0。`0.1.0-dev` 为内部开发版本，非正式发布 tag。
+
+P00.01 工具链已通过 CI 探测；P00.02：Cargo Workspace 与最小 CLI 已提交待验证，按 [P00 实施计划](docs/09-phase-00-implementation-plan.md) 逐项执行。近期里程碑为 P05 完成 Windows 和 Linux 下 CLI 文字、图片、文件双向收发及目标飞秋互通；桌面界面随后实施。CLI 是正式产品，不是临时实验工具。
 
 ## License
 
