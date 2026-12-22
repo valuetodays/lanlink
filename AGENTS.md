@@ -28,4 +28,4 @@
 
 19. 版本与产物追溯见 docs/14-build-provenance.md；保留 /version 单行契约，/buildinfo 记录编译时元数据，CI artifact 必须下载并校验后验收。不得将 PR 合成 merge SHA 或 PR 产物冒充 main 正式版本。
 
-当前下一步：P01.01 IPC 调研与契约（docs/16-phase-01-implementation-plan.md）。P00.01–.07 必需验收已通过，真实 Windows 10/11 和无图形界面 Ubuntu Server 实机证据见 docs/15-phase-00-acceptance.md；P01 仅本机 IPC 与合成事件，不提前实施网络功能。
+当前下一步：P01.02 Daemon 骨架与生命周期（docs/16-phase-01-implementation-plan.md）。P01.01 原生传输探针与 IPC 契约已验证（docs/17-local-ipc-contract.md），正式 Rust 适配器及完整权限验证未完成。P00.01–.07 必需验收已通过，真实 Windows 10/11 和无图形界面 Ubuntu Server 实机证据见 docs/15-phase-00-acceptance.md；P01 仅本机 IPC 与合成事件，不提前实施网络功能。

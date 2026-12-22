@@ -1,6 +1,6 @@
 # 17 · P01.01 本机 IPC 选型与契约 V0.1
 
-状态：in-progress（实验候选；完成双平台 CI 后记录证据）。基线为 P00 已通过的 main 8ca3688a463e7642f7f2caf2dfbafa063afb9688。P01 仅同机合成事件，不涉及真实 LAN、飞秋协议或 GUI。
+状态：verified（P01.01 原生 IPC 选型与探针，2026-12-22）；正式 Rust adapter、生命周期及完整权限验证仍待 P01.02–.06。基线为 P00 已通过的 main 8ca3688a463e7642f7f2caf2dfbafa063afb9688。P01 仅同机合成事件，不涉及真实 LAN、飞秋协议或 GUI。
 
 ## 1. 目标和取舍
 
@@ -68,4 +68,13 @@ powershell.exe -NoProfile -File .\tools\p01-01\verify-windows.ps1
 
 ## 6. 验收证据
 
-待 CI。C20/C21/C24 不因探针通过而标记产品能力 verified。
+[PR #13](https://github.com/valuetodays/lanlink/pull/13) head ec3cf1ba476d575203a1a7581d2cf23df97e0010，[CI #35](https://github.com/valuetodays/lanlink/actions/runs/51059655691) 两个必需 job 成功。Rust 1.100.1，Windows Server 2022（PowerShell 5.1 + C# Win32）、Ubuntu 22.04（Rust std）。实际证据：
+
+| 平台 | 检查结果 | UTC 开始 / 结束 | 脚本耗时 | exit |
+| --- | --- | --- | --- | --- |
+| Windows | exclusive first pipe；restricted token denied by native DACL；connected pipe owner matches current SID；native named pipe round trip | 12:40:18.7417430 / 12:40:19.8680271 | 1.132s | 0 |
+| Ubuntu | frame_and_bad_inputs 单测 1/1（多帧、空/超长/截断）；other UID denied by kernel；native Unix socket client/server；exclusive bind | 12:39:58 / 12:39:59 | 1s（整数秒） | 0 |
+
+[CI #34](https://github.com/valuetodays/lanlink/actions/runs/51059155192) attempt 1：Ubuntu 探针通过，Windows artifact 刚上传但下载查询未找到，Windows 探针未执行；attempt 2：下载通过，Windows duplicate first pipe 在最大实例数为 1 时返回 ERROR_PIPE_BUSY (231)，未执行后续断言。因此修正探针的 maxInstances=2，隔离实例容量与 FIRST_PIPE_INSTANCE 语义；#35 真实独占失败为 ACCESS_DENIED (5)，其余断言通过；未跳过任何失败门禁。耗时是探针整段执行，不能外推为 IPC 延迟/吞吐。
+
+P01.01 原生传输选型、契约、两种内核权限负例和最小往返已完成；Linux peer credentials、生产 Rust Windows 适配器、安全取消、真正不同 Windows 账户与跨机远程拒绝等按 .02/.05/.06 验证。C20/C21/C24 不因探针通过而标记产品能力 verified。不新增 Cargo 依赖；下一步 P01.02。最终 PR head 与合并后 CI 见 PR #13 验收评论。
