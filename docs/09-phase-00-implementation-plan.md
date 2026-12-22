@@ -1,7 +1,7 @@
 # 09 · P00 工程基础建设实施计划 V0.1
 
 制定日期：2026-12-22
-状态：in-progress；P00.01–.02 在 Windows/Linux CI 环境验证通过；真实结果见各子任务证据。
+状态：in-progress；P00.01–.03 在 Windows/Linux CI 环境验证通过；真实结果见各子任务证据。
 前置：[项目目标](00-project-objectives.md)、[产品路线](01-product-roadmap.md)、[架构](03-architecture.md)、[验证规范](04-development-and-verification.md)。
 
 ## 1. 阶段目标
@@ -16,7 +16,7 @@
 | --- | --- | --- | --- | --- |
 | P00.01 | 工具链与平台基线 | 无 | Rust 版本/edition/target 决策、安装/核验命令、平台矩阵、工具链配置；[基线说明](10-toolchain-baseline.md) | verified（CI 工具链探测；实机 P00.07） |
 | P00.02 | Cargo Workspace 与最小 CLI | .01 | workspace、core、CLI 骨架、Cargo.lock、目录/构建说明 | verified（Windows/Linux CI；实机 P00.07） |
-| P00.03 | 编码规范、静态检查与文件日志 | .02 | fmt、Clippy、错误/依赖规范、共享文件日志基础、检查命令 | planned |
+| P00.03 | 编码规范、静态检查与文件日志 | .02 | fmt、Clippy、错误/依赖规范、共享文件日志基础、检查命令；[工程规范与日志](11-engineering-logging.md) | verified（Windows/Linux CI；实机 P00.07） |
 | P00.04 | 自动化测试基础 | .02,.03 | core 单测、CLI 进程集成测试、合成数据/临时目录约定 | planned |
 | P00.05 | 多平台 CI 与合并门禁 | .03,.04 | PR/push 工作流、平台矩阵及检查、失败验证、仓库门禁配置记录 | planned |
 | P00.06 | 版本与构建产物追溯 | .05 | debug/release 构建产物、版本信息、构建清单/校验和、trial/release 发布约定 | planned |
@@ -86,6 +86,15 @@ cargo check --workspace --all-targets --locked
 ```
 文件日志验收：真实临时文件内容、等级过滤、滚动及总量边界、正常退出 flush、不可写目录错误均有测试证据；默认不记录消息正文、密钥、完整文件路径。记录开始/结束时刻和耗时（自动化脚本及实验），检查失败返回非零；如果提供跨平台脚本，必须实际验证各运行环境，不隐式修改源文件。
 
+P00.03 实施证据（2026-12-22）：PR #5 head 2671b17cc1bed320583fb45b2d60d079161c6842，[CI #8](https://github.com/valuetodays/lanlink/actions/runs/51025906507)。首次 [CI #7](https://github.com/valuetodays/lanlink/actions/runs/51025380278) Windows unused_mut、Ubuntu 轮转阈值测试失败；修复条件编译和确定性测试阈值，回填真实 Cargo.lock、恢复严格 locked/fmt 检查。未绕过失败。
+
+| Runner | Core 单测 | CLI 集成 | 未通过 | 开始/结束（UTC） | 耗时 |
+| --- | --- | --- | --- | --- | --- |
+| Windows Server 2022 | 9 | 7 | 0 | 09:46:55 → 09:47:06 | 11 s |
+| Ubuntu 22.04 | 9 | 8 | 0 | 09:46:45 → 09:46:52 | 7 s |
+
+验证：fmt、Clippy -D warnings、locked metadata/check/test、真实 CLI、退出码及 Cargo.lock 无变更；UTC 日志/flush、等级与 OFF、按大小及日期轮转、过期清理、跨角色配额、无关文件保护、锁争用超时、非法标签/错误路径/超长记录/初始化后写失败；CLI 6 进程并发实际写入并验证行数、stdout 与隐私隔离。仅验证本地文件诊断基础，C24 后续需接入 Daemon/Desktop。真实磁盘满、断电、性能实测与实机验收仍未执行。设计及命令详见 [工程规范与文件日志](11-engineering-logging.md)。
+
 ### P00.04 自动化测试基础
 
 工作：
@@ -140,4 +149,4 @@ cargo check --workspace --all-targets --locked
 
 不开发局域网设备发现、真正的消息/图片/文件收发、Daemon/IPC 服务、GUI、持久化、监控端点或自有协议。不要求基础网络实验先全部完成。不锁定未来的运行时、IPC 库或 GUI 框架。
 
-P00.01 证据：[基线说明](10-toolchain-baseline.md) 与 [CI #1](https://github.com/valuetodays/lanlink/actions/runs/51020517163)，两端编译执行探测成功。下一步：P00.03。实际执行后在本文件逐项更新状态、commit、CI/证据路径及未验证内容。
+P00.01 证据：[基线说明](10-toolchain-baseline.md) 与 [CI #1](https://github.com/valuetodays/lanlink/actions/runs/51020517163)，两端编译执行探测成功。下一步：P00.04。实际执行后在本文件逐项更新状态、commit、CI/证据路径及未验证内容。

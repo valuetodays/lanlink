@@ -60,6 +60,7 @@ jobs:
           finish() {
             rc=$?
             trap - EXIT
+            if [[ -n "${log_tmp:-}" ]]; then rm -rf -- "$log_tmp"; fi
             echo "[END] $(date -u +%FT%TZ) elapsed=$(( $(date +%s) - start ))s exit=$rc"
             exit "$rc"
           }
@@ -67,6 +68,12 @@ jobs:
           echo "[START] $(date -u +%FT%TZ)"
           # Prevent Git Bash from converting /help into a Windows path.
           export MSYS2_ARG_CONV_EXCL='*'
+          # Use an isolated location for the CLI smoke commands, not a real user log directory.
+          log_tmp=$(mktemp -d)
+          export LANLINK_LOG_DIR="$log_tmp"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            export LANLINK_LOG_DIR="$(cygpath -w "$LANLINK_LOG_DIR")"
+          fi
           cargo metadata --locked --format-version 1
           cargo fmt --all -- --check
           cargo clippy --workspace --all-targets --all-features --locked -- -D warnings

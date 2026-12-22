@@ -58,7 +58,7 @@ P00 建立最小 Cargo Workspace，先实现必要骨架，领域模块按阶段
 
 ## 文件日志（正式工程要求）
 
-参照 Logback 的使用体验，提供统一诊断日志接口和文件 appender，而不是各模块自行拼接文本。P00.03 选型并实现基础；P01/P06 将 Daemon/Desktop 接入。库及配置文件格式待选型确认。
+参照 Logback 的使用体验，提供统一诊断日志接口和文件 appender，而不是各模块自行拼接文本。P00.03 选型并实现基础；P01/P06 将 Daemon/Desktop 接入。P00.03 采用同步、显式 Result 的统一日志接口，time 处理 UTC 日历/格式，std 文件锁保护协作进程。详见 [工程规范与日志](11-engineering-logging.md)。
 
 - 默认开启本地 UTF-8 文件日志，默认 INFO；支持 TRACE、DEBUG、INFO、WARN、ERROR 和配置级别/路径，默认不记录聊天正文或文件内容。CLI 标准输出仅业务数据（含 JSON/JSONL），诊断输出可选 stderr，不混入机器接口。
 - 按进程角色隔离文件，避免多个进程写同一个滚动文件；短命 CLI 的并发写入方案在 P00.03 验证。平台用户数据路径候选：Windows %LOCALAPPDATA%/LanLink/logs，Linux ${XDG_STATE_HOME:-$HOME/.local/state}/lanlink/logs；支持显式目录覆盖，不使用当前工作目录作为默认。macOS 后续验证。
