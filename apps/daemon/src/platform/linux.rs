@@ -288,7 +288,9 @@ mod tests {
         let mut client = probe_connect(&path).unwrap();
         verify_peer(&client, effective_uid()).unwrap();
         assert_eq!(
-            verify_peer(&client, effective_uid() ^ 1).unwrap_err().kind(),
+            verify_peer(&client, effective_uid() ^ 1)
+                .unwrap_err()
+                .kind(),
             io::ErrorKind::PermissionDenied
         );
         let mut server = instance.accept().unwrap().unwrap();
