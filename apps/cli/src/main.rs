@@ -14,6 +14,7 @@ Usage: lanlink [COMMAND]
 Commands:
   help, /help, --help, -h        Show this help
   version, /version, --version, -V  Show the version
+  buildinfo, /buildinfo, --build-info  Show build provenance
 
 Network communication is not implemented yet.
 ";
@@ -22,6 +23,7 @@ Network communication is not implemented yet.
 enum Command {
     Help,
     Version,
+    BuildInfo,
 }
 
 fn parse(args: &[OsString]) -> Option<Command> {
@@ -30,6 +32,7 @@ fn parse(args: &[OsString]) -> Option<Command> {
         [arg] => match arg.to_str() {
             Some("help" | "/help" | "--help" | "-h") => Some(Command::Help),
             Some("version" | "/version" | "--version" | "-V") => Some(Command::Version),
+            Some("buildinfo" | "/buildinfo" | "--build-info") => Some(Command::BuildInfo),
             _ => None,
         },
         _ => None,
@@ -45,6 +48,11 @@ fn run(args: &[OsString], out: &mut impl Write, err: &mut impl Write) -> io::Res
         }
         Some(Command::Version) => {
             writeln!(out, "{}", lanlink_core::version_line())?;
+            out.flush()?;
+            Ok(0)
+        }
+        Some(Command::BuildInfo) => {
+            writeln!(out, "{}", lanlink_core::build_info())?;
             out.flush()?;
             Ok(0)
         }
@@ -120,6 +128,9 @@ mod tests {
         }
         for alias in ["version", "/version", "--version", "-V"] {
             assert_eq!(parse(&[alias.into()]), Some(Command::Version));
+        }
+        for alias in ["buildinfo", "/buildinfo", "--build-info"] {
+            assert_eq!(parse(&[alias.into()]), Some(Command::BuildInfo));
         }
         for invalid in ["", "HELP", "--unknown", "/sendtext"] {
             assert_eq!(parse(&[invalid.into()]), None);

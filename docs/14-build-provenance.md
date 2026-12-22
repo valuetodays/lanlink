@@ -1,0 +1,63 @@
+# 14 · 版本与构建产物追溯（P00.06）
+
+## 1. 版本契约
+
+Workspace package version 仍为 0.1.0-dev，不代表正式发布。保留稳定的 lanlink /version 单行产品与版本输出。新增 lanlink /buildinfo（buildinfo、--build-info 同义），按固定顺序输出 product/version/git_commit/git_tag/target/profile，每行 key=value。编译时写入而非读取运行时环境；Cargo build.rs 提供 TARGET、PROFILE，CI 验证实际 checkout HEAD == GITHUB_SHA 后注入完整 Git commit。未关联发布 tag 的 PR/main 构建标记 none；本地未提供构建元数据时为 unknown，不能冒充 CI 可追溯产物。不自动推断脏工作树或本地 tag。启动日志 event=started 增加 commit/tag/target/profile；不包含工作目录、环境凭据或内容。版本信息是可追溯标识，不是签名或防篡改证明。
+
+后续试用 tag：v-trial-YYYYMMDD-N（日期按 Asia/Shanghai，N 从 1 递增）；正式 tag：vMAJOR.MINOR.PATCH，SemVer，首版候选 v0.1.0；正式发布时 package version 与 tag 一致。未来 tag 工作流需校验 tag 格式和实际指向 commit 并注入 tag；P00.06 不创建 tag、不发布 Release、不承诺发布功能日期。
+
+## 2. 构建与归档
+
+PR / main native Windows MSVC x64 与 Ubuntu GNU x64 均运行 locked debug 和 release build，并测试实际 binary。沿用 P00.05 稳定必需 job 名及权限。PR checkout 的 GITHUB_SHA 是合成 merge commit，清单另记 PR head；只有 main push artifact 作为当前主线实机候选。名称 lanlink-<target>-<checkout SHA>-<run attempt>，保留 30 天（仓库上限约束），仅 Actions artifact，不是正式发行包。
+
+每个 native artifact 包含：
+
+- debug/lanlink[.exe] 和 release/lanlink[.exe]，各自 build-info.txt。
+- BUILD-MANIFEST.txt：实际 commit、tag、PR head、版本、target、runner、run ID/attempt、构建命令、文件字节大小、rustc -Vv 和 cargo -V。
+- SHA256SUMS：两个 binary、两个 build-info、manifest、LICENSE 的 SHA-256。
+- LICENSE。
+
+CI 上传后通过 GitHub 官方 download-artifact 下载并校验 SHA256SUMS，再执行下载的 Release /help、/version、/buildinfo，核对实际 commit、target、profile 和原 build-info 文件。upload v6/download v7 的 Node 24 实际 tag commit 已从官方仓库读取并固定；不依赖自建发布服务。
+
+## 3. 开发者与实机验收
+
+在 Actions 对应成功的 main run 底部 Artifacts 下载对应 target，解压到单独目录。Windows PowerShell（在解压根目录逐行执行）：
+
+```powershell
+Get-FileHash .\release\lanlink.exe -Algorithm SHA256
+Get-Content SHA256SUMS
+.\release\lanlink.exe /version
+.\release\lanlink.exe /buildinfo
+.\release\lanlink.exe /help
+```
+
+逐一比对 release/lanlink.exe 的摘要和清单；Ubuntu：
+
+```bash
+sha256sum --check SHA256SUMS
+chmod +x release/lanlink
+./release/lanlink /version
+./release/lanlink /buildinfo
+./release/lanlink /help
+```
+
+Actions ZIP 不保留 executable bit，Linux 需 chmod。测试机器不需要安装 Rust 才能执行现有 native binary，但依赖 OS/运行时兼容性；Windows 10/11、实际 Ubuntu 与无 Rust 实机验证属于 P00.07。尚无正式安装包、签名、macOS、网络功能或可重复字节构建承诺。仅从 GitHub 官方 CI 可信运行下载，SHA-256 用于完整性比对。
+
+## 4. 依据
+
+- https://doc.rust-lang.org/cargo/reference/build-scripts.html
+- https://docs.github.com/en/actions/tutorials/store-and-share-data
+- https://docs.github.com/en/actions/reference/workflows-and-actions/variables
+- https://github.com/actions/upload-artifact
+- https://github.com/actions/download-artifact
+
+## 5. 验收证据（2026-12-22）
+
+[PR #10](https://github.com/valuetodays/lanlink/pull/10) head 587fc65eeab54d4dfa242896c83ff654f8a2c469，[CI #25](https://github.com/valuetodays/lanlink/actions/runs/51037345851) 实际 checkout 4dd51b5b009d00f58bafb5f3ee42b1f61d4523ea（PR 合成 merge SHA），两平台 21/22 项测试通过；归档上传、下载、全部 6 个文件 SHA-256 校验、下载 Release /help /version /buildinfo 实际运行均成功，metadata 对应 checkout。Artifact REST 列表确认未过期，保留至 2027-01-21 UTC。
+
+| Runner | Debug bytes | Release bytes | ZIP bytes | Artifact ID | Workspace 检查 UTC/耗时 |
+| --- | ---: | ---: | ---: | --- | --- |
+| Windows Server 2022 | 369152 | 204800 | 272591 | 17538250954 | 10:44:58–10:45:15 / 17s |
+| Ubuntu 22.04 | 5931552 | 524456 | 1827280 | 17537663936 | 10:44:51–10:45:01 / 10s |
+
+以上为 PR 产物，不是正式发布或 main 候选；最终 head CI 与 main 产物 ID、校验结果记录在 PR #10 合并评论。Windows/Linux 实机（含无 Rust 环境）留 P00.07，不提前进行网络研发。

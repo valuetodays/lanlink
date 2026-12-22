@@ -13,7 +13,7 @@ macOS 不纳入本阶段必需矩阵，后续有明确支持范围再增设检�
 
 固定 Rust 1.100.1；安装并核对 toolchain/host、编译运行探测程序；locked metadata、fmt、Clippy 所有 warnings 为 error、all-targets/all-features locked check/test、debug CLI smoke、locked Release 编译、执行实际 Release binary 的 /help、/version、未实现命令退出 2，核对 Cargo.lock 未改变。每个 job 15 分钟上限；分别记录开始、结束、耗时、退出码。两个平台均执行，即使某端失败也保留另一端结果；不使用 continue-on-error。
 
-权限仅 contents: read，checkout 不持久化凭据，不使用 pull_request_target。官方 checkout/cache v5（Node.js 24）固定到 CI #18 实际下载的完整提交 SHA，升级须重新验证。缓存仅 Cargo registry index/cache 下载数据，key 包含 native target、rust-toolchain.toml 和 Cargo.lock 的 hash；无 fallback、不缓存 target、凭据或发布文件，cache miss 仍按 Cargo.lock 构建。Release 产物归档与校验和由 P00.06 完成，本阶段不发布。
+权限仅 contents: read，checkout 不持久化凭据，不使用 pull_request_target。官方 checkout/cache v5（Node.js 24）固定到 CI #18 实际下载的完整提交 SHA，升级须重新验证。缓存仅 Cargo registry index/cache 下载数据，key 包含 native target、rust-toolchain.toml 和 Cargo.lock 的 hash；无 fallback、不缓存 target、凭据或发布文件，cache miss 仍按 Cargo.lock 构建。P00.06 在同一必需 job 内增加归档上传、重新下载、SHA-256 和实际运行验证，详见 [构建追溯](14-build-provenance.md)；不发布正式 Release。
 
 ## 2. main 分支保护
 
