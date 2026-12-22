@@ -35,3 +35,7 @@
 | 已有 P00、P01.01/02 回归及 Cargo.lock | PASS | PASS |
 
 两个真实进程脚本均报告 JSON escapes, duplicate fields, version and object shape PASS，并真实 IPC stop/端点恢复 PASS。保留原有权限、重复启动、超界/停滞帧、未知方法、强杀恢复用例；单测还覆盖响应关联、互斥字段、64 KiB 分片及截断。旧 Daemon 专用解析测试迁移至 Core，故 Daemon 数量由 9 降为 8，并非删除该覆盖。初次 [CI #55](https://github.com/valuetodays/lanlink/actions/runs/51076860847) rustfmt 差异导致失败，修正后 #56 通过；锁文件通过 metadata --locked、locked Clippy/build/test 和工作区锁文件无更改检查。最终文档 head 与合并后 main CI 见 PR 验收评论。未验证生产客户端、CLI、用户实机或 LAN，下一步 P01.03B。
+
+### A 的 main 后续门禁
+
+P01.03A PR #18 双平台验收已通过并合并。旧 main CI #58 的 Windows 归档查询连续三次失败，见 [CI 修复记录](13-ci-quality-gate.md)；不将这些失败尝试标为通过。先完成 CI 稳定性修复且新 main 双平台全绿，再进入 P01.03B。此次不修改产品源代码。
