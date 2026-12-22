@@ -25,11 +25,11 @@ jobs:
     env:
       TARGET: ${{ matrix.target }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           persist-credentials: false
       - name: Cache Cargo registry downloads
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: |
             ~/.cargo/registry/index
@@ -109,6 +109,4 @@ jobs:
           rc=$?
           set -e
           test "$rc" -eq 2
-          echo "P00.05 controlled negative check: intentionally mismatching release version"
-          test "$("$release_bin" /version)" = "intentional P00.05 mismatch"
           git diff --exit-code -- Cargo.lock
