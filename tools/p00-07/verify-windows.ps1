@@ -48,21 +48,31 @@ try {
     $env:LANLINK_LOG_DIR = Join-Path $tmp 'logs'
     $env:LANLINK_LOG_LEVEL = 'INFO'
     function Invoke-Cli([int]$ExpectedExit, [string[]]$Arguments) {
-        $out = Join-Path $tmp 'stdout.txt'
-        $err = Join-Path $tmp 'stderr.txt'
-        $proc = Start-Process -FilePath $bin -ArgumentList $Arguments -PassThru -NoNewWindow -RedirectStandardOutput $out -RedirectStandardError $err
+        # Use an owned process handle, not Start-Process's potentially detached handle.
+        $info = New-Object Diagnostics.ProcessStartInfo
+        $info.FileName = $bin
+        $info.Arguments = $Arguments -join ' ' # All arguments in this smoke test are fixed, space-free tokens.
+        $info.UseShellExecute = $false
+        $info.RedirectStandardOutput = $true
+        $info.RedirectStandardError = $true
+        $info.CreateNoWindow = $true
+        $proc = New-Object Diagnostics.Process
+        $proc.StartInfo = $info
         try {
+            Assert-Check ($proc.Start()) 'start CLI'
+            $stdoutTask = $proc.StandardOutput.ReadToEndAsync()
+            $stderrTask = $proc.StandardError.ReadToEndAsync()
             if (-not $proc.WaitForExit(10000)) {
                 $proc.Kill()
                 $proc.WaitForExit()
                 throw 'CLI timeout'
             }
             Assert-Check ($proc.ExitCode -eq $ExpectedExit) "CLI exit $ExpectedExit (actual $($proc.ExitCode))"
+            $stdout = $stdoutTask.GetAwaiter().GetResult()
+            $stderr = $stderrTask.GetAwaiter().GetResult()
         } finally {
             $proc.Dispose()
         }
-        $stdout = [string](Get-Content -Raw -LiteralPath $out)
-        $stderr = [string](Get-Content -Raw -LiteralPath $err)
         if ($ExpectedExit -eq 0) {
             Assert-Check ($stderr.Length -eq 0) 'empty stderr'
         } else {
