@@ -52,3 +52,31 @@ jobs:
           printf '%s\n' 'fn main() { println!("lanlink-toolchain-ok"); }' > "$tmp/probe.rs"
           rustc --edition=2024 "$tmp/probe.rs" -o "$tmp/probe.exe"
           "$tmp/probe.exe" | grep -Fx 'lanlink-toolchain-ok'
+      - name: Verify workspace and minimal CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          start=$(date +%s)
+          finish() {
+            rc=$?
+            trap - EXIT
+            echo "[END] $(date -u +%FT%TZ) elapsed=$(( $(date +%s) - start ))s exit=$rc"
+            exit "$rc"
+          }
+          trap finish EXIT
+          echo "[START] $(date -u +%FT%TZ)"
+          # Prevent Git Bash from converting /help into a Windows path.
+          export MSYS2_ARG_CONV_EXCL='*'
+          cargo metadata --locked --format-version 1
+          cargo fmt --all -- --check
+          cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+          cargo check --workspace --locked
+          cargo test --workspace --all-targets --all-features --locked
+          cargo run --locked --bin lanlink -- /help
+          cargo run --locked --bin lanlink -- /version
+          set +e
+          cargo run --locked --bin lanlink -- /sendtext
+          rc=$?
+          set -e
+          test "$rc" -eq 2
+          git diff --exit-code -- Cargo.lock
