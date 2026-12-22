@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/lanlink-core", "apps/cli", "apps/daemon"]
+members = ["crates/lanlink-core", "crates/lanlink-ipc", "apps/cli", "apps/daemon"]
 resolver = "3"
 
 [workspace.package]
@@ -11,3 +11,4 @@ repository = "https://github.com/valuetodays/lanlink"
 
 [workspace.dependencies]
 lanlink-core = { path = "crates/lanlink-core" }
+lanlink-ipc = { path = "crates/lanlink-ipc" }

@@ -1,9 +1,11 @@
 use crate::{STOP, control};
+use lanlink_ipc::linux::{
+    denied, effective_uid, private_dir, probe_connect, runtime_path, socket_metadata,
+    validate_address, verify_peer,
+};
 use std::fs::{self, DirBuilder, File, OpenOptions, TryLockError};
 use std::io::{self, Read, Write};
-use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
-use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
@@ -11,11 +13,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 unsafe extern "C" {
-    fn geteuid() -> u32;
     fn signal(number: i32, handler: extern "C" fn(i32)) -> usize;
-    fn socket(domain: i32, kind: i32, protocol: i32) -> i32;
-    fn connect(fd: i32, address: *const UnixAddress, length: u32) -> i32;
-    fn getsockopt(fd: i32, level: i32, name: i32, value: *mut Peer, length: *mut u32) -> i32;
 }
 
 extern "C" fn stop_handler(_: i32) {
@@ -33,18 +31,6 @@ pub fn install_stop_handler() -> io::Result<()> {
     Ok(())
 }
 
-fn denied() -> io::Error {
-    io::Error::from(io::ErrorKind::PermissionDenied)
-}
-
-fn private_dir(path: &Path, uid: u32) -> io::Result<()> {
-    let metadata = fs::symlink_metadata(path)?;
-    if !metadata.is_dir() || metadata.uid() != uid || metadata.mode() & 0o7777 != 0o700 {
-        return Err(denied());
-    }
-    Ok(())
-}
-
 fn create_private(path: &Path, uid: u32) -> io::Result<()> {
     match DirBuilder::new().mode(0o700).create(path) {
         Ok(()) => {}
@@ -55,91 +41,9 @@ fn create_private(path: &Path, uid: u32) -> io::Result<()> {
 }
 
 fn runtime_dir(uid: u32) -> io::Result<PathBuf> {
-    // One location regardless of login session or process environment.
-    // /tmp must be root-owned and sticky; the child must be private.
-    let tmp = fs::symlink_metadata("/tmp")?;
-    if !tmp.is_dir() || tmp.uid() != 0 || tmp.mode() & 0o1000 == 0 {
-        return Err(denied());
-    }
-    let directory = PathBuf::from(format!("/tmp/lanlink-{uid}"));
+    let directory = runtime_path(uid)?;
     create_private(&directory, uid)?;
     Ok(directory)
-}
-
-// Linux x86_64 ABI (the supported target).
-#[repr(C)]
-struct UnixAddress {
-    family: u16,
-    path: [u8; 108],
-}
-
-#[repr(C)]
-struct Peer {
-    pid: i32,
-    uid: u32,
-    gid: u32,
-}
-
-fn effective_uid() -> u32 {
-    // SAFETY: geteuid has no arguments and returns the effective UID.
-    unsafe { geteuid() }
-}
-
-fn verify_peer(stream: &UnixStream, uid: u32) -> io::Result<()> {
-    let mut peer = Peer {
-        pid: 0,
-        uid: 0,
-        gid: 0,
-    };
-    let mut length = std::mem::size_of::<Peer>() as u32;
-    // SAFETY: initialized ucred buffer and size, valid connected fd;
-    // SOL_SOCKET=1, SO_PEERCRED=17 on Linux x86_64.
-    if unsafe { getsockopt(stream.as_raw_fd(), 1, 17, &mut peer, &mut length) } != 0 {
-        return Err(io::Error::last_os_error());
-    }
-    if length != std::mem::size_of::<Peer>() as u32 || peer.uid != uid {
-        return Err(denied());
-    }
-    Ok(())
-}
-
-fn address(path: &Path) -> io::Result<(UnixAddress, u32)> {
-    let bytes = path.as_os_str().as_bytes();
-    if bytes.is_empty() || bytes.len() >= 108 || bytes.contains(&0) {
-        return Err(io::Error::from(io::ErrorKind::InvalidInput));
-    }
-    let mut address = UnixAddress {
-        family: 1, // AF_UNIX
-        path: [0; 108],
-    };
-    address.path[..bytes.len()].copy_from_slice(bytes);
-    Ok((address, (2 + bytes.len() + 1) as u32))
-}
-
-// One nonblocking connect attempt. EAGAIN/other errors are never interpreted
-// as proof of a stale socket. A full backlog must not hang daemon startup.
-fn probe_connect(path: &Path) -> io::Result<UnixStream> {
-    let (address, length) = address(path)?;
-    // SAFETY: AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC.
-    let fd = unsafe { socket(1, 1 | 0x800 | 0x80000, 0) };
-    if fd < 0 {
-        return Err(io::Error::last_os_error());
-    }
-    // SAFETY: successful socket returns a uniquely owned fd.
-    let fd = unsafe { OwnedFd::from_raw_fd(fd) };
-    // SAFETY: initialized sockaddr_un of the supplied byte length; fd is live.
-    if unsafe { connect(fd.as_raw_fd(), &address, length) } != 0 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(UnixStream::from(fd))
-}
-
-fn socket_metadata(path: &Path, uid: u32) -> io::Result<fs::Metadata> {
-    let metadata = fs::symlink_metadata(path)?;
-    if !metadata.file_type().is_socket() || metadata.uid() != uid || metadata.nlink() != 1 {
-        return Err(denied());
-    }
-    Ok(metadata)
 }
 
 fn same_inode(first: &fs::Metadata, second: &fs::Metadata) -> bool {
@@ -221,7 +125,7 @@ impl Instance {
             Err(TryLockError::Error(error)) => return Err(error),
         }
         let path = directory.join(format!("{namespace}.sock"));
-        address(&path)?;
+        validate_address(&path)?;
         remove_stale(&path, uid)?;
         let listener = UnixListener::bind(&path)?;
         let socket_path = SocketPath {

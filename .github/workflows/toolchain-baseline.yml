@@ -247,3 +247,20 @@ jobs:
         run: |
           & .\tools\p01-02\verify-windows.ps1
           exit $LASTEXITCODE
+
+      - name: P01.03B1 Linux production IPC client
+        if: runner.os == 'Linux'
+        timeout-minutes: 2
+        shell: bash
+        run: |
+          set -euo pipefail
+          start=$(date +%s)
+          finish() {
+            rc=$?
+            trap - EXIT
+            echo "[END] $(date -u +%FT%TZ) elapsed=$(( $(date +%s) - start ))s exit=$rc"
+            exit "$rc"
+          }
+          trap finish EXIT
+          echo "[START] $(date -u +%FT%TZ)"
+          cargo test -p lanlink-daemon --release --locked --test ipc_client -- --ignored --nocapture
