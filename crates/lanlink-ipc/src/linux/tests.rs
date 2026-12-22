@@ -76,7 +76,9 @@ fn native_peer_is_checked_on_connected_socket() {
     let stream = fixture.connect().unwrap();
     verify_peer(&stream, effective_uid()).unwrap();
     assert_eq!(
-        verify_peer(&stream, effective_uid() ^ 1).unwrap_err().kind(),
+        verify_peer(&stream, effective_uid() ^ 1)
+            .unwrap_err()
+            .kind(),
         io::ErrorKind::PermissionDenied
     );
 }
@@ -89,13 +91,7 @@ fn response(payload: &[u8], method: Method) -> Result<State, ErrorCode> {
         .unwrap();
     server.write_all(payload).unwrap();
     let request = ipc::encode_request("r", method.as_str()).unwrap();
-    exchange(
-        client,
-        method,
-        "r",
-        &request,
-        Instant::now() + FRAME_BUDGET,
-    )
+    exchange(client, method, "r", &request, Instant::now() + FRAME_BUDGET)
 }
 
 #[test]
@@ -116,7 +112,8 @@ fn rejects_wrong_state_identifier_and_version_and_propagates_error() {
         response(&error, Method::Status),
         Err(ErrorCode::ResourceLimit)
     );
-    let version = br#"{"v":2,"kind":"response","request_id":"r","ok":true,"result":{"state":"running"}}"#;
+    let version =
+        br#"{"v":2,"kind":"response","request_id":"r","ok":true,"result":{"state":"running"}}"#;
     assert_eq!(
         response(version, Method::Status),
         Err(ErrorCode::UnsupportedVersion)
@@ -130,13 +127,7 @@ fn silent_peer_times_out_and_truncated_peer_is_invalid() {
     let request = ipc::encode_request("r", "status").unwrap();
     let start = Instant::now();
     assert_eq!(
-        exchange(
-            client,
-            Method::Status,
-            "r",
-            &request,
-            start + FRAME_BUDGET
-        ),
+        exchange(client, Method::Status, "r", &request, start + FRAME_BUDGET),
         Err(ErrorCode::Timeout)
     );
     assert!(start.elapsed() >= FRAME_BUDGET);

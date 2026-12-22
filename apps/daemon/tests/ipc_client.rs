@@ -60,5 +60,8 @@ fn production_client_and_daemon() {
         thread::sleep(Duration::from_millis(20));
     }
     assert_eq!(request(Method::Status, "after"), Err(ErrorCode::NotRunning));
-    println!("P01.03B1 production client PASS elapsed={:?}", start.elapsed());
+    println!(
+        "P01.03B1 production client PASS elapsed={:?}",
+        start.elapsed()
+    );
 }
