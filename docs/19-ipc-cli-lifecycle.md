@@ -1,6 +1,6 @@
 # 19 · P01.03 正式 IPC 与 CLI 生命周期
 
-状态：P01.03A、B1、B2、C1 代码已通过双平台 CI；下一步 C2。基线 main `ab14b6df932d5d787bd4b2b54f920c854c548462`（P01.02 双平台 CI #54 成功）。仅本机 IPC；不实现 LAN 消息、订阅、GUI 或系统服务安装。
+状态：P01.03A、B1、B2、C1、C2 代码已通过双平台 CI；下一步 P01.04。基线 main `ab14b6df932d5d787bd4b2b54f920c854c548462`（P01.02 双平台 CI #54 成功）。仅本机 IPC；不实现 LAN 消息、订阅、GUI 或系统服务安装。
 
 ## 分步实施
 
@@ -126,3 +126,24 @@ C 分为 C1 status/stop 与 C2 start/后台进程启动、重复启动、就绪�
 | fmt、Clippy、locked 构建/测试、产物下载校验、P00/P01.01/.02/.03B | PASS | PASS |
 
 两次独立前台 daemon 由 fixture 启动，CLI 实际 status/stop 文本与 JSON、无服务返回 3、错误参数拒绝、停止收敛、真实子进程 exit=0、日志 started/stopped 与隐私断言均通过。初次 [CI #70](https://github.com/valuetodays/lanlink/actions/runs/51101242082) 因 Rustfmt 一处 match arm 格式失败，修正后 #71 success，没有跳过门禁。脚本耗时不是性能指标；仍未实测用户机器、后台 start、跨账户权限全矩阵或 LAN。最终文档 head 与独立 main CI 见 PR #22 评论。下一步 C2。
+
+
+## C2：CLI start（CI verified）
+
+- `lanlink start` / `lanlink /start`，可附单个 `--json`；严格解析，与 C1 共用退出码和输出格式。初始 authenticated status 若已 running，幂等返回 running（0），不启动另一个进程；仅 NOT_RUNNING 允许启动，其他明确错误拒绝。Linux 及 Windows 只执行当前 CLI 可执行文件同目录固定名称的 daemon，缺失立即 INTERNAL，不搜索 PATH/cwd，不用 shell，不新增依赖或安装系统服务。
+- Linux daemon 内部 --background 调用 setsid 建立无控制终端的新会话，stdin/stdout/stderr 接空设备，保留 SIGTERM 与 IPC stop。Windows 使用 CreateProcessW（明确 application path、DETACHED_PROCESS、bInheritHandles=FALSE、不设置 STARTF_USESTDHANDLES），不继承控制台和捕获管道；安全包装只拥有本次创建的进程及线程 handle，立即释放线程 handle。背景模式不输出 READY、不安装 Windows 控制台 handler；前台模式及 READY 行不变。
+- 启动前 status 使用现有 3s/5s 预算；spawn 成功后最多 10s 单调就绪预算，每次 status 最多 500ms、间隔 50ms。只有经验证的 running 响应意味着就绪；进程提前退出仍短暂等待可能的竞争赢家，到期且子进程退出返回 INTERNAL，否则 TIMEOUT。失败尽力清理本次直接创建的子进程，Windows 用 owned handle、Linux 用 Child，不搜索 PID 或强杀其他实例；成功释放句柄，不关闭 Daemon。成功仅表示观察到同用户服务 running，不保证并发 stop 之后仍运行。保留文件日志配置、环境及 cwd；不记录参数、完整路径、SID 或 UID。
+- 依据 [setsid(2)](https://man7.org/linux/man-pages/man2/setsid.2.html)、[Microsoft Process Creation Flags](https://learn.microsoft.com/en-us/windows/win32/procthread/process-creation-flags)、[Create processes / handle inheritance](https://learn.microsoft.com/en-us/windows/win32/procthread/creating-processes)。不保证注销、重启、登录会话管理器或 Windows Job Object 终止后的存活，不做 breakaway 或提权。
+- 验证：仅独立 CI 用户在 `cargo build --workspace --release --locked` 后执行 `python tools/p01-03/verify-cli-start.py`。覆盖缺失 sibling/拒绝 PATH 与 cwd 回退、退出但未就绪的真实子进程、非法参数、正常启动及 CLI 退出后独立 status、重复/并发 start、单一 started 事件、正常 stop/日志/恢复与隐私。另有单测拒绝非 NOT_RUNNING 的启动、Windows native struct ABI 大小与路径约束。既有 C1 真正前台子进程退出及全部工作区回归保留。当前 CI artifact 仅包含 CLI；完整 CLI/Daemon 双产物归档留 P01.05，目标用户 Windows 10/11 与 Ubuntu Server 实机留 P01.06。
+
+### C2 验收证据（2026-12-23 CST）
+
+[PR #23](https://github.com/valuetodays/lanlink/pull/23) 代码 head `1d0289349b6e012a3011c61ee5d2ea68a8f252ed`，[CI #79](https://github.com/valuetodays/lanlink/actions/runs/51106645476) 两平台 required job success：
+
+| 检查 | Ubuntu 22.04 | Windows Server 2022 |
+| --- | --- | --- |
+| 实际 Release CLI/Daemon C2 | PASS，10.668s，exit=0 | PASS，10.985s，exit=0 |
+| UTC 起止（12-22） | 16:15:59.516636–16:16:10.184702 | 16:16:17.158273–16:16:28.141626 |
+| fmt、严格 Clippy、locked 构建与测试、归档及既有回归 | PASS | PASS |
+
+#74 fmt 失败；#75 Linux 完整通过（C2 10.664s），Windows 后台测试 2 分钟超时，runner 清理发现遗留 daemon。考虑 Windows 继承句柄导致捕获管道无法 EOF 的可能性，采用上述 native 无继承启动；#77 fmt、#78 未使用导入门禁失败，修正后 #79 双平台通过。未人为跳过失败。专项耗时包含故意提前退出且等待 10s 的负例，不代表正常启动性能。最终文档 head 与独立 main CI 见 PR #23 评论。下一步 P01.04 合成事件 listen/receive。
