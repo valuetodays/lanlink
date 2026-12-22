@@ -27,14 +27,14 @@
 
 | ID | 能力 / 验证目标 | 证据要求 | 阶段 | 状态 |
 | --- | --- | --- | --- | --- |
-| C19 | 跨平台工程基线 | Windows/Linux CI、版本、格式/Clippy/测试/构建与产物检查 | P00 | planned |
+| C19 | 跨平台工程基线 | Windows/Linux CI、版本、格式/Clippy/测试/构建与产物检查 | P00 | in-progress |
 | C20 | Daemon 与本机 IPC 生命周期 | 启停、重复启动、权限边界、异常、退出与资源释放 | P01 | planned |
 | C21 | CLI 正式接口 | help/version/status、文本及 JSON/JSONL 输出、退出码、事件订阅与超时；发送命令随 F01–F03 开发 | P01–P05 | planned |
 | C22 | Windows ↔ Linux 文本/图片/文件 | 两端版本、双向正常/失败用例、实际内容和完整性证据 | P03–P05 | planned |
 | C23 | CLI ↔ GUI 共用常驻服务 | GUI 与 CLI 同时接入、不抢占端口、关闭客户端不停止服务 | P06 | planned |
 | C24 | 统一文件日志 | 实际日志、等级过滤、滚动/保留上限、异常、隐私、CLI stdout 隔离 | P00.03/P01/P06 | planned |
 
-P00 下一步：按 [详细实施计划](09-phase-00-implementation-plan.md) 从 P00.01 开始。P00 文档规划不是工程基线验证；产品阶段状态见 [路线](01-product-roadmap.md)。
+P00.01 工具链探测已通过 [CI #1](https://github.com/valuetodays/lanlink/actions/runs/51020517163)（[证据](10-toolchain-baseline.md)），C19 尚待完成 workspace、质量门禁、产物和实机等验证；下一步 P00.02，按 [详细实施计划](09-phase-00-implementation-plan.md) 推进。产品阶段状态见 [路线](01-product-roadmap.md)。
 
 原性能阈值作为初始参考，最终预算结合框架开发便利度与实测结果确定；尚未冻结。
 
