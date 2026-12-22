@@ -28,4 +28,4 @@
 
 19. 版本与产物追溯见 docs/14-build-provenance.md；保留 /version 单行契约，/buildinfo 记录编译时元数据，CI artifact 必须下载并校验后验收。不得将 PR 合成 merge SHA 或 PR 产物冒充 main 正式版本。
 
-当前下一步：P00.07 综合验收及 P01 交接；P00.01–.06 的 Windows/Linux 工具链探测、workspace、最小 CLI 和文件日志 CI 已通过，实机在 P00.07 验收；不提前实施网络功能。
+当前下一步：P01.01 IPC 调研与契约（docs/16-phase-01-implementation-plan.md）。P00.01–.07 必需验收已通过，真实 Windows 10/11 和无图形界面 Ubuntu Server 实机证据见 docs/15-phase-00-acceptance.md；P01 仅本机 IPC 与合成事件，不提前实施网络功能。

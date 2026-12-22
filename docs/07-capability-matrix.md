@@ -1,6 +1,6 @@
 # 07 · 能力与进度看板
 
-2026-12-22 V0.1 路线 P00–P08 更新：所有运行能力均为 planned，尚无代码、抓包或测试证据。文档存在不表示实验已经通过。
+2026-12-22 V0.1 路线 P00–P08 更新：网络、通信及桌面能力仍为 planned；工程基线 C19 已 verified。文档存在不表示实验已经通过。
 
 | ID | 能力 / 验证目标 | 证据要求 | 实验 | 状态 |
 | --- | --- | --- | --- | --- |
@@ -27,14 +27,14 @@
 
 | ID | 能力 / 验证目标 | 证据要求 | 阶段 | 状态 |
 | --- | --- | --- | --- | --- |
-| C19 | 跨平台工程基线 | Windows/Linux CI、版本、格式/Clippy/测试/构建与产物检查 | P00 | in-progress |
+| C19 | 跨平台工程基线 | Windows/Linux CI、版本、格式/Clippy/测试/构建与产物检查 | P00 | verified（CI + Windows 10/11、Ubuntu 实机） |
 | C20 | Daemon 与本机 IPC 生命周期 | 启停、重复启动、权限边界、异常、退出与资源释放 | P01 | planned |
 | C21 | CLI 正式接口 | help/version/status、文本及 JSON/JSONL 输出、退出码、事件订阅与超时；发送命令随 F01–F03 开发 | P01–P05 | planned |
 | C22 | Windows ↔ Linux 文本/图片/文件 | 两端版本、双向正常/失败用例、实际内容和完整性证据 | P03–P05 | planned |
 | C23 | CLI ↔ GUI 共用常驻服务 | GUI 与 CLI 同时接入、不抢占端口、关闭客户端不停止服务 | P06 | planned |
-| C24 | 统一文件日志 | 实际日志、等级过滤、滚动/保留上限、异常、隐私、CLI stdout 隔离 | P00.03/P01/P06 | in-progress（CLI 与核心 CI 通过；Daemon/Desktop 待接入） |
+| C24 | 统一文件日志 | 实际日志、等级过滤、滚动/保留上限、异常、隐私、CLI stdout 隔离 | P00.03/P01/P06 | in-progress（CLI 与核心 CI 及实机 smoke 通过；Daemon/Desktop 待接入） |
 
-P00.01 工具链探测已通过 [CI #1](https://github.com/valuetodays/lanlink/actions/runs/51020517163)（[证据](10-toolchain-baseline.md)），C19 尚待完成 workspace、质量门禁、产物和实机等验证；P00.02 workspace 与最小 CLI 已通过 [CI #4](https://github.com/valuetodays/lanlink/actions/runs/51023188420)，尚不代表完整 C21 CLI 接收/发送功能通过；P00.03 文件日志核心与 CLI 已通过 [CI #8](https://github.com/valuetodays/lanlink/actions/runs/51025906507)，[规范与限制](11-engineering-logging.md)；P00.04 测试基础已通过 [CI #13](https://github.com/valuetodays/lanlink/actions/runs/51027690653)，受控失败断言见 [CI #12](https://github.com/valuetodays/lanlink/actions/runs/51027460452)；P00.05 双平台 Release CI 已通过 [CI #18](https://github.com/valuetodays/lanlink/actions/runs/51031526202)，仓库级保护与红灯不可合并已通过 [CI #22](https://github.com/valuetodays/lanlink/actions/runs/51036233807) / PR #8 blocked 状态验证（[门禁规范](13-ci-quality-gate.md)）；P00.06 双平台 Debug/Release 归档、下载 SHA-256 和实际执行已通过 [CI #25](https://github.com/valuetodays/lanlink/actions/runs/51037345851)（[产物规范](14-build-provenance.md)）；C19 尚待 P00.07 真实机器验收，见 [实机验收](15-phase-00-acceptance.md) 与 [P01 计划](16-phase-01-implementation-plan.md)；当前 P00.07，按 [详细实施计划](09-phase-00-implementation-plan.md) 推进。产品阶段状态见 [路线](01-product-roadmap.md)。
+P00.01 工具链探测已通过 [CI #1](https://github.com/valuetodays/lanlink/actions/runs/51020517163)（[证据](10-toolchain-baseline.md)），P00.02 workspace 与最小 CLI 已通过 [CI #4](https://github.com/valuetodays/lanlink/actions/runs/51023188420)，尚不代表完整 C21 CLI 接收/发送功能通过；P00.03 文件日志核心与 CLI 已通过 [CI #8](https://github.com/valuetodays/lanlink/actions/runs/51025906507)，[规范与限制](11-engineering-logging.md)；P00.04 测试基础已通过 [CI #13](https://github.com/valuetodays/lanlink/actions/runs/51027690653)，受控失败断言见 [CI #12](https://github.com/valuetodays/lanlink/actions/runs/51027460452)；P00.05 双平台 Release CI 已通过 [CI #18](https://github.com/valuetodays/lanlink/actions/runs/51031526202)，仓库级保护与红灯不可合并已通过 [CI #22](https://github.com/valuetodays/lanlink/actions/runs/51036233807) / PR #8 blocked 状态验证（[门禁规范](13-ci-quality-gate.md)）；P00.06 双平台 Debug/Release 归档、下载 SHA-256 和实际执行已通过 [CI #25](https://github.com/valuetodays/lanlink/actions/runs/51037345851)（[产物规范](14-build-provenance.md)）；P00.07 三目标机实机验收均通过（[实机证据](15-phase-00-acceptance.md)），C19 verified；P01.01 待开始（[P01 计划](16-phase-01-implementation-plan.md)）。产品阶段状态见 [路线](01-product-roadmap.md)。
 
 原性能阈值作为初始参考，最终预算结合框架开发便利度与实测结果确定；尚未冻结。
 
