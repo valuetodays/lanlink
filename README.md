@@ -4,7 +4,7 @@ A lightweight, decentralized LAN messenger and file transfer application built w
 
 一个轻量、去中心化、无需中心服务器的局域网即时通信与文件传输工具。同时也是 Rust 网络编程、计算机网络与可观测性的实践工程。
 
-> 当前状态：总体路线 V0.1 已确定；P00 工程基础建设已验收（Windows 10/11、Ubuntu Server x64）；P01.01 原生 IPC 选型与探针已通过；P01.02A 前台 Daemon 骨架已通过双平台 CI，P01.02B1 Linux 原生端点及真实进程验证通过 CI；B2 Windows 原生连接及实际进程验证通过 CI；B3 有界生命周期控制服务已通过双平台 CI，下一步 P01.03。尚未实现通信功能，性能目标待验证。
+> 当前状态：总体路线 V0.1 已确定；P00 工程基础建设已验收（Windows 10/11、Ubuntu Server x64）；P01.01 原生 IPC 选型与探针已通过；P01.02A 前台 Daemon 骨架已通过双平台 CI，P01.02B1 Linux 原生端点及真实进程验证通过 CI；B2 Windows 原生连接及实际进程验证通过 CI；B3 有界生命周期控制服务已通过双平台 CI，P01.03A 共享正式协议已提交，待双平台 CI 验收。尚未实现通信功能，性能目标待验证。
 
 ## 三个目标
 
@@ -37,6 +37,7 @@ A lightweight, decentralized LAN messenger and file transfer application built w
 | [P01 实施计划](docs/16-phase-01-implementation-plan.md) | Daemon、IPC、CLI 基础任务及门槛 |
 | [P01.01 本机 IPC 选型与契约](docs/17-local-ipc-contract.md) | OS 原生 IPC、权限负例、协议与边界 |
 | [P01.02 Daemon 生命周期](docs/18-daemon-lifecycle.md) | 前台、所有权与验证边界 |
+| [P01.03 正式 IPC 与 CLI](docs/19-ipc-cli-lifecycle.md) | 共享 codec、客户端与命令验收 |
 | [实验总目录](experiments/README.md) | 实验编号、依赖、输出、验收 |
 | [第一个 TCP 实验](experiments/01-tcp-basic/README.md) | 从 Socket 到完整抓包分析 |
 | [实验记录模板](experiments/TEMPLATE.md) | 可复用报告格式 |
@@ -56,9 +57,9 @@ lanlink/
 └── experiments/           # 独立实验及验证记录
 ```
 
-## Daemon 开发预览（P01.02A）
+## Daemon 开发预览（P01.02B3 / P01.03A）
 
-`cargo run --locked --bin lanlink-daemon -- --foreground`：取得本用户独占所有权后输出 `READY` 并等待 Ctrl+C（Linux 也支持 SIGTERM）。暂不处理 IPC 请求、设备发现或消息，不支持 CLI start/status/stop。不是正式发布产物。
+`cargo run --locked --bin lanlink-daemon -- --foreground`：取得本用户独占所有权后输出 `READY` 并等待 Ctrl+C（Linux 也支持 SIGTERM）。支持经过 OS 权限校验的本机生命周期 status/stop 请求；暂不支持公开 CLI start/status/stop、设备发现或消息。不是正式发布产物。
 
 ## 如何开始
 
@@ -77,7 +78,7 @@ P00.01 工具链已通过 CI 探测；P00.02 的 Cargo Workspace 与最小 CLI �
 
 ## 文件日志
 
-默认 INFO、按 UTC 日期/大小轮转、保留 14 天，每文件 10 MiB、同目录 200 MiB。使用 LANLINK_LOG_DIR、LANLINK_LOG_LEVEL 等配置；详情见 [工程规范与文件日志](docs/11-engineering-logging.md)。当前仅 CLI 接入，Daemon 与 Desktop 尚未实现。
+默认 INFO、按 UTC 日期/大小轮转、保留 14 天，每文件 10 MiB、同目录 200 MiB。使用 LANLINK_LOG_DIR、LANLINK_LOG_LEVEL 等配置；详情见 [工程规范与文件日志](docs/11-engineering-logging.md)。CLI 和 Daemon 已接入，Desktop 尚未实现。
 
 ## License
 

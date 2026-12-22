@@ -1,6 +1,7 @@
 //! Platform-independent shared LanLink functionality.
 #![forbid(unsafe_code)]
 
+pub mod ipc;
 pub mod logging;
 
 /// Product command name shared by applications.

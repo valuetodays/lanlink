@@ -23,7 +23,9 @@
 - P01.02B1（CI verified）：Linux 固定 UID 运行目录、Unix socket 绑定、陈旧 socket 清理、内核 peer UID 验证、真实进程强杀/SIGTERM/跨会话/跨 UID 测试。尚不公开控制协议。
 - P01.02B2（Windows CI verified）：Windows pipe 连接、owner SID 验证、可取消读写及对应实际进程测试。
 - P01.02B3（CI verified）：双平台有界生命周期状态/停止服务接口（实现及验收边界见 [生命周期](18-daemon-lifecycle.md)）；解决权限、超时及退出清理问题，不引入临时公开协议。
-- P01.03：正式版本化 JSON 协议与 CLI start/status/stop（不使用 PID 强杀或无认证 TCP）。
+- P01.03A：共享正式 v1 生命周期 JSON 编解码与有界分帧；双方导入 Core API，严格对象、重复字段、版本与响应关联校验（此次实施）。
+- P01.03B：Linux/Windows 正式 IPC 客户端，校验服务端身份、有界连接与读写，映射稳定错误；实际 daemon 及受控冒充/超时负例。
+- P01.03C：正式 CLI start/status/stop、斜杠及子命令、文本/JSON 输出、稳定退出码、后台启动与收敛测试（不使用 PID 强杀或无认证 TCP），继续保留既有命令。
 
 ## 3. .01 需要确定的约束
 

@@ -93,6 +93,25 @@ if method == "bad":
         elapsed = time.monotonic() - start
         assert 4 <= elapsed <= 7, elapsed
     print("[PASS] oversized and stalled frames rejected")
+elif method == "json":
+    escaped = br'{"params":{},"method":"st\u0061tus","request_id":"r\u002d1","kind":"request","v":1}'
+    with connect() as s:
+        s.sendall(struct.pack(">I", len(escaped)) + escaped)
+        size = struct.unpack(">I", exact(s, 4))[0]
+        assert 0 < size <= 65536
+        assert json.loads(exact(s, size)) == {
+            "v": 1, "kind": "response", "request_id": "r-1",
+            "ok": True, "result": {"state": "running"}
+        }
+    for body in (
+        escaped.replace(b'"v":1', br'"v":1,"\u0076":1'),
+        escaped.replace(b'"v":1', b'"v":2'),
+        escaped.replace(b'"params":{}', b'"params":[]'),
+    ):
+        with connect() as s:
+            s.sendall(struct.pack(">I", len(body)) + body)
+            assert s.recv(1) == b""
+    print("[PASS] JSON escapes, duplicate fields, version and object shape")
 else:
     with connect() as s:
         body = json.dumps(dict(v=1, kind="request", request_id="r-1",
@@ -115,6 +134,7 @@ PY
 control status
 control bad
 control unknown
+control json
 control status
 kill -KILL "$pid"
 rc=0
