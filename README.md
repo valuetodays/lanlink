@@ -31,6 +31,7 @@ A lightweight, decentralized LAN messenger and file transfer application built w
 | [工具链与平台基线](docs/10-toolchain-baseline.md) | P00.01 选型、版本和验证记录 |
 | [工程规范与文件日志](docs/11-engineering-logging.md) | P00.03 配置、轮转、测试及约束 |
 | [自动化测试规范](docs/12-automated-testing.md) | P00.04 测试分层、进程 fixture、隔离及超时 |
+| [CI 与合并门禁](docs/13-ci-quality-gate.md) | P00.05 双平台 Release CI、保护规则配置及待核实项 |
 | [实验总目录](experiments/README.md) | 实验编号、依赖、输出、验收 |
 | [第一个 TCP 实验](experiments/01-tcp-basic/README.md) | 从 Socket 到完整抓包分析 |
 | [实验记录模板](experiments/TEMPLATE.md) | 可复用报告格式 |
@@ -61,7 +62,7 @@ cargo test --workspace --all-targets --all-features --locked
 
 直接运行构建后的 lanlink 可使用 `/help` 或 `--help`、`/version` 或 `--version`。未知命令（含尚未实现的发送命令）返回退出码 2，错误信息写 stderr；成功返回 0。`0.1.0-dev` 为内部开发版本，非正式发布 tag。
 
-P00.01 工具链已通过 CI 探测；P00.02 的 Cargo Workspace 与最小 CLI 已通过双平台 CI；P00.03 文件日志和静态检查已通过双平台 CI；P00.04 自动化测试基础已通过双平台 CI；下一步 P00.05：多平台 CI 与合并门禁，按 [P00 实施计划](docs/09-phase-00-implementation-plan.md) 逐项执行。近期里程碑为 P05 完成 Windows 和 Linux 下 CLI 文字、图片、文件双向收发及目标飞秋互通；桌面界面随后实施。CLI 是正式产品，不是临时实验工具。
+P00.01 工具链已通过 CI 探测；P00.02 的 Cargo Workspace 与最小 CLI 已通过双平台 CI；P00.03 文件日志和静态检查已通过双平台 CI；P00.04 自动化测试基础已通过双平台 CI；P00.05 双平台 Release CI 已通过，main 保护及实际阻止合并待核实，按 [P00 实施计划](docs/09-phase-00-implementation-plan.md) 逐项执行。近期里程碑为 P05 完成 Windows 和 Linux 下 CLI 文字、图片、文件双向收发及目标飞秋互通；桌面界面随后实施。CLI 是正式产品，不是临时实验工具。
 
 ## 文件日志
 
