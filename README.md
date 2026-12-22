@@ -59,7 +59,7 @@ cargo test --workspace --locked
 
 直接运行构建后的 lanlink 可使用 `/help` 或 `--help`、`/version` 或 `--version`。未知命令（含尚未实现的发送命令）返回退出码 2，错误信息写 stderr；成功返回 0。`0.1.0-dev` 为内部开发版本，非正式发布 tag。
 
-P00.01 工具链已通过 CI 探测；P00.02：Cargo Workspace 与最小 CLI 已提交待验证，按 [P00 实施计划](docs/09-phase-00-implementation-plan.md) 逐项执行。近期里程碑为 P05 完成 Windows 和 Linux 下 CLI 文字、图片、文件双向收发及目标飞秋互通；桌面界面随后实施。CLI 是正式产品，不是临时实验工具。
+P00.01 工具链已通过 CI 探测；P00.02 的 Cargo Workspace 与最小 CLI 已通过双平台 CI；下一步 P00.03：编码规范、静态检查与文件日志，按 [P00 实施计划](docs/09-phase-00-implementation-plan.md) 逐项执行。近期里程碑为 P05 完成 Windows 和 Linux 下 CLI 文字、图片、文件双向收发及目标飞秋互通；桌面界面随后实施。CLI 是正式产品，不是临时实验工具。
 
 ## License
 
