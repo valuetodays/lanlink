@@ -107,3 +107,41 @@ fn main() -> ExitCode {
     }
     ExitCode::from(code)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_recognizes_only_supported_commands() {
+        assert_eq!(parse(&[]), Some(Command::Help));
+        for alias in ["help", "/help", "--help", "-h"] {
+            assert_eq!(parse(&[alias.into()]), Some(Command::Help));
+        }
+        for alias in ["version", "/version", "--version", "-V"] {
+            assert_eq!(parse(&[alias.into()]), Some(Command::Version));
+        }
+        for invalid in ["", "HELP", "--unknown", "/sendtext"] {
+            assert_eq!(parse(&[invalid.into()]), None);
+        }
+        assert_eq!(parse(&["/help".into(), "extra".into()]), None);
+    }
+
+    #[test]
+    fn output_write_failure_is_propagated() {
+        struct Broken;
+        impl Write for Broken {
+            fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+                Err(io::ErrorKind::BrokenPipe.into())
+            }
+
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+
+        let error =
+            run(&["/version".into()], &mut Broken, &mut Vec::new()).expect_err("write must fail");
+        assert_eq!(error.kind(), io::ErrorKind::BrokenPipe);
+    }
+}

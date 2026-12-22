@@ -13,6 +13,7 @@ jobs:
   baseline:
     name: Toolchain (${{ matrix.runner }})
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -78,6 +79,7 @@ jobs:
           cargo fmt --all -- --check
           cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
           cargo check --workspace --locked
+          cargo test --workspace --all-targets --all-features --locked -- --list
           cargo test --workspace --all-targets --all-features --locked
           cargo run --locked --bin lanlink -- /help
           cargo run --locked --bin lanlink -- /version
