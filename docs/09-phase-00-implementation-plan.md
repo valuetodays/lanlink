@@ -1,7 +1,7 @@
 # 09 · P00 工程基础建设实施计划 V0.1
 
 制定日期：2026-12-22
-状态：in-progress；P00.01–.03 在 Windows/Linux CI 环境验证通过；真实结果见各子任务证据。
+状态：in-progress；P00.01–.04 在 Windows/Linux CI 环境验证通过；真实结果见各子任务证据。
 前置：[项目目标](00-project-objectives.md)、[产品路线](01-product-roadmap.md)、[架构](03-architecture.md)、[验证规范](04-development-and-verification.md)。
 
 ## 1. 阶段目标
@@ -17,7 +17,7 @@
 | P00.01 | 工具链与平台基线 | 无 | Rust 版本/edition/target 决策、安装/核验命令、平台矩阵、工具链配置；[基线说明](10-toolchain-baseline.md) | verified（CI 工具链探测；实机 P00.07） |
 | P00.02 | Cargo Workspace 与最小 CLI | .01 | workspace、core、CLI 骨架、Cargo.lock、目录/构建说明 | verified（Windows/Linux CI；实机 P00.07） |
 | P00.03 | 编码规范、静态检查与文件日志 | .02 | fmt、Clippy、错误/依赖规范、共享文件日志基础、检查命令；[工程规范与日志](11-engineering-logging.md) | verified（Windows/Linux CI；实机 P00.07） |
-| P00.04 | 自动化测试基础 | .02,.03 | core 单测、CLI 进程集成测试、合成数据/临时目录约定 | planned |
+| P00.04 | 自动化测试基础 | .02,.03 | core 单测、CLI 进程集成测试、合成数据/临时目录约定；[自动化测试规范](12-automated-testing.md) | verified（Windows/Linux CI；实机 P00.07） |
 | P00.05 | 多平台 CI 与合并门禁 | .03,.04 | PR/push 工作流、平台矩阵及检查、失败验证、仓库门禁配置记录 | planned |
 | P00.06 | 版本与构建产物追溯 | .05 | debug/release 构建产物、版本信息、构建清单/校验和、trial/release 发布约定 | planned |
 | P00.07 | P00 综合验收与 P01 交接 | .01–.06 | CI 证据、实机记录、能力矩阵、遗留项及 P01 边界 | planned |
@@ -105,6 +105,15 @@ P00.03 实施证据（2026-12-22）：PR #5 head 2671b17cc1bed320583fb45b2d60d07
 
 验收：cargo test --workspace --all-targets --all-features --locked 实际通过，列出用例和数量；验证一个受控失败断言会使测试进程非零退出（临时验证，不提交故意失败测试）。
 
+P00.04 实施证据（2026-12-22）：[PR #6](https://github.com/valuetodays/lanlink/pull/6) head 0cf6071d062cf380b420e46fa779a4c5dde8cbf6，[CI #13](https://github.com/valuetodays/lanlink/actions/runs/51027690653) 两个平台完成 fmt、Clippy、locked check、测试清单、全量测试、CLI smoke 与 lockfile 无变更检查。
+
+| Runner | Core 单测 | CLI 单测 | CLI 进程集成 | 失败/忽略 | 开始/结束（UTC） | 耗时 |
+| --- | --- | --- | --- | --- | --- | --- |
+| Windows Server 2022 | 9 | 2 | 8 | 0/0 | 09:56:04 → 09:56:14 | 10 s |
+| Ubuntu 22.04 | 9 | 2 | 9 | 0/0 | 09:55:55 → 09:56:01 | 6 s |
+
+[CI #11](https://github.com/valuetodays/lanlink/actions/runs/51027269289) 两处 rustfmt 差异已修正；[CI #12](https://github.com/valuetodays/lanlink/actions/runs/51027460452) head ae92e1efe896421e49f669eff75e17bf3d4ad815，临时 controlled_assertion_failure 实际触发断言失败，两平台退出码均为 101（其他 19/20 用例通过），该测试文件已删除，不进入 main。完整用例名及运行结果见 CI #13 日志。CLI fixture 使用临时文件捕获 stdout/stderr、默认 10 秒期限和直接子进程回收，250 ms 人工挂起用例验证超时；不承诺任意进程树或强制终止测试后清理。CI job 15 分钟兜底。无新依赖、无正式网络/IPC 能力；跨主机、GUI、长驻进程测试留对应阶段。最终文档提交后的 CI 与 main CI 见 PR 合并记录。
+
 ### P00.05 多平台 CI 与合并门禁
 
 工作：
@@ -149,4 +158,4 @@ P00.03 实施证据（2026-12-22）：PR #5 head 2671b17cc1bed320583fb45b2d60d07
 
 不开发局域网设备发现、真正的消息/图片/文件收发、Daemon/IPC 服务、GUI、持久化、监控端点或自有协议。不要求基础网络实验先全部完成。不锁定未来的运行时、IPC 库或 GUI 框架。
 
-P00.01 证据：[基线说明](10-toolchain-baseline.md) 与 [CI #1](https://github.com/valuetodays/lanlink/actions/runs/51020517163)，两端编译执行探测成功。下一步：P00.04。实际执行后在本文件逐项更新状态、commit、CI/证据路径及未验证内容。
+P00.01 证据：[基线说明](10-toolchain-baseline.md) 与 [CI #1](https://github.com/valuetodays/lanlink/actions/runs/51020517163)，两端编译执行探测成功。下一步：P00.05。实际执行后在本文件逐项更新状态、commit、CI/证据路径及未验证内容。
