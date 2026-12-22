@@ -32,9 +32,9 @@
 | C21 | CLI 正式接口 | help/version/status、文本及 JSON/JSONL 输出、退出码、事件订阅与超时；发送命令随 F01–F03 开发 | P01–P05 | planned |
 | C22 | Windows ↔ Linux 文本/图片/文件 | 两端版本、双向正常/失败用例、实际内容和完整性证据 | P03–P05 | planned |
 | C23 | CLI ↔ GUI 共用常驻服务 | GUI 与 CLI 同时接入、不抢占端口、关闭客户端不停止服务 | P06 | planned |
-| C24 | 统一文件日志 | 实际日志、等级过滤、滚动/保留上限、异常、隐私、CLI stdout 隔离 | P00.03/P01/P06 | planned |
+| C24 | 统一文件日志 | 实际日志、等级过滤、滚动/保留上限、异常、隐私、CLI stdout 隔离 | P00.03/P01/P06 | in-progress（CLI 与核心 CI 通过；Daemon/Desktop 待接入） |
 
-P00.01 工具链探测已通过 [CI #1](https://github.com/valuetodays/lanlink/actions/runs/51020517163)（[证据](10-toolchain-baseline.md)），C19 尚待完成 workspace、质量门禁、产物和实机等验证；P00.02 workspace 与最小 CLI 已通过 [CI #4](https://github.com/valuetodays/lanlink/actions/runs/51023188420)，尚不代表完整 C21 CLI 接收/发送功能通过；下一步 P00.03，按 [详细实施计划](09-phase-00-implementation-plan.md) 推进。产品阶段状态见 [路线](01-product-roadmap.md)。
+P00.01 工具链探测已通过 [CI #1](https://github.com/valuetodays/lanlink/actions/runs/51020517163)（[证据](10-toolchain-baseline.md)），C19 尚待完成 workspace、质量门禁、产物和实机等验证；P00.02 workspace 与最小 CLI 已通过 [CI #4](https://github.com/valuetodays/lanlink/actions/runs/51023188420)，尚不代表完整 C21 CLI 接收/发送功能通过；P00.03 文件日志核心与 CLI 已通过 [CI #8](https://github.com/valuetodays/lanlink/actions/runs/51025906507)，[规范与限制](11-engineering-logging.md)；下一步 P00.04，按 [详细实施计划](09-phase-00-implementation-plan.md) 推进。产品阶段状态见 [路线](01-product-roadmap.md)。
 
 原性能阈值作为初始参考，最终预算结合框架开发便利度与实测结果确定；尚未冻结。
 
