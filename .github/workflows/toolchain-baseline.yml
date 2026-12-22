@@ -198,3 +198,14 @@ jobs:
           grep -Fx "git_commit=$GITHUB_SHA" verified-build-info.txt
           grep -Fx "target=$TARGET" verified-build-info.txt
           grep -Fx "profile=release" verified-build-info.txt
+
+      - name: Verify P00.07 Linux acceptance script
+        if: runner.os == 'Linux'
+        shell: bash
+        run: bash tools/p00-07/verify-linux.sh ci-download "$GITHUB_SHA"
+      - name: Verify P00.07 Windows acceptance script
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          & .\tools\p00-07\verify-windows.ps1 -ArtifactRoot .\ci-download -ExpectedCommit $env:GITHUB_SHA
+          exit $LASTEXITCODE

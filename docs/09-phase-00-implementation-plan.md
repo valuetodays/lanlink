@@ -20,7 +20,7 @@
 | P00.04 | 自动化测试基础 | .02,.03 | core 单测、CLI 进程集成测试、合成数据/临时目录约定；[自动化测试规范](12-automated-testing.md) | verified（Windows/Linux CI；实机 P00.07） |
 | P00.05 | 多平台 CI 与合并门禁 | .03,.04 | PR/push 工作流、平台矩阵及检查、失败验证、仓库门禁配置记录；[CI 与合并门禁](13-ci-quality-gate.md) | verified（CI、Ruleset 与实际阻止合并） |
 | P00.06 | 版本与构建产物追溯 | .05 | debug/release 构建产物、版本信息、构建清单/校验和、trial/release 发布约定；[版本与产物](14-build-provenance.md) | verified（CI；实机 P00.07） |
-| P00.07 | P00 综合验收与 P01 交接 | .01–.06 | CI 证据、实机记录、能力矩阵、遗留项及 P01 边界 | planned |
+| P00.07 | P00 综合验收与 P01 交接 | .01–.06 | CI 证据、实机记录、能力矩阵、遗留项及 P01 边界 | in-progress（[实机验收](15-phase-00-acceptance.md)；[P01 计划](16-phase-01-implementation-plan.md)） |
 
 执行顺序按编号；只实施当前授权的子任务。所有必需验收完成才能标记 P00 verified。非必需的 macOS 实机验收单独记录，不阻塞首批目标。
 
@@ -148,6 +148,8 @@ P00.06 实施证据（2026-12-22）：[PR #10](https://github.com/valuetodays/la
 - 核查 main HEAD、最新 CI、实际产物和版本信息；检查不存在任何虚假实现或无关依赖。
 - 更新能力 C19、阶段状态与证据链接，记录未验证平台/环境、缺陷、决策、下一步；不更新尚无证据的通信能力。
 - 准备 P01 详细实施任务：Daemon 生命周期、IPC、本地权限、CLI 接收模型、合成事件测试。不得在 P00 提前实现它们。
+
+P00.07 执行入口：[验收脚本及候选](15-phase-00-acceptance.md)，[P01 详细计划](16-phase-01-implementation-plan.md)。Windows 10/11 与 Ubuntu 实机结果仍待维护者执行。
 
 ## 4. P00 完成判定
 

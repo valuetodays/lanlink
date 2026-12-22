@@ -33,6 +33,8 @@ A lightweight, decentralized LAN messenger and file transfer application built w
 | [自动化测试规范](docs/12-automated-testing.md) | P00.04 测试分层、进程 fixture、隔离及超时 |
 | [CI 与合并门禁](docs/13-ci-quality-gate.md) | P00.05 双平台 Release CI、保护规则配置及待核实项 |
 | [版本与构建产物追溯](docs/14-build-provenance.md) | P00.06 /buildinfo、归档、校验和及试用/正式 tag 约定 |
+| [P00.07 综合验收](docs/15-phase-00-acceptance.md) | 双平台实机验收脚本、证据与限制 |
+| [P01 实施计划](docs/16-phase-01-implementation-plan.md) | Daemon、IPC、CLI 基础任务及门槛 |
 | [实验总目录](experiments/README.md) | 实验编号、依赖、输出、验收 |
 | [第一个 TCP 实验](experiments/01-tcp-basic/README.md) | 从 Socket 到完整抓包分析 |
 | [实验记录模板](experiments/TEMPLATE.md) | 可复用报告格式 |
