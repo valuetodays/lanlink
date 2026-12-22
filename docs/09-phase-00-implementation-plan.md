@@ -1,7 +1,7 @@
 # 09 · P00 工程基础建设实施计划 V0.1
 
 制定日期：2026-12-22
-状态：planned；本文件仅规划，不代表代码、CI、构建或平台验收已经执行。
+状态：in-progress；P00.01 工具链配置和探测方案已提交；真实结果见各子任务证据。
 前置：[项目目标](00-project-objectives.md)、[产品路线](01-product-roadmap.md)、[架构](03-architecture.md)、[验证规范](04-development-and-verification.md)。
 
 ## 1. 阶段目标
@@ -14,9 +14,9 @@
 
 | ID | 任务 | 前置 | 交付物 | 状态 |
 | --- | --- | --- | --- | --- |
-| P00.01 | 工具链与平台基线 | 无 | Rust 版本/edition/target 决策、安装/核验命令、平台矩阵、工具链配置 | planned |
+| P00.01 | 工具链与平台基线 | 无 | Rust 版本/edition/target 决策、安装/核验命令、平台矩阵、工具链配置；[基线说明](10-toolchain-baseline.md) | implemented（CI 待验证） |
 | P00.02 | Cargo Workspace 与最小 CLI | .01 | workspace、core、CLI 骨架、Cargo.lock、目录/构建说明 | planned |
-| P00.03 | 编码规范与静态检查 | .02 | fmt、Clippy、错误/依赖规范、本地质量检查命令 | planned |
+| P00.03 | 编码规范、静态检查与文件日志 | .02 | fmt、Clippy、错误/依赖规范、共享文件日志基础、检查命令 | planned |
 | P00.04 | 自动化测试基础 | .02,.03 | core 单测、CLI 进程集成测试、合成数据/临时目录约定 | planned |
 | P00.05 | 多平台 CI 与合并门禁 | .03,.04 | PR/push 工作流、平台矩阵及检查、失败验证、仓库门禁配置记录 | planned |
 | P00.06 | 版本与构建产物追溯 | .05 | debug/release 构建产物、版本信息、构建清单/校验和、trial/release 发布约定 | planned |
@@ -61,9 +61,10 @@ lanlink/
 
 验收：cargo metadata --locked、cargo check --workspace --locked、cargo run --locked --bin lanlink -- /help 与版本输出、未知命令非零退出均有实际结果；实验与产品 workspace 隔离。
 
-### P00.03 编码规范与静态检查
+### P00.03 编码规范、静态检查与文件日志
 
 工作：
+- 实现统一文件日志基础（见架构文档），选型评估成熟 Rust 日志库；每个进程入口初始化，业务只使用统一日志接口。支持 UTF-8、等级和目录配置、按日期/大小滚动及保留清理、可观察的写入失败和退出 flush；CLI 机器输出不被日志污染。单独验证文件写入、过滤、轮转/保留、隐私和异常路径；P01 接入 Daemon，P06 接入 Desktop。
 - Rust 默认格式规则优先，按需要增加明确配置；Clippy warnings 视为错误，新增例外必须范围最小、记录原因，不以全局 allow 消除告警。
 - 明确 Result 错误传播、边界验证、日志隐私、资源释放、无无理由 unsafe；正常/异常用户输入不得 panic；业务条件控制流采用明确块结构，不用难读的压缩写法。
 - 依赖遵循最小必要、许可证兼容和可维护性。版本升级有理由及回归测试。编写开发者可直接执行的检查命令，CI 复用同一标准。
@@ -74,7 +75,7 @@ cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 cargo check --workspace --all-targets --locked
 ```
-记录开始/结束时刻和耗时（自动化脚本及实验），检查失败返回非零；如果提供跨平台脚本，必须实际验证各运行环境，不隐式修改源文件。
+文件日志验收：真实临时文件内容、等级过滤、滚动及总量边界、正常退出 flush、不可写目录错误均有测试证据；默认不记录消息正文、密钥、完整文件路径。记录开始/结束时刻和耗时（自动化脚本及实验），检查失败返回非零；如果提供跨平台脚本，必须实际验证各运行环境，不隐式修改源文件。
 
 ### P00.04 自动化测试基础
 
@@ -130,4 +131,4 @@ cargo check --workspace --all-targets --locked
 
 不开发局域网设备发现、真正的消息/图片/文件收发、Daemon/IPC 服务、GUI、持久化、监控端点或自有协议。不要求基础网络实验先全部完成。不锁定未来的运行时、IPC 库或 GUI 框架。
 
-下一步：P00.01。实际执行后在本文件逐项更新状态、commit、CI/证据路径及未验证内容。
+下一步：核对 P00.01 CI 工具链探测结果，通过后进入 P00.02。实际执行后在本文件逐项更新状态、commit、CI/证据路径及未验证内容。
