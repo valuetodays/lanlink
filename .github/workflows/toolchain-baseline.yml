@@ -209,3 +209,16 @@ jobs:
         run: |
           & .\tools\p00-07\verify-windows.ps1 -ArtifactRoot .\ci-download -ExpectedCommit $env:GITHUB_SHA
           exit $LASTEXITCODE
+
+      - name: P01.01 Linux native IPC probe
+        if: runner.os == 'Linux'
+        timeout-minutes: 2
+        shell: bash
+        run: bash tools/p01-01/verify-linux.sh
+      - name: P01.01 Windows native IPC probe
+        if: runner.os == 'Windows'
+        timeout-minutes: 2
+        shell: powershell
+        run: |
+          & .\tools\p01-01\verify-windows.ps1
+          exit $LASTEXITCODE
