@@ -176,23 +176,29 @@ fn exchange(
     payload: &[u8],
     deadline: Instant,
 ) -> Result<State, ErrorCode> {
-    crate::exchange(method, request_id, payload, deadline, |buffer, write, deadline| {
-        loop {
-            if Instant::now() >= deadline {
-                return Err(io::ErrorKind::TimedOut.into());
+    crate::exchange(
+        method,
+        request_id,
+        payload,
+        deadline,
+        |buffer, write, deadline| {
+            loop {
+                if Instant::now() >= deadline {
+                    return Err(io::ErrorKind::TimedOut.into());
+                }
+                let result = if write {
+                    stream.write(buffer)
+                } else {
+                    stream.read(buffer)
+                };
+                match result {
+                    Err(error) if error.kind() == io::ErrorKind::WouldBlock => pause(deadline),
+                    Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+                    other => return other,
+                }
             }
-            let result = if write {
-                stream.write(buffer)
-            } else {
-                stream.read(buffer)
-            };
-            match result {
-                Err(error) if error.kind() == io::ErrorKind::WouldBlock => pause(deadline),
-                Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
-                other => return other,
-            }
-        }
-    })
+        },
+    )
 }
 
 pub(crate) fn request(method: Method, request_id: &str) -> Result<State, ErrorCode> {

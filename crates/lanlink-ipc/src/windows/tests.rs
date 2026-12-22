@@ -179,13 +179,7 @@ fn fixture_response(case: &str, method: Method, response: &[u8]) -> Result<State
     )
     .unwrap();
     let payload = ipc::encode_request("r", method.as_str()).unwrap();
-    exchange_client(
-        client,
-        method,
-        "r",
-        &payload,
-        Instant::now() + FRAME_BUDGET,
-    )
+    exchange_client(client, method, "r", &payload, Instant::now() + FRAME_BUDGET)
 }
 
 #[test]
@@ -223,7 +217,13 @@ fn broken_pipe_before_response_is_invalid_frame() {
     drop(server);
     let payload = ipc::encode_request("r", "status").unwrap();
     assert_eq!(
-        exchange_client(client, Method::Status, "r", &payload, Instant::now() + FRAME_BUDGET),
+        exchange_client(
+            client,
+            Method::Status,
+            "r",
+            &payload,
+            Instant::now() + FRAME_BUDGET
+        ),
         Err(ErrorCode::InvalidFrame)
     );
 }
