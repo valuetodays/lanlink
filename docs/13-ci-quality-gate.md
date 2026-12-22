@@ -17,16 +17,9 @@ macOS 不纳入本阶段必需矩阵，后续有明确支持范围再增设检�
 
 ## 2. main 分支保护
 
-**当前状态：仓库级保护配置及实际阻止合并未核实（blocked），CI 工作流部分已验证。** GitHub 连接器报告仓库 admin 权限，但没有读写保护规则的工具；gh 未认证；浏览器设置页未登录，无法查看。不能据此推断规则不存在。
+**当前状态：verified（2026-12-22）。** 维护者已建立新版 [Ruleset protect main](https://github.com/valuetodays/lanlink/rules/30209357)，通过 GitHub REST GET /repos/valuetodays/lanlink/rulesets/30209357 实际读取：enforcement=active，include refs/heads/main，bypass_actors=[]，current_user_can_bypass=never；deletion / non_fast_forward / pull_request（required_approving_review_count=0，allowed_merge_methods merge/squash/rebase）/ required_status_checks（strict=true，integration_id=15368，精确 Ubuntu/Windows job 名）。经典保护接口返回 403，不影响 Ruleset 的独立读证。main protected=true。
 
-维护者在 [Settings → Branches](https://github.com/valuetodays/lanlink/settings/branches) 检查现有规则（若使用 Rulesets 则检查 main 对应规则），保留既有更严格的约束，仅补充缺失项：
-
-- 匹配 `main`，要求通过 PR 合并；当前单人项目建议不额外强制人工审批人数。
-- Require status checks to pass before merging：`Toolchain (ubuntu-22.04)`、`Toolchain (windows-2022)`；如可选来源，选 GitHub Actions。
-- Require branches to be up to date before merging；Do not allow bypassing the above settings（或 Ruleset 无 bypass）；禁止 force pushes/deletions。不要移除既有安全要求，不更改无关仓库设置。
-- 保存后提供实际规则截图或已认证的只读规则输出；随后另开临时非 draft PR，触发受控失败，核实合并按钮/状态实际受必需检查阻止（不尝试绕过或冒险合并红灯代码），恢复后关闭验证 PR，记录证据。
-
-所有正式 PR 仍严格核对 head SHA、两平台成功、squash merge、main push CI；此流程约定不等于服务端强制门禁，直到规则与负向阻止均核实后方可标记 P00.05 verified。
+非 draft [PR #8](https://github.com/valuetodays/lanlink/pull/8) head 7ba61939372fe5433d022a23e97eba03c5b27624、base ecf3d0230812b0b49e5491a9aee9910038ce7789；[CI #22](https://github.com/valuetodays/lanlink/actions/runs/51036233807) 两端 controlled_ruleset_probe 断言失败，exit=101。CI 完成后 GET /pulls/8 返回 state=open, draft=false, mergeable=true（无冲突）, mergeable_state=blocked, merged=false；证明服务端实际拒绝合并状态，不发起危险合并请求。已关闭未合并 PR，移除探针文件，main 未受影响。成功 PR 仍须核对 head SHA 与两端 CI、squash merge、main push CI。
 
 ## 3. 实际 CI 证据（2026-12-22）
 
@@ -38,7 +31,7 @@ macOS 不纳入本阶段必需矩阵，后续有明确支持范围再增设检�
 | Windows Server 2022 | 19/0 | 3.99 s | 10:15:33 → 10:15:49 | 16 s |
 | Ubuntu 22.04 | 20/0 | 2.57 s | 10:15:25 → 10:15:34 | 9 s |
 
-最终固定 SHA 后的 CI 与合并后 main CI 记录在 PR #7。待补实际规则与红灯不可合并证据；不得据 CI 失败推定分支保护已生效。
+最终固定 SHA 后 [CI #20](https://github.com/valuetodays/lanlink/actions/runs/51031937585) 与 main [CI #21](https://github.com/valuetodays/lanlink/actions/runs/51032179003) 全绿，实际 Ruleset/红灯阻止证据见第 2 节。
 
 ## 4. 参考
 
