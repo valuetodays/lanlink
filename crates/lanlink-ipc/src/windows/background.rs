@@ -104,7 +104,9 @@ impl BackgroundChild {
         }
         // SAFETY: successful creation returns two distinct owned handles.
         let _thread = unsafe { OwnedHandle::from_raw_handle(information.thread) };
-        Ok(Self(unsafe { OwnedHandle::from_raw_handle(information.process) }))
+        // SAFETY: the process handle is independently owned.
+        let process = unsafe { OwnedHandle::from_raw_handle(information.process) };
+        Ok(Self(process))
     }
 
     pub fn exited(&mut self) -> io::Result<bool> {
