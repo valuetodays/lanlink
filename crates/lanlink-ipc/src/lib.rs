@@ -1,10 +1,18 @@
 //! Native local IPC client, independent of CLI and daemon process management.
-#[cfg(target_os = "linux")]
-use lanlink_core::ipc::ErrorCode;
 use lanlink_core::ipc::State;
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+use lanlink_core::ipc::{self, ErrorCode, Outcome, ProtocolError};
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+use std::{io, time::Instant};
 
 #[cfg(target_os = "linux")]
 pub mod linux;
+#[cfg(target_os = "windows")]
+pub mod windows;
+#[cfg(target_os = "linux")]
+use linux as native;
+#[cfg(target_os = "windows")]
+use windows as native;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Method {
@@ -30,7 +38,45 @@ impl Method {
 
 /// Contact the canonical endpoint for the current OS user; no implicit start,
 /// fallback, retries after sending, or process termination.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 pub fn request(method: Method, request_id: &str) -> Result<State, ErrorCode> {
-    linux::request(method, request_id)
+    native::request(method, request_id)
+}
+
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+fn frame_error(error: io::Error) -> ErrorCode {
+    match error.kind() {
+        io::ErrorKind::TimedOut => ErrorCode::Timeout,
+        io::ErrorKind::PermissionDenied => ErrorCode::AccessDenied,
+        io::ErrorKind::InvalidData
+        | io::ErrorKind::UnexpectedEof
+        | io::ErrorKind::ConnectionReset
+        | io::ErrorKind::BrokenPipe => ErrorCode::InvalidFrame,
+        _ => ErrorCode::Internal,
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+fn protocol_error(error: ProtocolError) -> ErrorCode {
+    match error {
+        ProtocolError::InvalidFrame => ErrorCode::InvalidFrame,
+        ProtocolError::UnsupportedVersion => ErrorCode::UnsupportedVersion,
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+fn exchange(
+    method: Method,
+    request_id: &str,
+    payload: &[u8],
+    deadline: Instant,
+    mut transfer: impl FnMut(&mut [u8], bool, Instant) -> io::Result<usize>,
+) -> Result<State, ErrorCode> {
+    ipc::write_frame(&mut transfer, payload, deadline).map_err(frame_error)?;
+    let response = ipc::read_frame(&mut transfer, deadline).map_err(frame_error)?;
+    match ipc::decode_response(&response, request_id).map_err(protocol_error)? {
+        Outcome::Success(state) if state == method.expected_state() => Ok(state),
+        Outcome::Success(_) => Err(ErrorCode::InvalidFrame),
+        Outcome::Failure(code) => Err(code),
+    }
 }

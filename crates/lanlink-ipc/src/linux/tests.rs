@@ -1,4 +1,5 @@
 use super::*;
+use lanlink_core::ipc::Outcome;
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt, symlink};
 use std::os::unix::net::UnixListener;
 use std::sync::atomic::{AtomicUsize, Ordering};

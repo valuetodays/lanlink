@@ -248,8 +248,7 @@ jobs:
           & .\tools\p01-02\verify-windows.ps1
           exit $LASTEXITCODE
 
-      - name: P01.03B1 Linux production IPC client
-        if: runner.os == 'Linux'
+      - name: P01.03B production IPC client
         timeout-minutes: 2
         shell: bash
         run: |
