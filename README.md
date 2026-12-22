@@ -8,11 +8,11 @@ A lightweight, decentralized LAN messenger and file transfer application built w
 
 ## 三个目标
 
-- **Product**：现代化局域网通信工具，支持高 DPI、设备发现、文字和文件传输。
+- **Product**：现代化局域网通信工具，首版兼容飞秋，支持文字、图片、文件双向收发、自定义皮肤与高 DPI。
 - **Engineering**：从 Rust 标准库 Socket 开始，逐步掌握同步 IO、异步 IO、协议设计和桌面工程。
 - **Research**：通过 tcpdump / Wireshark、可控故障与可重复实验理解真实网络行为。
 
-核心原则：先理解、再实验、再验证、最后产品化。不能用 AI 生成代码代替对网络行为的理解。
+核心原则：产品研发与技术知识沉淀并行，由实际功能引出网络问题，以实验和证据验证结论；不要求先学完整套网络课程。开发便利度优先，性能可测量，UI 与 Rust 核心解耦。
 
 ## 文档入口
 
@@ -26,6 +26,7 @@ A lightweight, decentralized LAN messenger and file transfer application built w
 | [网络实验环境](docs/05-lab-environment.md) | Windows、Ubuntu、网卡、抓包与排错 |
 | [通信协议设计原则](docs/06-protocol-design.md) | 消息边界、ACK、发现、文件、安全 |
 | [能力与进度看板](docs/07-capability-matrix.md) | 实现状态与可验证目标 |
+| [双路线研发与知识索引](docs/08-product-driven-research.md) | 研究背景、知识体系、文档模板及恢复研发约定 |
 | [实验总目录](experiments/README.md) | 实验编号、依赖、输出、验收 |
 | [第一个 TCP 实验](experiments/01-tcp-basic/README.md) | 从 Socket 到完整抓包分析 |
 | [实验记录模板](experiments/TEMPLATE.md) | 可复用报告格式 |
@@ -43,7 +44,7 @@ lanlink/
 
 ## 如何开始
 
-先阅读项目目标、实验环境和实验总目录，再执行 EXP-01。初期仅使用 Rust 标准库，无需 Tokio、Tauri、数据库或 GUI。实验代码、运行记录与结论随后按步骤提交。
+当前暂缓功能开发，优先完成 EnvShelf 发布。恢复研发时先阅读项目目标、产品路线和双路线研发文档，从飞秋基础互通需求着手，按需复用既有实验设计。
 
 ## License
 
