@@ -83,7 +83,10 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    if logger.record(cli_event(Level::Info, "started", None, start)).is_err() {
+    if logger
+        .record(cli_event(Level::Info, "started", None, start))
+        .is_err()
+    {
         let _ = writeln!(err, "Error: unable to write diagnostic log.");
         return ExitCode::FAILURE;
     }
@@ -95,7 +98,10 @@ fn main() -> ExitCode {
             (1, Level::Error, "output_failed")
         }
     };
-    if logger.record(cli_event(level, event, Some(code), start)).is_err() {
+    if logger
+        .record(cli_event(level, event, Some(code), start))
+        .is_err()
+    {
         let _ = writeln!(err, "Error: unable to write diagnostic log.");
         return ExitCode::FAILURE;
     }
