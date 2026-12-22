@@ -140,8 +140,8 @@ mod tests {
             }
         }
 
-        let error = run(&["/version".into()], &mut Broken, &mut Vec::new())
-            .expect_err("write must fail");
+        let error =
+            run(&["/version".into()], &mut Broken, &mut Vec::new()).expect_err("write must fail");
         assert_eq!(error.kind(), io::ErrorKind::BrokenPipe);
     }
 }
