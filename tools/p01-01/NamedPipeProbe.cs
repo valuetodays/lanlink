@@ -126,11 +126,12 @@ public static class LanLinkPipeProbe {
                 };
                 // PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE;
                 // byte mode, blocking, PIPE_REJECT_REMOTE_CLIENTS.
-                server = CreateNamedPipe(name, 0x00080003, 8, 1, 4096, 4096, 1000, ref attributes);
+                server = CreateNamedPipe(name, 0x00080003, 8, 2, 4096, 4096, 1000, ref attributes);
                 if (server == Invalid) {
                     throw new Win32Exception(Marshal.GetLastWin32Error());
                 }
-                IntPtr duplicate = CreateNamedPipe(name, 0x00080003, 8, 1, 4096, 4096, 1000, ref attributes);
+                // Allow a second instance in principle: prove FIRST_PIPE_INSTANCE, not capacity exhaustion.
+                IntPtr duplicate = CreateNamedPipe(name, 0x00080003, 8, 2, 4096, 4096, 1000, ref attributes);
                 int collision = Marshal.GetLastWin32Error();
                 if (duplicate != Invalid) {
                     CloseHandle(duplicate);
