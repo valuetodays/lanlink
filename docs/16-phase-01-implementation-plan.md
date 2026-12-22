@@ -1,6 +1,6 @@
 # 16 · P01 Daemon、IPC 与 CLI 基础实施计划（候选 V0.1）
 
-状态：in-progress，P00.07 综合验收已通过（[证据](15-phase-00-acceptance.md)），P01.01 原生探针与契约已 verified，P01.02 进行中（.02A 双平台 CI 已通过，.02B 待实施），见 [IPC 选型与契约](17-local-ipc-contract.md)。本文为交接规划，不表示已选型/已实现。P01 只验证本地 IPC 合成事件，不建立真实 LAN 通信；不预建空网络 crate，不引入 GUI 或数据库。
+状态：in-progress，P00.07 综合验收已通过（[证据](15-phase-00-acceptance.md)），P01.01 原生探针与契约已 verified，P01.02 进行中（.02A 双平台 CI 已通过，.02B1 Linux 端点 CI 已通过，B2 待实施），见 [IPC 选型与契约](17-local-ipc-contract.md)。本文为交接规划，不表示已选型/已实现。P01 只验证本地 IPC 合成事件，不建立真实 LAN 通信；不预建空网络 crate，不引入 GUI 或数据库。
 
 ## 1. 目标
 
@@ -20,7 +20,9 @@
 ## 2.1 P01.02 增量实施
 
 - P01.02A（CI verified）：Rust 前台 daemon、OS 所有权 guard、取消、异常退出后所有权恢复、共用日志；不接收 IPC 请求，不声明状态/停止命令已经可用。
-- P01.02B：Linux socket 绑定、陈旧 socket 清理和双方 UID 验证；Windows pipe 连接、owner SID 验证、安全取消；有界的生命周期状态/停止服务接口；验证真实权限边界。
+- P01.02B1（CI verified）：Linux 固定 UID 运行目录、Unix socket 绑定、陈旧 socket 清理、内核 peer UID 验证、真实进程强杀/SIGTERM/跨会话/跨 UID 测试。尚不公开控制协议。
+- P01.02B2：Windows pipe 连接、owner SID 验证、可取消读写及对应实际进程测试。
+- P01.02B3：双平台有界生命周期状态/停止服务接口；解决权限、超时及退出清理问题，不引入临时公开协议。
 - P01.03：正式版本化 JSON 协议与 CLI start/status/stop（不使用 PID 强杀或无认证 TCP）。
 
 ## 3. .01 需要确定的约束

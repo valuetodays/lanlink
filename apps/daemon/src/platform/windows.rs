@@ -194,4 +194,9 @@ impl Instance {
             _pipe: unsafe { OwnedHandle::from_raw_handle(pipe) },
         })
     }
+
+    // Windows transport polling is added in P01.02B2.
+    pub fn poll(&self) -> io::Result<()> {
+        Ok(())
+    }
 }

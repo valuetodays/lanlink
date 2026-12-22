@@ -18,7 +18,7 @@ Daemon 持有后续网络监听；CLI/GUI 同一用户通过本机 IPC 访问它
 
 ## 2. 端点与权限契约
 
-- Linux：优先使用符合 XDG_RUNTIME_DIR 要求的本地用户临时运行目录，验证实际 owner UID 与 0700，再创建专用 lanlink 子目录 0700，socket 0600；路径长度按 UTF-8/OS 字节长度检查。headless 无 XDG_RUNTIME_DIR 时，用安全创建且检查 UID/mode/无符号链接的本机运行目录；无法证明安全则拒绝启动，不使用公共可写 socket 或 Linux abstract namespace。正式实现双方使用 kernel SO_PEERCRED 核对 UID；不信任 JSON 字段。锁文件持有单实例所有权，不能盲目 unlink 已存在的 socket；仅在证明自己拥有锁、路径类型和所有者正确且无存活服务后清理。P01.02 验证竞态、陈旧路径与恶意链接。
+- Linux：P01.02B1 修订：统一使用 root-owned sticky `/tmp` 下按有效 UID 命名的专用本地目录（0600 锁、0700 目录、0600 socket），不依据 XDG_RUNTIME_DIR 或桌面环境选择不同端点；校验 owner、mode、路径类型、无符号链接、字节长度。不同 mount namespace、管理员清理或系统临时目录政策不在此单实例保证内；无法证明安全则拒绝启动，不使用公共可写 socket 或 Linux abstract namespace。正式实现双方使用 kernel SO_PEERCRED 核对 UID；不信任 JSON 字段。锁文件持有单实例所有权，不能盲目 unlink 已存在的 socket；仅在证明自己拥有锁、路径类型和所有者正确且无存活服务后清理。P01.02 验证竞态、陈旧路径与恶意链接。
 - Windows：仅使用本地 `\\.\pipe\` 命名空间；按当前 SID 形成确定性且有界的端点名；第一次创建使用 FILE_FLAG_FIRST_PIPE_INSTANCE；后续实例须在已持有所有权期间创建。显式 owner 当前 SID、受保护 DACL 仅允许该 SID，拒 NETWORK，且 PIPE_REJECT_REMOTE_CLIENTS；不使用默认 DACL。CLI 连接时请求最小数据读写、READ_CONTROL、SYNCHRONIZE，不请求会授予 FILE_CREATE_PIPE_INSTANCE 的 GENERIC_WRITE，SQOS 使用 Identification 防止服务冒充客户端。CLI 在发送数据前从已打开管道句柄 GetSecurityInfo 核验 owner SID；错误即关闭。服务端也需要确认同一用户权限边界（后续真实不同账户/端点冒充/远端负例、同 SID 防护边界和连接取消在 .02/.05/.06 定稿验证）。本机管理员与同账户不在隔离承诺内。
 - 不将任何内部 IPC 名称、完整本机路径、真实 SID/UID 或数据正文写入默认日志。连接超时与拒绝应返回稳定错误码。
 
