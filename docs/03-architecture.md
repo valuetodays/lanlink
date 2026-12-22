@@ -1,13 +1,15 @@
 # 03 · 架构设计
 
-状态：候选架构，尚未实现。先实现实验，再根据证据收敛接口。
+状态：V0.1 组件边界已确定，技术实现候选，尚未实现。Core / Daemon / CLI / Desktop 分离；Windows、Linux 首批，macOS 后续。
 
 ## 分层
 
 ```mermaid
 flowchart TD
-    UI[Desktop UI adapter] --> CORE[Application Core]
-    CLI[CLI] --> CORE
+    UI[Desktop UI adapter] --> IPC[Local IPC]
+    CLI[CLI] --> IPC
+    IPC --> DAEMON[Daemon]
+    DAEMON --> CORE[Application Core]
     CORE --> DISC[Discovery]
     CORE --> MSG[Messaging]
     CORE --> FILE[File Transfer]
@@ -20,6 +22,9 @@ flowchart TD
     PROTO --> SEC[Secure Transport]
     SEC --> NET
     NET --> OS[OS sockets / LAN]
+    DAEMON --> PLATFORM[Platform Adapter]
+    IPC --> PLATFORM
+    PLATFORM --> OS
 ```
 
 发现报文只提供候选端点，不代表可信身份。连接经身份验证后才能执行受保护操作。
@@ -36,10 +41,20 @@ flowchart TD
 | lanlink-transfer | 文件元数据、流式传输、校验、取消、恢复 |
 | lanlink-storage | 配置、聊天记录、传输状态；SQLite 候选 |
 | lanlink-core | 应用编排、事件、稳定接口 |
-| apps/cli | 最先实现的产品入口 |
+| apps/daemon | 常驻通信服务，单一网络监听所有者、生命周期、IPC、事件分发 |
+| apps/cli | 正式产品入口、参数解析、请求响应、事件订阅、机器可读输出 |
 | apps/desktop | UI、托盘、通知，不直接管理网络 |
+| platform adapter | 隔离网卡枚举、IPC、配置路径、托盘/通知、剪贴板等 OS 差异；按需实现 |
 
-初期不必立即拆成多个 crate；在接口稳定后再形成 Cargo Workspace，避免空壳模块和过度抽象。实验用 std::net 和同步 IO；后续比较 Tokio 的必要性和资源成本。桌面候选 Qt Widgets、Slint、Direct2D 等，暂不锁定。优先开发便利度，以统一功能样例实测资源占用、皮肤、图片混排、中文输入法（包括五笔）、文件拖放、100–200% DPI 及多屏切换。Qt 需评估 Rust/C++ 桥接、构建和许可；不强制原生系统控件外观或自行实现完整渲染。UI 通过稳定应用 API 接收事件并发出命令，核心不感知 UI。初期可分别构建 UI 版本，未来按实验结果考虑重启切换，不要求同时携带多套运行库。
+P00 建立最小 Cargo Workspace，先实现必要骨架，领域模块按阶段加入，不为候选模块批量创建空壳 crate。实验用 std::net 和同步 IO；后续比较 Tokio 的必要性和资源成本。桌面候选 Qt Widgets、Slint 等跨平台框架，暂不锁定；Direct2D 等单平台 API 仅可作为适配实现或对照实验，不作唯一 GUI 方案。优先开发便利度，以统一功能样例实测资源占用、皮肤、图片混排、中文输入法（包括五笔）、文件拖放、100–200% DPI 及多屏切换。Qt 需评估 Rust/C++ 桥接、构建和许可；不强制原生系统控件外观或自行实现完整渲染。UI 通过本地 IPC 接收事件并发出命令，核心不感知 UI。初期可分别构建 UI 版本，未来按实验结果考虑重启切换，不要求同时携带多套运行库。
+
+## CLI 与后台进程边界
+
+- CLI 与 GUI 经本机 IPC 访问同一 Daemon；退出 CLI 监听或 GUI 不默认关闭 Daemon。后台不自动对公网开放 IPC，要求本地身份/权限边界、超时、大小和订阅资源上限；跨用户访问及服务生命周期细节在 P01 决定。
+- CLI 支持 Windows 风格（例如 lanlink /help、lanlink /sendtext /to:xxx "Hello"），兼顾 Linux 风格（如 lanlink sendtext --to xxx "Hello"）；最终语法、引用规则、目标歧义处理及退出码在 P01 写入契约。
+- 候选命令：help、version、start、stop、status、users、sendtext、sendimage、sendfile、listen、receive、inbox。能力随阶段实现，未实现命令不得假装成功。
+- 接收：listen 订阅实时事件、Ctrl+C 只退出当前 CLI；receive 等待一个新事件并有超时；inbox 候选为有限内存记录，不等于持久化历史。P01 定义多个订阅者、积压/溢出、事件游标与确认语义。JSON/JSONL 可机读输出；诊断信息与业务输出分离，发送成功不等于远端确认。
+- P01 先验证合成事件的本地 IPC，再接入 P02–P05 的网络能力。具体 IPC 机制与进程管理不在 P00 锁定。
 
 ## 可观测性（候选）
 
