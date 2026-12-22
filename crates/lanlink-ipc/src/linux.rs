@@ -1,8 +1,6 @@
 //! Linux x86_64 native endpoint primitives shared by client and daemon.
-use crate::Method;
-use lanlink_core::ipc::{
-    self, CONNECT_BUDGET, ErrorCode, FRAME_BUDGET, Outcome, ProtocolError, State,
-};
+use crate::{Method, protocol_error};
+use lanlink_core::ipc::{self, CONNECT_BUDGET, ErrorCode, FRAME_BUDGET, State};
 use std::fs;
 use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
@@ -130,25 +128,6 @@ fn connect_error(error: io::Error) -> ErrorCode {
     }
 }
 
-fn frame_error(error: io::Error) -> ErrorCode {
-    match error.kind() {
-        io::ErrorKind::TimedOut => ErrorCode::Timeout,
-        io::ErrorKind::PermissionDenied => ErrorCode::AccessDenied,
-        io::ErrorKind::InvalidData
-        | io::ErrorKind::UnexpectedEof
-        | io::ErrorKind::ConnectionReset
-        | io::ErrorKind::BrokenPipe => ErrorCode::InvalidFrame,
-        _ => ErrorCode::Internal,
-    }
-}
-
-fn protocol_error(error: ProtocolError) -> ErrorCode {
-    match error {
-        ProtocolError::InvalidFrame => ErrorCode::InvalidFrame,
-        ProtocolError::UnsupportedVersion => ErrorCode::UnsupportedVersion,
-    }
-}
-
 fn pause(deadline: Instant) {
     thread::sleep(
         deadline
@@ -197,7 +176,7 @@ fn exchange(
     payload: &[u8],
     deadline: Instant,
 ) -> Result<State, ErrorCode> {
-    let mut transfer = |buffer: &mut [u8], write: bool, deadline: Instant| {
+    crate::exchange(method, request_id, payload, deadline, |buffer, write, deadline| {
         loop {
             if Instant::now() >= deadline {
                 return Err(io::ErrorKind::TimedOut.into());
@@ -213,14 +192,7 @@ fn exchange(
                 other => return other,
             }
         }
-    };
-    ipc::write_frame(&mut transfer, payload, deadline).map_err(frame_error)?;
-    let response = ipc::read_frame(&mut transfer, deadline).map_err(frame_error)?;
-    match ipc::decode_response(&response, request_id).map_err(protocol_error)? {
-        Outcome::Success(state) if state == method.expected_state() => Ok(state),
-        Outcome::Success(_) => Err(ErrorCode::InvalidFrame),
-        Outcome::Failure(code) => Err(code),
-    }
+    })
 }
 
 pub(crate) fn request(method: Method, request_id: &str) -> Result<State, ErrorCode> {

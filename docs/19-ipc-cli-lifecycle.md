@@ -68,3 +68,17 @@ B 拆分为 B1 Linux + 共享客户端入口、B2 Windows；B2 完成后再开�
 | 双平台现有回归 | fmt、严格 Clippy、locked 构建和测试、下载产物校验与 P00/P01.01/.02 原生脚本成功 |
 
 [CI #62](https://github.com/valuetodays/lanlink/actions/runs/51087860028) 首次因 rustfmt 格式差异失败，修正后 #63 通过，未跳过检查。Linux production_client_and_daemon 在通常工作区测试中标 ignored，但专用 CI step 明确执行成功；绝不把 ignored 计为通过。测试中的 peer UID 不匹配为同账户 fd + 故意错误 UID 校验，既有真实跨 UID 的 daemon 端拒绝继续回归，尚未实测不同用户伪装服务端、用户实机及真实 LAN。耗时是 fixture 整段运行，不是性能基准。最终文档 head、合并及 main CI 见 PR #20 评论。下一步 B2 Windows 生产客户端，再到 C。
+
+## B2：Windows 生产客户端（实施候选）
+
+基线 main 2b00b62b107f29ed5824c46f60b31054111fb295，[CI #65](https://github.com/valuetodays/lanlink/actions/runs/51089016629) 双平台成功。B2 使 lanlink-ipc 的 request 入口同样支持 Windows；不增加公开 CLI 命令，不增加第三方依赖。将 daemon 已验证的 Windows 原生管道、当前 SID、owner 查询、OVERLAPPED 生命周期与 3 项原生 fixture 移至 lanlink-ipc，daemon 保留控制协议、信号和进程生命周期；双方共用同一 native transport。Linux 的帧读写、关联/状态及异常映射移至共同 exchange 逻辑，不改变其语义。
+
+- 固定本机 `\\.\pipe\lanlink-v1-{SID}`。CreateFileW 请求 FILE_READ_DATA | FILE_WRITE_DATA | READ_CONTROL | SYNCHRONIZE（0x00120003），OPEN_EXISTING，FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION（0x40110000）；不请求 GENERIC_WRITE、FILE_CREATE_PIPE_INSTANCE 或高于 Identification 的 SQOS。成功打开后，GetSecurityInfo(SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION) 从该 handle 查询 owner，校验当前 process token 的 SID；失败/不匹配关闭且不发帧。与 B1 同账户信任边界相同，不防同 SID、管理员/已失陷系统。
+- 连接预算 3s，ERROR_PIPE_BUSY 每次间隔至多 5ms 重试，缺失端点立即 NOT_RUNNING；权限及 owner 无法验证 ACCESS_DENIED；其余连接 IO INTERNAL；不自动创建端点、不回退 TCP。使用绝对单调截止覆盖 SID 查询、打开和 owner 验证，正常本地内核调用返回后检查截止，不承诺异常内核卡死时的硬实时保证。
+- 完整请求和响应共用 5s deadline；底层使用同一个原生 overlapped transfer，超期 CancelIoEx 并等待取消完成后才回收 OVERLAPPED/缓冲区；关闭之前消费响应，不 FlushFileBuffers、不重发请求。断管/无数据/断开（109/232/233）和无法完整读写的消息片段（234）归 INVALID_FRAME，版本/关联/状态/业务错误由公共 exchange 处理。
+- 新增 Windows 独立命名空间负例：不存在、无效 ID、已打开 handle owner 错配、busy 3s、沉默 peer 5s、错误关联/版本/状态/合法业务错误、断管。迁移既有 native 3 项测试；现有 Windows restricted token/强杀/重复启动等回归仍运行。owner 错配 fixture 是当前账户的真实 pipe 与故意错误的 expected SID，不是不同 Windows 登录账户模拟；完整跨账户/远程访问仍待 P01.05/.06。
+- 双平台均明确运行真实 Release Daemon 与正式 Rust IPC 客户端的 status/status/stop/正常退出/NOT_RUNNING 集成测试；生产端点仅在隔离 CI 用户执行，默认 cargo test 标 ignored，专用 gate 不跳过。用户真实 Windows 10/11、Ubuntu 与 LAN 尚未执行本阶段实机验收。
+
+官方依据：[Named Pipe Client](https://learn.microsoft.com/en-us/windows/win32/ipc/named-pipe-client)、[CreateFileW](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-createfilew)、[Named Pipe Security and Access Rights](https://learn.microsoft.com/en-us/windows/win32/ipc/named-pipe-security-and-access-rights)、[GetSecurityInfo](https://learn.microsoft.com/en-us/windows/win32/api/aclapi/nf-aclapi-getsecurityinfo)、[CancelIoEx](https://learn.microsoft.com/en-us/windows/win32/fileio/cancelioex-func)。
+
+验证：工作区 fmt、严格 Clippy、locked 构建/测试与既有产物、两个平台真实 Daemon gate；`cargo test -p lanlink-daemon --release --locked --test ipc_client -- --ignored --nocapture`。实际结果待 CI，不预先标为 verified。

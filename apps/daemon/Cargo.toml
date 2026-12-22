@@ -10,6 +10,4 @@ publish = false
 
 [dependencies]
 lanlink-core.workspace = true
-
-[target.'cfg(target_os = "linux")'.dependencies]
 lanlink-ipc.workspace = true

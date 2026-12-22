@@ -1,4 +1,4 @@
-#![cfg(target_os = "linux")]
+#![cfg(any(target_os = "linux", target_os = "windows"))]
 
 use lanlink_core::ipc::{ErrorCode, State};
 use lanlink_ipc::{Method, request};
