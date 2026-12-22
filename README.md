@@ -4,7 +4,7 @@ A lightweight, decentralized LAN messenger and file transfer application built w
 
 一个轻量、去中心化、无需中心服务器的局域网即时通信与文件传输工具。同时也是 Rust 网络编程、计算机网络与可观测性的实践工程。
 
-> 当前状态：总体路线 V0.1 已确定；P00 工程基础建设已验收（Windows 10/11、Ubuntu Server x64）；P01.01 原生 IPC 选型与探针已通过；下一步 P01.02。尚未实现通信功能，性能目标待验证。
+> 当前状态：总体路线 V0.1 已确定；P00 工程基础建设已验收（Windows 10/11、Ubuntu Server x64）；P01.01 原生 IPC 选型与探针已通过；P01.02A 前台 Daemon 骨架实施中。尚未实现通信功能，性能目标待验证。
 
 ## 三个目标
 
@@ -36,6 +36,7 @@ A lightweight, decentralized LAN messenger and file transfer application built w
 | [P00.07 综合验收](docs/15-phase-00-acceptance.md) | 双平台实机验收脚本、证据与限制 |
 | [P01 实施计划](docs/16-phase-01-implementation-plan.md) | Daemon、IPC、CLI 基础任务及门槛 |
 | [P01.01 本机 IPC 选型与契约](docs/17-local-ipc-contract.md) | OS 原生 IPC、权限负例、协议与边界 |
+| [P01.02 Daemon 生命周期](docs/18-daemon-lifecycle.md) | 前台、所有权与验证边界 |
 | [实验总目录](experiments/README.md) | 实验编号、依赖、输出、验收 |
 | [第一个 TCP 实验](experiments/01-tcp-basic/README.md) | 从 Socket 到完整抓包分析 |
 | [实验记录模板](experiments/TEMPLATE.md) | 可复用报告格式 |
@@ -50,9 +51,14 @@ lanlink/
 ├── rust-toolchain.toml
 ├── crates/lanlink-core/   # 平台无关核心
 ├── apps/cli/              # lanlink CLI
+├── apps/daemon/           # lanlink-daemon 前台进程
 ├── docs/                  # 目标、架构、流程、决策
 └── experiments/           # 独立实验及验证记录
 ```
+
+## Daemon 开发预览（P01.02A）
+
+`cargo run --locked --bin lanlink-daemon -- --foreground`：取得本用户独占所有权后输出 `READY` 并等待 Ctrl+C（Linux 也支持 SIGTERM）。暂不处理 IPC 请求、设备发现或消息，不支持 CLI start/status/stop。不是正式发布产物。
 
 ## 如何开始
 

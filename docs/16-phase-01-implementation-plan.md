@@ -1,6 +1,6 @@
 # 16 · P01 Daemon、IPC 与 CLI 基础实施计划（候选 V0.1）
 
-状态：in-progress，P00.07 综合验收已通过（[证据](15-phase-00-acceptance.md)），P01.01 原生探针与契约已 verified，P01.02 待开始，见 [IPC 选型与契约](17-local-ipc-contract.md)。本文为交接规划，不表示已选型/已实现。P01 只验证本地 IPC 合成事件，不建立真实 LAN 通信；不预建空网络 crate，不引入 GUI 或数据库。
+状态：in-progress，P00.07 综合验收已通过（[证据](15-phase-00-acceptance.md)），P01.01 原生探针与契约已 verified，P01.02 进行中（.02A 代码与 CI 待验证），见 [IPC 选型与契约](17-local-ipc-contract.md)。本文为交接规划，不表示已选型/已实现。P01 只验证本地 IPC 合成事件，不建立真实 LAN 通信；不预建空网络 crate，不引入 GUI 或数据库。
 
 ## 1. 目标
 
@@ -16,6 +16,12 @@
 | P01.04 | 合成事件源、实时 listen /listen，限时 receive /receive；事件 ID、边界、多个订阅者、背压、取消、断连恢复；明确是否提供有界 inbox | 两 CLI 同时接收合成事件，慢客户端不会阻塞服务，超时及 Ctrl+C 不停止 Daemon，异常关闭释放订阅；依赖 .03 |
 | P01.05 | 异常与并发自动化验证、文档及 CLI/Daemon 产物追溯 | 双平台进程测试、资源上限、权限负例、锁及超时、实际日志隐私、产物下载执行；依赖 .02–.04 |
 | P01.06 | 综合实机验收与 P02 交接 | Windows 10/11 与 Ubuntu 实际启停、订阅与接收、合成数据、故障恢复；更新 C20/C21/C24；依赖 .05 |
+
+## 2.1 P01.02 增量实施
+
+- P01.02A：Rust 前台 daemon、OS 所有权 guard、取消、异常退出后所有权恢复、共用日志；不接收 IPC 请求，不声明状态/停止命令已经可用。
+- P01.02B：Linux socket 绑定、陈旧 socket 清理和双方 UID 验证；Windows pipe 连接、owner SID 验证、安全取消；有界的生命周期状态/停止服务接口；验证真实权限边界。
+- P01.03：正式版本化 JSON 协议与 CLI start/status/stop（不使用 PID 强杀或无认证 TCP）。
 
 ## 3. .01 需要确定的约束
 
