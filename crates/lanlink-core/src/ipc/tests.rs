@@ -53,8 +53,14 @@ fn rejects_invalid_request_shapes_without_reflecting_input() {
 #[test]
 fn response_roundtrip_correlation_and_version() {
     let running = Outcome::Success(State::Running);
-    assert_eq!(encode_response("r-1", running).unwrap(), RESPONSE.as_bytes());
-    assert_eq!(decode_response(RESPONSE.as_bytes(), "r-1").unwrap(), running);
+    assert_eq!(
+        encode_response("r-1", running).unwrap(),
+        RESPONSE.as_bytes()
+    );
+    assert_eq!(
+        decode_response(RESPONSE.as_bytes(), "r-1").unwrap(),
+        running
+    );
     for outcome in [
         Outcome::Success(State::Stopping),
         Outcome::Failure(ErrorCode::UnknownMethod),

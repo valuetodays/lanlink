@@ -150,7 +150,10 @@ fn object<T: DeserializeOwned>(payload: &[u8]) -> Result<T, ProtocolError> {
     }
     let value = std::str::from_utf8(payload).map_err(|_| ProtocolError::InvalidFrame)?;
     // Serde also supports positional struct sequences; our wire requires objects.
-    if !value.trim_start_matches([' ', '\t', '\r', '\n']).starts_with('{') {
+    if !value
+        .trim_start_matches([' ', '\t', '\r', '\n'])
+        .starts_with('{')
+    {
         return Err(ProtocolError::InvalidFrame);
     }
     // Typed fields reject duplicates (including escaped key aliases) and unknowns.
@@ -189,9 +192,7 @@ pub fn encode_request(request_id: &str, method: &str) -> Result<Vec<u8>, Protoco
 pub fn decode_request(payload: &[u8]) -> Result<Request, ProtocolError> {
     let request: RequestIn = object(payload)?;
     version(request.v)?;
-    if request.kind != "request"
-        || !identifier(&request.request_id)
-        || !identifier(&request.method)
+    if request.kind != "request" || !identifier(&request.request_id) || !identifier(&request.method)
     {
         return Err(ProtocolError::InvalidFrame);
     }
