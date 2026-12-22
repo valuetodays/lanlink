@@ -9,4 +9,4 @@ mod imp;
 #[cfg(not(any(target_os = "linux", target_os = "windows")))]
 compile_error!("LanLink daemon currently supports Windows and Linux only");
 
-pub use imp::{Instance, install_stop_handler};
+pub use imp::{Instance, prepare};

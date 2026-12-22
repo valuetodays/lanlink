@@ -13,6 +13,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 unsafe extern "C" {
+    fn setsid() -> i32;
     fn signal(number: i32, handler: extern "C" fn(i32)) -> usize;
 }
 
@@ -20,7 +21,11 @@ extern "C" fn stop_handler(_: i32) {
     STOP.store(true, Ordering::Relaxed);
 }
 
-pub fn install_stop_handler() -> io::Result<()> {
+pub fn prepare(background: bool) -> io::Result<()> {
+    // SAFETY: setsid takes no arguments and changes only this process session.
+    if background && unsafe { setsid() } == -1 {
+        return Err(io::Error::last_os_error());
+    }
     // SAFETY: static handler only stores to a lock-free atomic bool.
     // SIGINT and SIGTERM are 2 and 15 on supported Linux targets.
     for number in [2, 15] {

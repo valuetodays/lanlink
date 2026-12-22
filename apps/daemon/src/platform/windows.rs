@@ -18,7 +18,11 @@ extern "system" fn stop_handler(event: u32) -> i32 {
     0
 }
 
-pub fn install_stop_handler() -> io::Result<()> {
+pub fn prepare(background: bool) -> io::Result<()> {
+    // CLI launches background mode with DETACHED_PROCESS; cancellation is IPC.
+    if background {
+        return Ok(());
+    }
     // SAFETY: static callback has the documented ABI and writes only an atomic.
     if unsafe { SetConsoleCtrlHandler(stop_handler, 1) } == 0 {
         return Err(io::Error::last_os_error());

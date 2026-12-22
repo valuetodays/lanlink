@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Action {
+    Start,
     Status,
     Stop,
 }
@@ -38,6 +39,7 @@ fn execute(
 ) -> Result<&'static str, ErrorCode> {
     let deadline = Instant::now() + CONNECT_BUDGET + FRAME_BUDGET;
     match action {
+        Action::Start => crate::start::execute(request, convergence_budget),
         Action::Status => match request(Method::Status, deadline)? {
             State::Running => Ok("running"),
             State::Stopping => Err(ErrorCode::InvalidFrame),
