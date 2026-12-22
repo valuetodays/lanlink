@@ -176,4 +176,40 @@ public static class LanLinkPipeProbe {
             }
         }
     }
+
+    // Only called by the disposable CI process test. The actual Rust daemon
+    // owns this endpoint; the C# client does not create a server.
+    public static void CheckProductionEndpoint() {
+        using (WindowsIdentity identity = WindowsIdentity.GetCurrent()) {
+            string name = @"\\.\pipe\lanlink-v1-" + identity.User.Value;
+            CheckRestrictedClient(name, identity);
+            for (int attempt = 0; attempt < 3; attempt++) {
+                IntPtr client = Invalid;
+                var deadline = System.Diagnostics.Stopwatch.StartNew();
+                while (deadline.ElapsedMilliseconds < 3000) {
+                    client = Open(name);
+                    if (client != Invalid) {
+                        break;
+                    }
+                    int error = Marshal.GetLastWin32Error();
+                    Require(error == 231, "expected busy while reconnecting, actual=" + error);
+                    System.Threading.Thread.Sleep(20);
+                }
+                Require(client != Invalid, "production pipe connect timed out");
+                try {
+                    // Daemon deliberately disconnects without reading/responding.
+                    byte[] data = new byte[1];
+                    uint read;
+                    bool result = ReadFile(client, data, 1, out read, IntPtr.Zero);
+                    int error = Marshal.GetLastWin32Error();
+                    Require((result && read == 0) ||
+                            (!result && (error == 109 || error == 232 || error == 233)),
+                            "unexpected production pipe response");
+                } finally {
+                    CloseHandle(client);
+                }
+            }
+            Console.WriteLine("[PASS] actual daemon admits and disconnects three consecutive clients");
+        }
+    }
 }

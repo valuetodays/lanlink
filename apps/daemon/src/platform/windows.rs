@@ -1,12 +1,27 @@
 use crate::STOP;
+use std::cell::UnsafeCell;
 use std::ffi::c_void;
 use std::io;
 use std::mem::size_of;
-use std::os::windows::io::{FromRawHandle, OwnedHandle};
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::ptr::{null, null_mut};
 use std::sync::atomic::Ordering;
 
 type Handle = *mut c_void;
+
+const ERROR_IO_PENDING: i32 = 997;
+const ERROR_IO_INCOMPLETE: i32 = 996;
+const ERROR_PIPE_CONNECTED: i32 = 535;
+
+// OVERLAPPED x64 ABI: ULONG_PTR, ULONG_PTR, union of offsets/pointer, HANDLE.
+#[repr(C)]
+struct Overlapped {
+    internal: usize,
+    internal_high: usize,
+    offset: u32,
+    offset_high: u32,
+    event: Handle,
+}
 
 #[repr(C)]
 struct SecurityAttributes {
@@ -18,6 +33,21 @@ struct SecurityAttributes {
 #[link(name = "kernel32")]
 unsafe extern "system" {
     fn GetCurrentProcess() -> Handle;
+    fn CreateEventW(
+        attributes: *const c_void,
+        manual: i32,
+        initial: i32,
+        name: *const u16,
+    ) -> Handle;
+    fn ConnectNamedPipe(pipe: Handle, overlapped: *mut Overlapped) -> i32;
+    fn DisconnectNamedPipe(pipe: Handle) -> i32;
+    fn CancelIoEx(handle: Handle, overlapped: *mut Overlapped) -> i32;
+    fn GetOverlappedResult(
+        handle: Handle,
+        overlapped: *mut Overlapped,
+        transferred: *mut u32,
+        wait: i32,
+    ) -> i32;
     fn LocalFree(memory: *mut c_void) -> *mut c_void;
     fn SetConsoleCtrlHandler(handler: extern "system" fn(u32) -> i32, add: i32) -> i32;
     fn CreateNamedPipeW(
@@ -115,9 +145,14 @@ fn current_sid() -> io::Result<String> {
     {
         return Err(io::Error::last_os_error());
     }
+    sid_string(buffer[0] as *const c_void)
+}
+
+// Caller supplies a valid SID obtained from a successful Windows API.
+fn sid_string(sid: *const c_void) -> io::Result<String> {
     let mut sid_text = null_mut();
-    // SAFETY: first field of TOKEN_USER is PSID, valid while buffer lives.
-    if unsafe { ConvertSidToStringSidW(buffer[0] as *const c_void, &mut sid_text) } == 0 {
+    // SAFETY: the caller retains the backing SID allocation.
+    if unsafe { ConvertSidToStringSidW(sid, &mut sid_text) } == 0 {
         return Err(io::Error::last_os_error());
     }
     let _allocation = LocalAllocation(sid_text.cast());
@@ -135,10 +170,78 @@ fn current_sid() -> io::Result<String> {
     Err(io::Error::other("invalid SID length"))
 }
 
+// A single operation owns a stable heap OVERLAPPED and a manual-reset event.
+// The pipe must outlive this operation. Drop drains any pending kernel I/O.
+struct Operation {
+    pipe: Handle,
+    data: Box<UnsafeCell<Overlapped>>,
+    _event: OwnedHandle,
+    pending: bool,
+}
+
+impl Operation {
+    fn new(pipe: Handle) -> io::Result<Self> {
+        // SAFETY: unnamed manual-reset event, not inheritable, initially clear.
+        let event = unsafe { CreateEventW(null(), 1, 0, null()) };
+        if event.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(Self {
+            pipe,
+            data: Box::new(UnsafeCell::new(Overlapped {
+                internal: 0,
+                internal_high: 0,
+                offset: 0,
+                offset_high: 0,
+                event,
+            })),
+            // SAFETY: successful CreateEventW returns a unique handle.
+            _event: unsafe { OwnedHandle::from_raw_handle(event) },
+            pending: false,
+        })
+    }
+
+    fn result(&mut self, wait: bool) -> io::Result<Option<u32>> {
+        let mut transferred = 0;
+        // SAFETY: pipe, stable OVERLAPPED and event remain live until completion.
+        if unsafe {
+            GetOverlappedResult(
+                self.pipe,
+                self.data.get(),
+                &mut transferred,
+                i32::from(wait),
+            )
+        } != 0
+        {
+            self.pending = false;
+            return Ok(Some(transferred));
+        }
+        let error = io::Error::last_os_error();
+        if error.raw_os_error() == Some(ERROR_IO_INCOMPLETE) {
+            return Ok(None);
+        }
+        self.pending = false;
+        Err(error)
+    }
+}
+
+impl Drop for Operation {
+    fn drop(&mut self) {
+        if self.pending {
+            // SAFETY: operation is still allocated; cancellation can race with
+            // normal completion, so always reap before releasing the memory.
+            unsafe { CancelIoEx(self.pipe, self.data.get()) };
+            // Local named-pipe cancellation is expected to complete promptly.
+            // Do not free OVERLAPPED merely because a time budget expired.
+            while matches!(self.result(true), Ok(None)) {}
+        }
+    }
+}
+
 pub struct Instance {
-    // First named-pipe instance is held for the full lifecycle. No accept
-    // or read/write in .02A, and the OS removes it when the process dies.
-    _pipe: OwnedHandle,
+    // Drop order matters: drain pending accept before closing the pipe handle.
+    pending: Option<Operation>,
+    pipe: OwnedHandle,
 }
 
 impl Instance {
@@ -166,12 +269,12 @@ impl Instance {
             inherit_handle: 0,
         };
         // SAFETY: terminated local name and fully initialized security descriptor
-        // remain alive; duplex | FIRST_PIPE_INSTANCE, byte mode | REJECT_REMOTE.
+        // remain alive; duplex | FIRST_PIPE_INSTANCE | OVERLAPPED, byte mode | REJECT_REMOTE.
         // Two allowed instances isolate first-instance exclusivity from capacity.
         let pipe = unsafe {
             CreateNamedPipeW(
                 name.as_ptr(),
-                0x0008_0003,
+                0x4008_0003,
                 8,
                 2,
                 4096,
@@ -191,12 +294,73 @@ impl Instance {
         }
         // SAFETY: successful CreateNamedPipeW returns a uniquely owned handle.
         Ok(Self {
-            _pipe: unsafe { OwnedHandle::from_raw_handle(pipe) },
+            pending: None,
+            pipe: unsafe { OwnedHandle::from_raw_handle(pipe) },
         })
     }
 
-    // Windows transport polling is added in P01.02B2.
-    pub fn poll(&self) -> io::Result<()> {
+    // A connection can complete before ConnectNamedPipe is called, or the
+    // peer can close during accept. Keep the first instance for the lifetime.
+    fn accept(&mut self) -> io::Result<bool> {
+        if let Some(operation) = &mut self.pending {
+            match operation.result(false) {
+                Ok(None) => return Ok(false),
+                Ok(Some(_)) => {
+                    self.pending = None;
+                    return Ok(true);
+                }
+                Err(error) => {
+                    self.pending = None;
+                    if matches!(error.raw_os_error(), Some(109 | 232 | 233)) {
+                        self.disconnect()?;
+                        return Ok(false);
+                    }
+                    return Err(error);
+                }
+            }
+        }
+        let mut operation = Operation::new(self.pipe.as_raw_handle())?;
+        // SAFETY: overlapped pipe and stable operation with live manual-reset event.
+        if unsafe { ConnectNamedPipe(operation.pipe, operation.data.get()) } != 0 {
+            return Ok(true);
+        }
+        let error = io::Error::last_os_error();
+        match error.raw_os_error() {
+            Some(ERROR_IO_PENDING) => {
+                operation.pending = true;
+                self.pending = Some(operation);
+                Ok(false)
+            }
+            Some(ERROR_PIPE_CONNECTED) => Ok(true),
+            Some(109 | 232 | 233) => {
+                self.disconnect()?;
+                Ok(false)
+            }
+            _ => Err(error),
+        }
+    }
+
+    fn disconnect(&self) -> io::Result<()> {
+        // SAFETY: no pending operations on this connection; the handle is live.
+        if unsafe { DisconnectNamedPipe(self.pipe.as_raw_handle()) } == 0 {
+            let error = io::Error::last_os_error();
+            if !matches!(error.raw_os_error(), Some(109 | 232 | 233)) {
+                return Err(error);
+            }
+        }
+        Ok(())
+    }
+
+    // Server authorization is enforced by the native protected DACL and
+    // remote rejection at connect time. B2 does not read or emit a protocol.
+    pub fn poll(&mut self) -> io::Result<()> {
+        if self.accept()? {
+            self.disconnect()?;
+        }
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "windows_tests.rs"]
+mod tests;

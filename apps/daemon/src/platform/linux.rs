@@ -251,7 +251,7 @@ impl Instance {
 
     /// No protocol is exposed in B1. Drain at most one connection per tick,
     /// verifying kernel credentials before closing without sending data.
-    pub fn poll(&self) -> io::Result<()> {
+    pub fn poll(&mut self) -> io::Result<()> {
         match self.accept() {
             Ok(_) => Ok(()),
             Err(error) if error.kind() == io::ErrorKind::PermissionDenied => Ok(()),
