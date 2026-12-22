@@ -1,6 +1,6 @@
 # 16 · P01 Daemon、IPC 与 CLI 基础实施计划（候选 V0.1）
 
-状态：in-progress，P00.07 综合验收已通过（[证据](15-phase-00-acceptance.md)），P01.01 原生探针与契约已 verified，P01.02 进行中（.02A 双平台 CI 已通过，.02B1 Linux 端点 CI 已通过，B2 Windows 原生连接 CI 已通过，B3 待实施），见 [IPC 选型与契约](17-local-ipc-contract.md)。本文为交接规划，不表示已选型/已实现。P01 只验证本地 IPC 合成事件，不建立真实 LAN 通信；不预建空网络 crate，不引入 GUI 或数据库。
+状态：in-progress，P00.07 综合验收已通过（[证据](15-phase-00-acceptance.md)），P01.01 原生探针与契约已 verified，P01.02 代码已通过 CI（.02A 双平台 CI 已通过，.02B1 Linux 端点 CI 已通过，B2 Windows 原生连接 CI 已通过，B3 有界控制服务代码已通过双平台 CI，下一步 P01.03），见 [IPC 选型与契约](17-local-ipc-contract.md)。本文为交接规划，不表示已选型/已实现。P01 只验证本地 IPC 合成事件，不建立真实 LAN 通信；不预建空网络 crate，不引入 GUI 或数据库。
 
 ## 1. 目标
 
@@ -11,7 +11,7 @@
 | ID | 交付 | 验收及依赖 |
 | --- | --- | --- |
 | P01.01（verified） | IPC 调研及契约：Windows named pipe、Linux Unix socket、跨平台库与 loopback 替代方案比较；用户权限、路径/命名、版本、请求/响应/事件帧、大小/超时、错误码 | 官方依据、小型双平台探针、未授权访问拒绝、记录选型/依赖及限制；依赖 P00 |
-| P01.02 | Daemon 骨架及进程生命周期：前台模式、启动、状态、停止；单实例所有权、异常退出、陈旧端点处理；共享日志 | 同时启动竞态仅一实例，明确未运行/已运行，停止释放资源，异常恢复，不误杀其他进程；依赖 .01 |
+| P01.02（CI verified；正式 CLI 留 .03） | Daemon 骨架及进程生命周期：前台模式、启动、状态、停止；单实例所有权、异常退出、陈旧端点处理；共享日志 | 同时启动竞态仅一实例，明确未运行/已运行，停止释放资源，异常恢复，不误杀其他进程；依赖 .01 |
 | P01.03 | 本机 IPC 请求响应、CLI start/status/stop；兼容 /help 和 /version /buildinfo；规范文本及机器可读输出、退出码 | 成功/失败/超时/坏帧/版本不兼容可辨，stderr 与 stdout 分离，不允许未授权连接；依赖 .01–.02 |
 | P01.04 | 合成事件源、实时 listen /listen，限时 receive /receive；事件 ID、边界、多个订阅者、背压、取消、断连恢复；明确是否提供有界 inbox | 两 CLI 同时接收合成事件，慢客户端不会阻塞服务，超时及 Ctrl+C 不停止 Daemon，异常关闭释放订阅；依赖 .03 |
 | P01.05 | 异常与并发自动化验证、文档及 CLI/Daemon 产物追溯 | 双平台进程测试、资源上限、权限负例、锁及超时、实际日志隐私、产物下载执行；依赖 .02–.04 |
@@ -22,7 +22,7 @@
 - P01.02A（CI verified）：Rust 前台 daemon、OS 所有权 guard、取消、异常退出后所有权恢复、共用日志；不接收 IPC 请求，不声明状态/停止命令已经可用。
 - P01.02B1（CI verified）：Linux 固定 UID 运行目录、Unix socket 绑定、陈旧 socket 清理、内核 peer UID 验证、真实进程强杀/SIGTERM/跨会话/跨 UID 测试。尚不公开控制协议。
 - P01.02B2（Windows CI verified）：Windows pipe 连接、owner SID 验证、可取消读写及对应实际进程测试。
-- P01.02B3：双平台有界生命周期状态/停止服务接口；解决权限、超时及退出清理问题，不引入临时公开协议。
+- P01.02B3（CI verified）：双平台有界生命周期状态/停止服务接口（实现及验收边界见 [生命周期](18-daemon-lifecycle.md)）；解决权限、超时及退出清理问题，不引入临时公开协议。
 - P01.03：正式版本化 JSON 协议与 CLI start/status/stop（不使用 PID 强杀或无认证 TCP）。
 
 ## 3. .01 需要确定的约束

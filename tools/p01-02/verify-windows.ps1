@@ -13,6 +13,7 @@ function Start-Daemon {
     $stdout = Join-Path $root ("ready-" + [Guid]::NewGuid().ToString('N') + ".txt")
     $stderr = "$stdout.err"
     $script:daemon = Start-Process -FilePath $bin -ArgumentList '--foreground' -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+    $null = $daemon.Handle
     $wait = [Diagnostics.Stopwatch]::StartNew()
     while ($wait.ElapsedMilliseconds -lt 5000) {
         if ($daemon.HasExited) { throw 'daemon exited before readiness' }
@@ -58,6 +59,16 @@ try {
     Start-Daemon
     [LanLinkPipeProbe]::CheckProductionEndpoint()
     Write-Output '[PASS] actual daemon forced termination and recovery'
+    [LanLinkPipeProbe]::CheckProductionStop()
+    Require ($daemon.WaitForExit(7000)) 'IPC stop did not exit'
+    Require ($daemon.ExitCode -eq 0) 'IPC stop unexpected exit code'
+    $daemon = $null
+    Require ((Get-ChildItem $root -File -Recurse | Select-String -SimpleMatch 'event=stopped' -Quiet) -contains $true) 'stop log missing'
+    Start-Daemon
+    [LanLinkPipeProbe]::CheckProductionStop()
+    Require ($daemon.WaitForExit(7000)) 'recovered daemon did not stop'
+    Require ($daemon.ExitCode -eq 0) 'recovered daemon unexpected exit code'
+    Write-Output '[PASS] IPC stop and endpoint recovery'
     $rc = 0
 } catch {
     Write-Output "[FAIL] $($_.Exception.Message)"

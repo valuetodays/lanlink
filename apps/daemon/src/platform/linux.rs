@@ -1,12 +1,14 @@
-use crate::STOP;
+use crate::{STOP, control};
 use std::fs::{self, DirBuilder, File, OpenOptions, TryLockError};
-use std::io;
+use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
+use std::thread;
+use std::time::{Duration, Instant};
 
 unsafe extern "C" {
     fn geteuid() -> u32;
@@ -249,11 +251,37 @@ impl Instance {
         }
     }
 
-    /// No protocol is exposed in B1. Drain at most one connection per tick,
-    /// verifying kernel credentials before closing without sending data.
     pub fn poll(&mut self) -> io::Result<()> {
         match self.accept() {
-            Ok(_) => Ok(()),
+            Ok(Some(mut stream)) => {
+                let result = control::serve(|buffer, write, deadline| {
+                    loop {
+                        if STOP.load(Ordering::Relaxed) {
+                            return Err(io::Error::from(io::ErrorKind::Interrupted));
+                        }
+                        if Instant::now() >= deadline {
+                            return Err(io::Error::from(io::ErrorKind::TimedOut));
+                        }
+                        let result = if write {
+                            stream.write(buffer)
+                        } else {
+                            stream.read(buffer)
+                        };
+                        match result {
+                            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                                thread::sleep(Duration::from_millis(5));
+                            }
+                            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+                            other => return other,
+                        }
+                    }
+                });
+                if matches!(result, Ok(true)) {
+                    STOP.store(true, Ordering::Relaxed);
+                }
+                Ok(())
+            }
+            Ok(None) => Ok(()),
             Err(error) if error.kind() == io::ErrorKind::PermissionDenied => Ok(()),
             Err(error) if error.kind() == io::ErrorKind::Interrupted => Ok(()),
             Err(error) => Err(error),
@@ -264,7 +292,6 @@ impl Instance {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::{Read, Write};
     use std::os::unix::fs::symlink;
 
     fn namespace(case: &str) -> String {

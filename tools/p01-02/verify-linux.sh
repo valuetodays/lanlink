@@ -59,12 +59,63 @@ with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
         print("[PASS] different UID denied by kernel")
     else:
         raise SystemExit("unexpected permitted connection")' "$endpoint"
-python3 -c 'import socket, sys
-with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
-    s.settimeout(3)
+control() {
+    python3 - "$endpoint" "$1" <<'PY'
+import json
+import socket
+import struct
+import sys
+import time
+
+def connect():
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.settimeout(7)
     s.connect(sys.argv[1])
-    assert s.recv(1) == b""
-    print("[PASS] same UID admitted; no protocol response in B1")' "$endpoint"
+    return s
+
+def exact(s, count):
+    data = b""
+    while len(data) < count:
+        chunk = s.recv(count - len(data))
+        assert chunk, "truncated response"
+        data += chunk
+    return data
+
+method = sys.argv[2]
+if method == "bad":
+    with connect() as s:
+        s.sendall(struct.pack(">I", 65537))
+        assert s.recv(1) == b""
+    with connect() as s:
+        start = time.monotonic()
+        s.sendall(b"\x00")
+        assert s.recv(1) == b""
+        elapsed = time.monotonic() - start
+        assert 4 <= elapsed <= 7, elapsed
+    print("[PASS] oversized and stalled frames rejected")
+else:
+    with connect() as s:
+        body = json.dumps(dict(v=1, kind="request", request_id="r-1",
+                               method=method, params={})).encode()
+        frame = struct.pack(">I", len(body)) + body
+        s.sendall(frame)
+        size = struct.unpack(">I", exact(s, 4))[0]
+        assert 0 < size <= 65536
+        reply = json.loads(exact(s, size))
+        assert reply["v"] == 1 and reply["kind"] == "response"
+        assert reply["request_id"] == "r-1"
+        if method == "unknown":
+            assert reply["ok"] is False and reply["error"]["code"] == "UNKNOWN_METHOD"
+        else:
+            assert reply["ok"] is True
+            assert reply["result"]["state"] == ("running" if method == "status" else "stopping")
+    print("[PASS] actual daemon " + method)
+PY
+}
+control status
+control bad
+control unknown
+control status
 kill -KILL "$pid"
 rc=0
 wait "$pid" || rc=$?
@@ -88,3 +139,19 @@ pid=
 test ! -e "$endpoint"
 grep -rFq 'event=stopped' "$tmp/log"
 echo '[PASS] SIGTERM graceful exit, socket removed and stop logged'
+start_daemon -u XDG_RUNTIME_DIR
+control status
+control stop
+for _ in $(seq 1 100); do
+    if ! kill -0 "$pid" 2>/dev/null; then
+        break
+    fi
+    sleep 0.05
+done
+if kill -0 "$pid" 2>/dev/null; then
+    exit 1
+fi
+wait "$pid"
+pid=
+test ! -e "$endpoint"
+echo '[PASS] IPC stop graceful exit and endpoint cleanup'
