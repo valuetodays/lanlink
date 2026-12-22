@@ -1,6 +1,6 @@
 # 10 · P00.01 工具链与平台基线
 
-2026-12-22 / P00.01 实施记录。工具链选择已落库；实际探测证据随 CI 回填。本文不承诺所有平台运行兼容。
+2026-12-22 / P00.01 实施记录。工具链选择已落库；实际 CI 工具链探测通过。本文不承诺所有平台运行兼容。
 
 ## 决策
 
@@ -48,7 +48,14 @@ cargo clippy --version
 
 ## 实际执行记录
 
-本次执行环境 Debian GNU/Linux 13 x86_64，检测时 rustup、rustc、cargo 均不存在；未在此环境编译。维护者 Windows 11/10、Ubuntu，尚未实际运行。GitHub CI 结果待回填，不得提前标 verified。
+本次执行环境 Debian GNU/Linux 13 x86_64，检测时 rustup、rustc、cargo 均不存在；未在此环境编译。维护者 Windows 11/10、Ubuntu，尚未实际运行。GitHub Actions [run #1](https://github.com/valuetodays/lanlink/actions/runs/51020517163)，PR head 5ec2f0a8bb981377ff3a9e3bc4e0485d4aa00b62，两个 job 均 success；回读 job 日志确认实际执行：
+
+| Runner | Host | 开始/结束（UTC 2026-12-22） | 耗时 | 结果 |
+| --- | --- | --- | --- | --- |
+| Ubuntu 22.04 | x86_64-unknown-linux-gnu | 09:19:15 → 09:19:25 | 10 s | exit=0 |
+| Windows Server 2022 | x86_64-pc-windows-msvc | 09:19:14 → 09:19:31 | 17 s | exit=0 |
+
+两端 rustc 1.100.1 (20ddd0171 2026-11-25)、cargo 1.100.1、rustfmt 1.11.0-stable、Clippy 0.1.100；临时 Rust 2024 程序实际输出 lanlink-toolchain-ok。P00.01 在此指定 CI 环境 verified；Windows 10/11、Ubuntu 实机与最终二进制依赖仍在 P00.07 验收，不等同 C19 全项已通过。后续 P00.02。
 
 ## 参考资料（2026-12-22 查阅）
 
