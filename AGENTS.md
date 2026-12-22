@@ -26,4 +26,6 @@
 
 18. CI 与合并门禁见 docs/13-ci-quality-gate.md；两平台必需检查成功才合并，禁止绕过保护。main Ruleset #30209357 已通过实际红灯阻止验证，不改变保护设置。
 
-当前下一步：P00.06 版本与构建产物追溯；P00.01–.05 的 Windows/Linux 工具链探测、workspace、最小 CLI 和文件日志 CI 已通过，实机在 P00.07 验收；不提前实施网络功能。
+19. 版本与产物追溯见 docs/14-build-provenance.md；保留 /version 单行契约，/buildinfo 记录编译时元数据，CI artifact 必须下载并校验后验收。不得将 PR 合成 merge SHA 或 PR 产物冒充 main 正式版本。
+
+当前下一步：P00.07 综合验收及 P01 交接；P00.01–.06 的 Windows/Linux 工具链探测、workspace、最小 CLI 和文件日志 CI 已通过，实机在 P00.07 验收；不提前实施网络功能。

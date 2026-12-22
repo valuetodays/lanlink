@@ -8,7 +8,7 @@ Workspace package version 仍为 0.1.0-dev，不代表正式发布。保留稳�
 
 ## 2. 构建与归档
 
-PR / main native Windows GNU-free MSVC x64 与 Ubuntu GNU x64 均运行 locked debug 和 release build，并测试实际 binary。沿用 P00.05 稳定必需 job 名及权限。PR checkout 的 GITHUB_SHA 是合成 merge commit，清单另记 PR head；只有 main push artifact 作为当前主线实机候选。名称 lanlink-<target>-<checkout SHA>-<run attempt>，保留 30 天（仓库上限约束），仅 Actions artifact，不是正式发行包。
+PR / main native Windows MSVC x64 与 Ubuntu GNU x64 均运行 locked debug 和 release build，并测试实际 binary。沿用 P00.05 稳定必需 job 名及权限。PR checkout 的 GITHUB_SHA 是合成 merge commit，清单另记 PR head；只有 main push artifact 作为当前主线实机候选。名称 lanlink-<target>-<checkout SHA>-<run attempt>，保留 30 天（仓库上限约束），仅 Actions artifact，不是正式发行包。
 
 每个 native artifact 包含：
 
@@ -50,3 +50,14 @@ Actions ZIP 不保留 executable bit，Linux 需 chmod。测试机器不需要�
 - https://docs.github.com/en/actions/reference/workflows-and-actions/variables
 - https://github.com/actions/upload-artifact
 - https://github.com/actions/download-artifact
+
+## 5. 验收证据（2026-12-22）
+
+[PR #10](https://github.com/valuetodays/lanlink/pull/10) head 587fc65eeab54d4dfa242896c83ff654f8a2c469，[CI #25](https://github.com/valuetodays/lanlink/actions/runs/51037345851) 实际 checkout 4dd51b5b009d00f58bafb5f3ee42b1f61d4523ea（PR 合成 merge SHA），两平台 21/22 项测试通过；归档上传、下载、全部 6 个文件 SHA-256 校验、下载 Release /help /version /buildinfo 实际运行均成功，metadata 对应 checkout。Artifact REST 列表确认未过期，保留至 2027-01-21 UTC。
+
+| Runner | Debug bytes | Release bytes | ZIP bytes | Artifact ID | Workspace 检查 UTC/耗时 |
+| --- | ---: | ---: | ---: | --- | --- |
+| Windows Server 2022 | 369152 | 204800 | 272591 | 17538250954 | 10:44:58–10:45:15 / 17s |
+| Ubuntu 22.04 | 5931552 | 524456 | 1827280 | 17537663936 | 10:44:51–10:45:01 / 10s |
+
+以上为 PR 产物，不是正式发布或 main 候选；最终 head CI 与 main 产物 ID、校验结果记录在 PR #10 合并评论。Windows/Linux 实机（含无 Rust 环境）留 P00.07，不提前进行网络研发。

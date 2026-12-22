@@ -61,7 +61,7 @@ LANLINK_LOG_DIR=/tmp/lanlink-example-logs LANLINK_LOG_LEVEL=DEBUG cargo run --lo
 
 ## 4. 输出、滚动及边界
 
-文件名 lanlink-cli-YYYY-MM-DD-00000000.log 等，role 取 cli/daemon/desktop，数字序号用于当天按大小滚动。日志记录 UTC RFC3339 时间（Z 表示 UTC）、级别、组件、角色、PID、版本、固定事件名、可选数字请求 ID、结果码、耗时；不存在聊天正文等自由文本字段。事件标签限制 ASCII 字母/数字/连字符/下划线并限制长度，避免换行注入。调用方不得将秘密或路径作为标签。CLI 暂未有 IPC 请求 ID，缺失字段用 -；构建 commit/tag 元信息 P00.06 加入。
+文件名 lanlink-cli-YYYY-MM-DD-00000000.log 等，role 取 cli/daemon/desktop，数字序号用于当天按大小滚动。日志记录 UTC RFC3339 时间（Z 表示 UTC）、级别、组件、角色、PID、版本、固定事件名、可选数字请求 ID、结果码、耗时；不存在聊天正文等自由文本字段。事件标签限制 ASCII 字母/数字/连字符/下划线并限制长度，避免换行注入。调用方不得将秘密或路径作为标签。CLI 暂未有 IPC 请求 ID，缺失字段用 -；P00.06 起 event=started 附带编译时 commit/tag/target/profile，其他记录格式不变；未注入元数据时 unknown，见 [构建追溯](14-build-provenance.md)。
 
 - 每次写入在专用 .lanlink.lock 的跨进程独占锁保护下，先扫描匹配的当前/历史正式日志，再按 UTC 自然日过期清理，按日期/序号从旧到新清理以留出写入预算，然后按角色、日期和大小选文件。只操作严格匹配命名的普通文件，不清理无关文件及符号链接；角色共享总配额，其他非 LanLink 文件及零字节锁文件不计入上限。
 - 当天单文件写前检查额度；单条超限返回错误；历史文件若原配置更大，不截断重写，仍受总量/保留策略清理。降低限额后下次实际记录时生效；OFF 或完全无日志时不运行清理线程。

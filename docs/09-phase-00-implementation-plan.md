@@ -1,7 +1,7 @@
 # 09 · P00 工程基础建设实施计划 V0.1
 
 制定日期：2026-12-22
-状态：in-progress；P00.01–.05 在 Windows/Linux CI 环境验证通过；P00.05 仓库级保护和红灯不可合并已验证；真实结果见各子任务证据。
+状态：in-progress；P00.01–.06 在 Windows/Linux CI 环境验证通过；P00.05 仓库级保护和红灯不可合并已验证；真实结果见各子任务证据。
 前置：[项目目标](00-project-objectives.md)、[产品路线](01-product-roadmap.md)、[架构](03-architecture.md)、[验证规范](04-development-and-verification.md)。
 
 ## 1. 阶段目标
@@ -19,7 +19,7 @@
 | P00.03 | 编码规范、静态检查与文件日志 | .02 | fmt、Clippy、错误/依赖规范、共享文件日志基础、检查命令；[工程规范与日志](11-engineering-logging.md) | verified（Windows/Linux CI；实机 P00.07） |
 | P00.04 | 自动化测试基础 | .02,.03 | core 单测、CLI 进程集成测试、合成数据/临时目录约定；[自动化测试规范](12-automated-testing.md) | verified（Windows/Linux CI；实机 P00.07） |
 | P00.05 | 多平台 CI 与合并门禁 | .03,.04 | PR/push 工作流、平台矩阵及检查、失败验证、仓库门禁配置记录；[CI 与合并门禁](13-ci-quality-gate.md) | verified（CI、Ruleset 与实际阻止合并） |
-| P00.06 | 版本与构建产物追溯 | .05 | debug/release 构建产物、版本信息、构建清单/校验和、trial/release 发布约定 | planned |
+| P00.06 | 版本与构建产物追溯 | .05 | debug/release 构建产物、版本信息、构建清单/校验和、trial/release 发布约定；[版本与产物](14-build-provenance.md) | verified（CI；实机 P00.07） |
 | P00.07 | P00 综合验收与 P01 交接 | .01–.06 | CI 证据、实机记录、能力矩阵、遗留项及 P01 边界 | planned |
 
 执行顺序按编号；只实施当前授权的子任务。所有必需验收完成才能标记 P00 verified。非必需的 macOS 实机验收单独记录，不阻塞首批目标。
@@ -139,6 +139,8 @@ P00.05 实施证据（2026-12-22）：[PR #7](https://github.com/valuetodays/lan
 
 验收：两个首批平台 release 编译、产物可下载与校验、版本可以关联实际 commit；实机运行不足留给 P00.07 检查。
 
+P00.06 实施证据（2026-12-22）：[PR #10](https://github.com/valuetodays/lanlink/pull/10) head 587fc65eeab54d4dfa242896c83ff654f8a2c469，[CI #25](https://github.com/valuetodays/lanlink/actions/runs/51037345851) 实际 checkout 4dd51b5b009d00f58bafb5f3ee42b1f61d4523ea（PR merge SHA）。Windows 21/21、Ubuntu 22/22；Debug/Release 分平台归档（Windows 369152/204800 bytes、Ubuntu 5931552/524456 bytes），Windows artifact 17538250954、Ubuntu 17537663936，实际下载后全部 6 文件 SHA-256 校验及 Release /help /version /buildinfo 均通过。/version 保持原契约，/buildinfo 为编译时元数据，startup 日志补充构建信息。约定 trial tag v-trial-YYYYMMDD-N、正式 tag vMAJOR.MINOR.PATCH；本阶段不创建 tag 或 Release。最终 head 与 main CI/产物见 PR #10 记录；实机验收 P00.07。
+
 ### P00.07 综合验收与 P01 交接
 
 工作：
@@ -162,4 +164,4 @@ P00.05 实施证据（2026-12-22）：[PR #7](https://github.com/valuetodays/lan
 
 不开发局域网设备发现、真正的消息/图片/文件收发、Daemon/IPC 服务、GUI、持久化、监控端点或自有协议。不要求基础网络实验先全部完成。不锁定未来的运行时、IPC 库或 GUI 框架。
 
-P00.01 证据：[基线说明](10-toolchain-baseline.md) 与 [CI #1](https://github.com/valuetodays/lanlink/actions/runs/51020517163)，两端编译执行探测成功。下一步：P00.06。实际执行后在本文件逐项更新状态、commit、CI/证据路径及未验证内容。
+P00.01 证据：[基线说明](10-toolchain-baseline.md) 与 [CI #1](https://github.com/valuetodays/lanlink/actions/runs/51020517163)，两端编译执行探测成功。下一步：P00.07。实际执行后在本文件逐项更新状态、commit、CI/证据路径及未验证内容。
