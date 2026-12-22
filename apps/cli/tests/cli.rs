@@ -9,7 +9,11 @@ struct Temp(PathBuf);
 
 impl Temp {
     fn new() -> Self {
-        let path = std::env::temp_dir().join(format!("lanlink-cli-test-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+        let path = std::env::temp_dir().join(format!(
+            "lanlink-cli-test-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
         fs::create_dir(&path).expect("temporary directory");
         Self(path)
     }
@@ -23,7 +27,8 @@ impl Drop for Temp {
 
 fn isolated(temp: &Temp) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_lanlink"));
-    command.env("LANLINK_LOG_DIR", &temp.0)
+    command
+        .env("LANLINK_LOG_DIR", &temp.0)
         .env("LANLINK_LOG_LEVEL", "INFO")
         .env_remove("LANLINK_LOG_MAX_FILE_BYTES")
         .env_remove("LANLINK_LOG_MAX_TOTAL_BYTES")
@@ -129,19 +134,29 @@ fn read_logs(temp: &Temp) -> String {
 #[test]
 fn concurrent_processes_share_logs_without_polluting_stdout() {
     let temp = Temp::new();
-    let children: Vec<_> = (0..6).map(|_| {
-        isolated(&temp).arg("/version")
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped())
-            .spawn().expect("start CLI")
-    }).collect();
+    let children: Vec<_> = (0..6)
+        .map(|_| {
+            isolated(&temp)
+                .arg("/version")
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .spawn()
+                .expect("start CLI")
+        })
+        .collect();
     for child in children {
         let output = child.wait_with_output().expect("wait for CLI");
         assert!(output.status.success());
-        assert_eq!(String::from_utf8(output.stdout).expect("UTF-8 output"), format!("lanlink {}\n", env!("CARGO_PKG_VERSION")));
+        assert_eq!(
+            String::from_utf8(output.stdout).expect("UTF-8 output"),
+            format!("lanlink {}\n", env!("CARGO_PKG_VERSION"))
+        );
         assert!(output.stderr.is_empty());
     }
-    let output = isolated(&temp).args(["/sendtext", "synthetic-private-message"]).output().expect("run CLI");
+    let output = isolated(&temp)
+        .args(["/sendtext", "synthetic-private-message"])
+        .output()
+        .expect("run CLI");
     assert_eq!(output.status.code(), Some(2));
     let logs = read_logs(&temp);
     assert_eq!(logs.lines().count(), 14);
@@ -156,13 +171,22 @@ fn log_initialization_failure_is_visible_and_off_is_supported() {
     let temp = Temp::new();
     let path = temp.0.join("file-instead-of-directory");
     fs::write(&path, "synthetic").expect("create file");
-    let output = isolated(&temp).env("LANLINK_LOG_DIR", &path).arg("/version").output().expect("run CLI");
+    let output = isolated(&temp)
+        .env("LANLINK_LOG_DIR", &path)
+        .arg("/version")
+        .output()
+        .expect("run CLI");
     assert_eq!(output.status.code(), Some(1));
     assert!(output.stdout.is_empty());
     let error = String::from_utf8(output.stderr).expect("UTF-8 error");
     assert!(error.contains("initialize file logging"));
     assert!(!error.contains("file-instead-of-directory"));
-    let output = isolated(&temp).env("LANLINK_LOG_DIR", &path).env("LANLINK_LOG_LEVEL", "OFF").arg("/version").output().expect("run CLI");
+    let output = isolated(&temp)
+        .env("LANLINK_LOG_DIR", &path)
+        .env("LANLINK_LOG_LEVEL", "OFF")
+        .arg("/version")
+        .output()
+        .expect("run CLI");
     assert!(output.status.success());
     assert!(output.stderr.is_empty());
 }
