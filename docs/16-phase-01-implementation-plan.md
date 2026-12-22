@@ -1,6 +1,6 @@
 # 16 · P01 Daemon、IPC 与 CLI 基础实施计划（候选 V0.1）
 
-状态：in-progress，P00.07 综合验收已通过（[证据](15-phase-00-acceptance.md)），P01.01 原生探针与契约已 verified，P01.02 代码已通过 CI（.02A 双平台 CI 已通过，.02B1 Linux 端点 CI 已通过，B2 Windows 原生连接 CI 已通过，B3 有界控制服务代码已通过双平台 CI，P01.03A 共享正式 codec 代码已通过 CI，下一步 P01.03B），见 [IPC 选型与契约](17-local-ipc-contract.md)。本文为交接规划，不表示已选型/已实现。P01 只验证本地 IPC 合成事件，不建立真实 LAN 通信；不预建空网络 crate，不引入 GUI 或数据库。
+状态：in-progress，P00.07 综合验收已通过（[证据](15-phase-00-acceptance.md)），P01.01 原生探针与契约已 verified，P01.02 代码已通过 CI（.02A 双平台 CI 已通过，.02B1 Linux 端点 CI 已通过，B2 Windows 原生连接 CI 已通过，B3 有界控制服务代码已通过双平台 CI，P01.03A 共享正式 codec 代码已通过 CI，P01.03B1 Linux 正式客户端已通过双平台 CI，下一步 P01.03B2），见 [IPC 选型与契约](17-local-ipc-contract.md)。本文为交接规划，不表示已选型/已实现。P01 只验证本地 IPC 合成事件，不建立真实 LAN 通信；不预建空网络 crate，不引入 GUI 或数据库。
 
 ## 1. 目标
 
@@ -24,7 +24,8 @@
 - P01.02B2（Windows CI verified）：Windows pipe 连接、owner SID 验证、可取消读写及对应实际进程测试。
 - P01.02B3（CI verified）：双平台有界生命周期状态/停止服务接口（实现及验收边界见 [生命周期](18-daemon-lifecycle.md)）；解决权限、超时及退出清理问题，不引入临时公开协议。
 - P01.03A（CI verified）：共享正式 v1 生命周期 JSON 编解码与有界分帧；双方导入 Core API，严格对象、重复字段、版本与响应关联校验（证据见 [P01.03 文档](19-ipc-cli-lifecycle.md)）。
-- P01.03B：Linux/Windows 正式 IPC 客户端，校验服务端身份、有界连接与读写，映射稳定错误；实际 daemon 及受控冒充/超时负例。
+- P01.03B1（CI verified）：Linux 正式 IPC 客户端、可复用 lanlink-ipc crate 与共享原生端点 primitive；实际 Release daemon status/stop、权限、3s/5s 超时及协议错误负例，证据见 docs/19-ipc-cli-lifecycle.md。
+- P01.03B2：Windows 正式 IPC 客户端，复用 B1 客户端入口和 Core 协议；已打开 handle owner SID、最小权限、Identification SQOS、有界连接/读写、稳定错误及真实 daemon/受控负例。
 - P01.03C：正式 CLI start/status/stop、斜杠及子命令、文本/JSON 输出、稳定退出码、后台启动与收敛测试（不使用 PID 强杀或无认证 TCP），继续保留既有命令。
 
 ## 3. .01 需要确定的约束

@@ -1,13 +1,14 @@
 # 19 · P01.03 正式 IPC 与 CLI 生命周期
 
-状态：P01.03A 代码已通过双平台 CI；下一步 B，C 待实施。基线 main `ab14b6df932d5d787bd4b2b54f920c854c548462`（P01.02 双平台 CI #54 成功）。仅本机 IPC；不实现 LAN 消息、订阅、GUI 或系统服务安装。
+状态：P01.03A、B1 代码已通过双平台 CI；下一步 B2，C 待实施。基线 main `ab14b6df932d5d787bd4b2b54f920c854c548462`（P01.02 双平台 CI #54 成功）。仅本机 IPC；不实现 LAN 消息、订阅、GUI 或系统服务安装。
 
 ## 分步实施
 
 | 子任务 | 交付 | 验收 |
 | --- | --- | --- |
 | P01.03A | Core 中共享正式生命周期 codec 与 framing，Daemon 改用该 API | 严格 v1 请求/响应、分片、超界、版本、关联、重复字段、合法 JSON 转义；实际双平台 daemon |
-| P01.03B | 生产本机 IPC 客户端 | Linux SO_PEERCRED、Windows 已打开 handle 的 owner SID；最小权限和 Identification SQOS；连接 3s、交换 5s，不回退 TCP；状态/停止、拒绝和超时 |
+| P01.03B1 | Linux 生产本机 IPC 客户端 | SO_PEERCRED、固定端点、连接 3s、交换 5s、状态/停止、拒绝和超时 |
+| P01.03B2 | Windows 生产本机 IPC 客户端 | 已打开 handle 的 owner SID、最小权限和 Identification SQOS、连接 3s、交换 5s、不回退 TCP、状态/停止、拒绝和超时 |
 | P01.03C | CLI start/status/stop | 双语法、后台启动/就绪、正常停止与收敛、重复启动、状态、稳定退出码及文本/JSON、文件日志不污染 stdout |
 
 ## A：协议与依赖
@@ -40,9 +41,9 @@
 
 P01.03A PR #18 双平台验收已通过并合并。旧 main CI #58 的 Windows 归档查询连续三次失败，见 [CI 修复记录](13-ci-quality-gate.md)；不将这些失败尝试标为通过。先完成 CI 稳定性修复且新 main 双平台全绿，再进入 P01.03B。此次不修改产品源代码。
 
-[CI #59](https://github.com/valuetodays/lanlink/actions/runs/51081443089) 已实际验证归档修复的 PR 双平台成功；两个平台首次下载异常均在第二次尝试恢复。最终 main CI 见 [PR #19](https://github.com/valuetodays/lanlink/pull/19) 评论；P01.03B 仍须等待 main 门禁完成。
+[CI #59](https://github.com/valuetodays/lanlink/actions/runs/51081443089) 已实际验证归档修复的 PR 双平台成功；两个平台首次下载异常均在第二次尝试恢复。[main CI #61](https://github.com/valuetodays/lanlink/actions/runs/51082302306) 在 main 71b01bed1b4a671e4f9c220ed95bb95421253dc0 双平台成功，归档修复已验收，详见 [PR #19](https://github.com/valuetodays/lanlink/pull/19) 评论；B1 据此开始。
 
-## B1：Linux 生产客户端（实施候选）
+## B1：Linux 生产客户端（CI verified）
 
 B 拆分为 B1 Linux + 共享客户端入口、B2 Windows；B2 完成后再开放 C CLI。新增非空 `crates/lanlink-ipc` 供未来 CLI/Desktop 复用，Core 仍无 unsafe；Linux daemon 复用该 crate 已有的原生端点校验、非阻塞 connect 和 SO_PEERCRED 封装（从 daemon 平移），不改变监听、锁、信号或服务协议。暂仅 Linux 导出 request API，不提供 Windows 假实现；B2 补齐 Windows。无新增第三方依赖。
 
@@ -52,4 +53,18 @@ B 拆分为 B1 Linux + 共享客户端入口、B2 Windows；B2 完成后再开�
 - NOT_RUNNING：连接前缺失/拒绝连接；ACCESS_DENIED：权限、路径类型/模式、无法验证 peer；TIMEOUT：预算超期；INVALID_FRAME：畸形、截断、连接重置/断管或不符 ID/状态；UNSUPPORTED_VERSION：收到明确的不支持版本的响应（沉默断开无法推断版本）；其他本地 IO 错误 INTERNAL；合法服务端错误码原样返回。
 - 测试：真实 native socket 缺失、陈旧、普通文件/符号链接/宽权限拒绝且不改动；已连接 fd UID 验证与不匹配；满 backlog 3s；沉默 peer 5s、截断、错误关联/版本/状态及服务端错误；无效 ID 在连接前拒绝。专用 CI 执行独立 Release daemon 的真正客户端 status/status/stop/退出/NOT_RUNNING（canonical 端点，因此该测试默认忽略，只在明确隔离账户执行，不允许误停用户运行中的 daemon）。既有跨 UID 拒绝、强杀恢复、IPC 权限和双平台门禁继续运行。用户实机验收留 P01.06。
 
-验证命令：工作区 fmt/Clippy/test/locked；Linux 专用 gate `cargo test -p lanlink-daemon --release --locked --test ipc_client -- --ignored --nocapture`。实际结果待 CI，不预先标为通过。
+验证命令：工作区 fmt/Clippy/test/locked；Linux 专用 gate `cargo test -p lanlink-daemon --release --locked --test ipc_client -- --ignored --nocapture`。实际结果如下。
+
+### B1 验收证据（2026-12-22）
+
+[PR #20](https://github.com/valuetodays/lanlink/pull/20) 代码 head 7d20945bd5f9fa86535fb29f256894afc67a7911，[CI #63](https://github.com/valuetodays/lanlink/actions/runs/51088063959) 两个必需 job success，Rust 1.100.1。
+
+| 检查 | 实际结果 |
+| --- | --- |
+| Ubuntu 22.04 lanlink-ipc 单测 | 6 passed / 0 failed / 0 ignored，5.00s（并行执行，含真实满 backlog 3s 与沉默 peer 5s） |
+| Ubuntu Release 实际 daemon | 1 passed / 0 failed / 0 ignored，0.22s；status/status/stop/退出/前后 NOT_RUNNING；客户端 fixture elapsed=223.862448ms；脚本 UTC 14:54:26–14:54:27，exit=0 |
+| Ubuntu Core / Daemon 单测 | 16/16、8/8 |
+| Windows Server 2022 Core / Daemon 单测 | 16/16、8/8；Linux 专用测试未运行且无 Windows 客户端实现 |
+| 双平台现有回归 | fmt、严格 Clippy、locked 构建和测试、下载产物校验与 P00/P01.01/.02 原生脚本成功 |
+
+[CI #62](https://github.com/valuetodays/lanlink/actions/runs/51087860028) 首次因 rustfmt 格式差异失败，修正后 #63 通过，未跳过检查。Linux production_client_and_daemon 在通常工作区测试中标 ignored，但专用 CI step 明确执行成功；绝不把 ignored 计为通过。测试中的 peer UID 不匹配为同账户 fd + 故意错误 UID 校验，既有真实跨 UID 的 daemon 端拒绝继续回归，尚未实测不同用户伪装服务端、用户实机及真实 LAN。耗时是 fixture 整段运行，不是性能基准。最终文档 head、合并及 main CI 见 PR #20 评论。下一步 B2 Windows 生产客户端，再到 C。
