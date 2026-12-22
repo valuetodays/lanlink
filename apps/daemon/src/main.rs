@@ -34,10 +34,10 @@ fn record(logger: &Logger, name: &'static str, result: u8, elapsed: Duration) ->
     })
 }
 
-fn foreground() -> io::Result<()> {
+fn run_daemon(background: bool) -> io::Result<()> {
     let start = Instant::now();
     let logger = Logger::new(LogConfig::from_env()?, Role::Daemon)?;
-    platform::install_stop_handler()?;
+    platform::prepare(background)?;
     let mut guard = match platform::Instance::acquire("v1") {
         Ok(guard) => guard,
         Err(error) => {
@@ -46,7 +46,7 @@ fn foreground() -> io::Result<()> {
         }
     };
     record(&logger, "started", 0, start.elapsed())?;
-    {
+    if !background {
         let mut stdout = io::stdout().lock();
         writeln!(stdout, "READY")?;
         stdout.flush()?;
@@ -62,11 +62,11 @@ fn main() -> ExitCode {
         println!("Usage: lanlink-daemon --foreground");
         return ExitCode::SUCCESS;
     }
-    if args.len() != 1 || args[0] != "--foreground" {
+    if args.len() != 1 || (args[0] != "--foreground" && args[0] != "--background") {
         eprintln!("Error: expected --foreground or --help.");
         return ExitCode::from(2);
     }
-    match foreground() {
+    match run_daemon(args[0] == "--background") {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             if error.kind() == io::ErrorKind::AddrInUse {

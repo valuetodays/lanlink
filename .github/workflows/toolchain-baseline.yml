@@ -268,3 +268,8 @@ jobs:
         timeout-minutes: 2
         shell: bash
         run: python tools/p01-03/verify-cli-lifecycle.py
+
+      - name: P01.03C2 actual CLI background start
+        timeout-minutes: 2
+        shell: bash
+        run: python tools/p01-03/verify-cli-start.py

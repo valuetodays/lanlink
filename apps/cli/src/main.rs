@@ -9,6 +9,7 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 mod lifecycle;
+mod start;
 
 const HELP: &str = "\
 Usage: lanlink [COMMAND]
@@ -17,6 +18,7 @@ Commands:
   help, /help, --help, -h        Show this help
   version, /version, --version, -V  Show the version
   buildinfo, /buildinfo, --build-info  Show build provenance
+  start, /start [--json]        Start the local daemon
   status, /status [--json]      Query the local daemon
   stop, /stop [--json]          Stop the local daemon
 
@@ -38,6 +40,7 @@ fn parse(args: &[OsString]) -> Option<Command> {
             Some("help" | "/help" | "--help" | "-h") => Some(Command::Help),
             Some("version" | "/version" | "--version" | "-V") => Some(Command::Version),
             Some("buildinfo" | "/buildinfo" | "--build-info") => Some(Command::BuildInfo),
+            Some("start" | "/start") => Some(Command::Lifecycle(lifecycle::Action::Start, false)),
             Some("status" | "/status") => {
                 Some(Command::Lifecycle(lifecycle::Action::Status, false))
             }
@@ -45,6 +48,7 @@ fn parse(args: &[OsString]) -> Option<Command> {
             _ => None,
         },
         [arg, format] if format == "--json" => match arg.to_str() {
+            Some("start" | "/start") => Some(Command::Lifecycle(lifecycle::Action::Start, true)),
             Some("status" | "/status") => Some(Command::Lifecycle(lifecycle::Action::Status, true)),
             Some("stop" | "/stop") => Some(Command::Lifecycle(lifecycle::Action::Stop, true)),
             _ => None,
@@ -148,6 +152,8 @@ mod tests {
             assert_eq!(parse(&[alias.into()]), Some(Command::BuildInfo));
         }
         for (alias, action) in [
+            ("start", lifecycle::Action::Start),
+            ("/start", lifecycle::Action::Start),
             ("status", lifecycle::Action::Status),
             ("/status", lifecycle::Action::Status),
             ("stop", lifecycle::Action::Stop),
@@ -163,7 +169,7 @@ mod tests {
             );
             assert_eq!(parse(&[alias.into(), "extra".into()]), None);
         }
-        for invalid in ["", "HELP", "--unknown", "/sendtext", "/start"] {
+        for invalid in ["", "HELP", "--unknown", "/sendtext", "/START"] {
             assert_eq!(parse(&[invalid.into()]), None);
         }
         assert_eq!(parse(&["/help".into(), "extra".into()]), None);

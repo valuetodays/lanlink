@@ -13,6 +13,7 @@ fn help_aliases_are_equivalent() {
     assert!(text.contains("/help"));
     assert!(text.contains("/version"));
     assert!(text.contains("/buildinfo"));
+    assert!(text.contains("/start"));
     assert!(text.contains("/status"));
     assert!(text.contains("/stop"));
     assert!(text.contains("not implemented yet"));
@@ -84,7 +85,14 @@ fn unimplemented_send_does_not_report_success() {
 
 #[test]
 fn extra_arguments_are_rejected() {
-    for command in ["/help", "/version", "/buildinfo", "/status", "/stop"] {
+    for command in [
+        "/help",
+        "/version",
+        "/buildinfo",
+        "/start",
+        "/status",
+        "/stop",
+    ] {
         let output = invoke(&[command, "unexpected"]);
         assert_eq!(output.status.code(), Some(2));
         assert!(output.stdout.is_empty());
