@@ -1,7 +1,7 @@
 # 09 · P00 工程基础建设实施计划 V0.1
 
 制定日期：2026-12-22
-状态：in-progress；P00.01 工具链配置和探测方案已提交；真实结果见各子任务证据。
+状态：in-progress；P00.01 在 Windows/Linux CI 环境验证通过；真实结果见各子任务证据。
 前置：[项目目标](00-project-objectives.md)、[产品路线](01-product-roadmap.md)、[架构](03-architecture.md)、[验证规范](04-development-and-verification.md)。
 
 ## 1. 阶段目标
@@ -14,7 +14,7 @@
 
 | ID | 任务 | 前置 | 交付物 | 状态 |
 | --- | --- | --- | --- | --- |
-| P00.01 | 工具链与平台基线 | 无 | Rust 版本/edition/target 决策、安装/核验命令、平台矩阵、工具链配置；[基线说明](10-toolchain-baseline.md) | implemented（CI 待验证） |
+| P00.01 | 工具链与平台基线 | 无 | Rust 版本/edition/target 决策、安装/核验命令、平台矩阵、工具链配置；[基线说明](10-toolchain-baseline.md) | verified（CI 工具链探测；实机 P00.07） |
 | P00.02 | Cargo Workspace 与最小 CLI | .01 | workspace、core、CLI 骨架、Cargo.lock、目录/构建说明 | planned |
 | P00.03 | 编码规范、静态检查与文件日志 | .02 | fmt、Clippy、错误/依赖规范、共享文件日志基础、检查命令 | planned |
 | P00.04 | 自动化测试基础 | .02,.03 | core 单测、CLI 进程集成测试、合成数据/临时目录约定 | planned |
@@ -131,4 +131,4 @@ cargo check --workspace --all-targets --locked
 
 不开发局域网设备发现、真正的消息/图片/文件收发、Daemon/IPC 服务、GUI、持久化、监控端点或自有协议。不要求基础网络实验先全部完成。不锁定未来的运行时、IPC 库或 GUI 框架。
 
-下一步：核对 P00.01 CI 工具链探测结果，通过后进入 P00.02。实际执行后在本文件逐项更新状态、commit、CI/证据路径及未验证内容。
+P00.01 证据：[基线说明](10-toolchain-baseline.md) 与 [CI #1](https://github.com/valuetodays/lanlink/actions/runs/51020517163)，两端编译执行探测成功。下一步：P00.02。实际执行后在本文件逐项更新状态、commit、CI/证据路径及未验证内容。
