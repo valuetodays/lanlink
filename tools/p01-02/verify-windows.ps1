@@ -34,10 +34,22 @@ try {
     $env:LANLINK_LOG_LEVEL = 'INFO'
     Add-Type -Path (Join-Path $PSScriptRoot '..\p01-01\NamedPipeProbe.cs')
     Start-Daemon
-    $duplicate = Start-Process -FilePath $bin -ArgumentList '--foreground' -PassThru -RedirectStandardOutput (Join-Path $root 'dup.txt') -RedirectStandardError (Join-Path $root 'dup.err')
+    # Process.Start retains the process handle even when the child exits
+    # immediately, unlike Start-Process -PassThru on some PowerShell hosts.
+    $info = New-Object Diagnostics.ProcessStartInfo
+    $info.FileName = $bin
+    $info.Arguments = '--foreground'
+    $info.UseShellExecute = $false
+    $info.RedirectStandardOutput = $true
+    $info.RedirectStandardError = $true
+    $duplicate = [Diagnostics.Process]::Start($info)
     Require ($duplicate.WaitForExit(5000)) 'duplicate daemon did not exit'
+    $duplicateError = $duplicate.StandardError.ReadToEnd()
+    $duplicateOutput = $duplicate.StandardOutput.ReadToEnd()
+    Write-Output "[INFO] duplicate exit=$($duplicate.ExitCode) stderr=$($duplicateError.Trim())"
     Require ($duplicate.ExitCode -eq 1) 'duplicate unexpected exit code'
-    Require ((Get-Content (Join-Path $root 'dup.err') -Raw) -match 'ownership unavailable') 'duplicate error missing'
+    Require ($duplicateError -match 'ownership unavailable') 'duplicate error missing'
+    Require ([string]::IsNullOrWhiteSpace($duplicateOutput)) 'duplicate unexpected readiness output'
     Require (-not $daemon.HasExited) 'original daemon stopped unexpectedly'
     Write-Output '[PASS] actual daemon duplicate rejected'
     [LanLinkPipeProbe]::CheckProductionEndpoint()
