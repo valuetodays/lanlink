@@ -1,6 +1,8 @@
 //! Platform-independent shared LanLink functionality.
 #![forbid(unsafe_code)]
 
+pub mod logging;
+
 /// Product command name shared by applications.
 pub const PRODUCT_NAME: &str = "lanlink";
 
