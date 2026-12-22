@@ -71,3 +71,16 @@ CI #45 两平台 rustfmt 函数声明换行失败后修复；CI #46 attempt 1 Wi
 - status 返回 running，stop 返回 stopping；响应完整写入本机传输后才允许停止，不能将写入视为客户端已确认。未知方法返回关联 UNKNOWN_METHOD；坏帧直接关闭，不记录 payload。Linux 非阻塞读写；Windows 将既有 fixture 的 overlapped I/O 提升为正式服务，超时/停止取消后必须回收内核操作。依据 [DisconnectNamedPipe](https://learn.microsoft.com/windows/win32/api/namedpipeapi/nf-namedpipeapi-disconnectnamedpipe)，断开可能丢弃未读取的数据；避免阻塞 FlushFileBuffers；等待对端读响应后关闭，最多剩余帧预算，然后 DisconnectNamedPipe。客户端必须在完成响应读取后关闭连接。当前串行处理一个连接，慢连接最多占用一个帧预算；并发 32 连接目标尚未验证。
 - 实际 Release 进程验证：保留不同用户/受限 token 拒绝、重复启动、强杀恢复及 Linux SIGTERM；新增 status/unknown/stop、超界帧、停滞半帧约五秒超时、后续连接恢复、正常退出和端点释放。单测覆盖分片、无效请求、未知方法、写失败不停止、长度与截断。Windows C# 与 Linux Python 仅为 CI 测试客户端，不是公开 CLI。Windows 生产客户端 owner 校验和连接预算留 P01.03；C# 实际进程探针校验 owner。
 - 正式验收以本 PR 双平台必需 CI 及合并后 main CI 的实际结果为准；本机无 Rust 工具链，不宣称本机编译或用户机器验收。下一步 P01.03（CLI start/status/stop）。
+
+### .02B3 CI 证据（2026-12-22）
+
+[PR #17](https://github.com/valuetodays/lanlink/pull/17) 代码 head `dee951d55f423d1ab6b692a77b709981b39dae8a`，[CI #51](https://github.com/valuetodays/lanlink/actions/runs/51074644329)：Ubuntu 22.04 与 Windows Server 2022 必需 job 均 success。
+
+| 验证 | 实际结果 |
+| --- | --- |
+| Ubuntu daemon 单测 | 9 passed / 0 failed / 0 ignored，0.06s |
+| Windows daemon 单测 | 9 passed / 0 failed / 0 ignored，0.15s |
+| Ubuntu Release 实际进程 | 13:53:16.579–13:53:22.106 UTC，脚本 elapsed=6s，exit=0；UID 拒绝、跨 XDG 会话互斥、status、超界/停滞半帧、unknown、重连、SIGKILL 恢复、SIGTERM 与 IPC stop、socket 清理全部 PASS |
+| Windows Release 实际进程 | 脚本 elapsed=11.973s，exit=0；重复启动拒绝、restricted token 拒绝、status、超界/停滞半帧、unknown、重连、强杀恢复、IPC stop 与重启后再 stop 全部 PASS |
+
+两平台既有 P00/P01.01 回归、rustfmt、Clippy -D warnings、编译、锁定依赖、归档完整性均通过。初次 [CI #50](https://github.com/valuetodays/lanlink/actions/runs/51074469228) 因 Linux 闭包布局不符 rustfmt 在双平台失败，已修复后重新执行，未跳过检查。最终文档 head 与合并后 main CI 见 PR 验收评论；尚未验证用户实机、完整 JSON、生产客户端、32 并发或真实 LAN。下一步 P01.03。
