@@ -8,6 +8,8 @@ use std::io::{self, Write};
 use std::process::ExitCode;
 use std::time::Instant;
 
+mod lifecycle;
+
 const HELP: &str = "\
 Usage: lanlink [COMMAND]
 
@@ -15,6 +17,8 @@ Commands:
   help, /help, --help, -h        Show this help
   version, /version, --version, -V  Show the version
   buildinfo, /buildinfo, --build-info  Show build provenance
+  status, /status [--json]      Query the local daemon
+  stop, /stop [--json]          Stop the local daemon
 
 Network communication is not implemented yet.
 ";
@@ -24,6 +28,7 @@ enum Command {
     Help,
     Version,
     BuildInfo,
+    Lifecycle(lifecycle::Action, bool),
 }
 
 fn parse(args: &[OsString]) -> Option<Command> {
@@ -33,6 +38,15 @@ fn parse(args: &[OsString]) -> Option<Command> {
             Some("help" | "/help" | "--help" | "-h") => Some(Command::Help),
             Some("version" | "/version" | "--version" | "-V") => Some(Command::Version),
             Some("buildinfo" | "/buildinfo" | "--build-info") => Some(Command::BuildInfo),
+            Some("status" | "/status") => {
+                Some(Command::Lifecycle(lifecycle::Action::Status, false))
+            }
+            Some("stop" | "/stop") => Some(Command::Lifecycle(lifecycle::Action::Stop, false)),
+            _ => None,
+        },
+        [arg, format] if format == "--json" => match arg.to_str() {
+            Some("status" | "/status") => Some(Command::Lifecycle(lifecycle::Action::Status, true)),
+            Some("stop" | "/stop") => Some(Command::Lifecycle(lifecycle::Action::Stop, true)),
             _ => None,
         },
         _ => None,
@@ -56,6 +70,7 @@ fn run(args: &[OsString], out: &mut impl Write, err: &mut impl Write) -> io::Res
             out.flush()?;
             Ok(0)
         }
+        Some(Command::Lifecycle(action, json)) => lifecycle::run(action, json, out, err),
         None => {
             // Do not echo user input: arguments may contain private messages or paths.
             writeln!(
@@ -132,7 +147,23 @@ mod tests {
         for alias in ["buildinfo", "/buildinfo", "--build-info"] {
             assert_eq!(parse(&[alias.into()]), Some(Command::BuildInfo));
         }
-        for invalid in ["", "HELP", "--unknown", "/sendtext"] {
+        for (alias, action) in [
+            ("status", lifecycle::Action::Status),
+            ("/status", lifecycle::Action::Status),
+            ("stop", lifecycle::Action::Stop),
+            ("/stop", lifecycle::Action::Stop),
+        ] {
+            assert_eq!(
+                parse(&[alias.into()]),
+                Some(Command::Lifecycle(action, false))
+            );
+            assert_eq!(
+                parse(&[alias.into(), "--json".into()]),
+                Some(Command::Lifecycle(action, true))
+            );
+            assert_eq!(parse(&[alias.into(), "extra".into()]), None);
+        }
+        for invalid in ["", "HELP", "--unknown", "/sendtext", "/start"] {
             assert_eq!(parse(&[invalid.into()]), None);
         }
         assert_eq!(parse(&["/help".into(), "extra".into()]), None);

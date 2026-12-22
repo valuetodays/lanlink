@@ -263,3 +263,8 @@ jobs:
           trap finish EXIT
           echo "[START] $(date -u +%FT%TZ)"
           cargo test -p lanlink-daemon --release --locked --test ipc_client -- --ignored --nocapture
+
+      - name: P01.03C1 actual CLI lifecycle
+        timeout-minutes: 2
+        shell: bash
+        run: python tools/p01-03/verify-cli-lifecycle.py
