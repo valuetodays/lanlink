@@ -190,7 +190,11 @@ impl Logger {
     // Synchronous writes and flush make failures visible to every caller.
     // The injected timestamp also allows deterministic rolling tests.
     fn record_at(&self, event: Event, now: OffsetDateTime) -> io::Result<()> {
-        if self.config.level.is_none_or(|minimum| event.level < minimum) {
+        if self
+            .config
+            .level
+            .is_none_or(|minimum| event.level < minimum)
+        {
             return Ok(());
         }
         if !valid_label(event.component) || !valid_label(event.name) {
@@ -200,9 +204,15 @@ impl Logger {
         let timestamp = now
             .format(&Rfc3339)
             .map_err(|_| invalid("invalid diagnostic timestamp"))?;
-        let request = event.request_id.map_or_else(|| "-".to_owned(), |id| id.to_string());
-        let result = event.result.map_or_else(|| "-".to_owned(), |code| code.to_string());
-        let elapsed = event.elapsed.map_or_else(|| "-".to_owned(), |value| value.as_millis().to_string());
+        let request = event
+            .request_id
+            .map_or_else(|| "-".to_owned(), |id| id.to_string());
+        let result = event
+            .result
+            .map_or_else(|| "-".to_owned(), |code| code.to_string());
+        let elapsed = event
+            .elapsed
+            .map_or_else(|| "-".to_owned(), |value| value.as_millis().to_string());
         let line = format!(
             "{} {} [{}] role={} pid={} version={} event={} request_id={} result={} elapsed_ms={}\n",
             timestamp,
@@ -255,10 +265,16 @@ impl Logger {
             }
             other => {
                 let sequence = match other {
-                    Some(entry) => entry.sequence.checked_add(1).ok_or_else(|| invalid("log sequence exhausted"))?,
+                    Some(entry) => entry
+                        .sequence
+                        .checked_add(1)
+                        .ok_or_else(|| invalid("log sequence exhausted"))?,
                     None => 0,
                 };
-                let path = self.config.directory.join(filename(self.role, day, sequence));
+                let path = self
+                    .config
+                    .directory
+                    .join(filename(self.role, day, sequence));
                 private_options().write(true).create_new(true).open(path)?
             }
         };
@@ -270,7 +286,9 @@ impl Logger {
 fn valid_label(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 64
-        && value.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
 }
 
 fn create_directory(path: &Path) -> io::Result<()> {
@@ -285,13 +303,17 @@ fn create_directory(path: &Path) -> io::Result<()> {
 }
 
 fn private_options() -> OpenOptions {
-    let mut options = OpenOptions::new();
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
+        let mut options = OpenOptions::new();
         options.mode(0o600);
+        options
     }
-    options
+    #[cfg(not(unix))]
+    {
+        OpenOptions::new()
+    }
 }
 
 fn acquire_lock(directory: &Path) -> io::Result<File> {
@@ -316,7 +338,10 @@ fn acquire_lock(directory: &Path) -> io::Result<File> {
                 thread::sleep(Duration::from_millis(10));
             }
             Err(TryLockError::WouldBlock) => {
-                return Err(io::Error::new(io::ErrorKind::TimedOut, "log lock timed out"));
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "log lock timed out",
+                ));
             }
             Err(TryLockError::Error(error)) => return Err(error),
         }
@@ -423,7 +448,9 @@ mod tests {
     fn utf8_timestamp_level_and_flush() {
         let temp = Temp::new();
         let logger = Logger::new(LogConfig::new(temp.0.clone()), Role::Cli).expect("logger");
-        logger.record_at(evt(Level::Debug), at(0)).expect("filtered");
+        logger
+            .record_at(evt(Level::Debug), at(0))
+            .expect("filtered");
         assert!(scan(&temp.0).expect("scan").is_empty());
         logger.record_at(evt(Level::Info), at(0)).expect("record");
         let entries = scan(&temp.0).expect("scan");
@@ -440,19 +467,27 @@ mod tests {
     fn rotates_by_size_then_date_and_prunes_old_days() {
         let temp = Temp::new();
         let mut config = LogConfig::new(temp.0.clone());
-        config.max_file_bytes = 250;
+        config.max_file_bytes = 200;
         config.max_total_bytes = 1000;
         config.retention_days = 2;
         let logger = Logger::new(config, Role::Cli).expect("logger");
         logger.record_at(evt(Level::Info), at(0)).expect("record");
         logger.record_at(evt(Level::Info), at(0)).expect("rotate");
         assert_eq!(scan(&temp.0).expect("scan").len(), 2);
-        logger.record_at(evt(Level::Info), at(1)).expect("daily rotation");
+        logger
+            .record_at(evt(Level::Info), at(1))
+            .expect("daily rotation");
         assert_eq!(scan(&temp.0).expect("scan").len(), 3);
-        logger.record_at(evt(Level::Info), at(2)).expect("prune expired");
+        logger
+            .record_at(evt(Level::Info), at(2))
+            .expect("prune expired");
         let entries = scan(&temp.0).expect("scan");
         assert_eq!(entries.len(), 2);
-        assert!(entries.iter().all(|entry| entry.len <= 250 && entry.day >= at(1).date()));
+        assert!(
+            entries
+                .iter()
+                .all(|entry| entry.len <= 200 && entry.day >= at(1).date())
+        );
     }
 
     #[test]
@@ -460,17 +495,23 @@ mod tests {
         let temp = Temp::new();
         fs::write(temp.0.join("unrelated.log"), "keep").expect("unrelated file");
         let mut config = LogConfig::new(temp.0.clone());
-        config.max_file_bytes = 250;
-        config.max_total_bytes = 300;
+        config.max_file_bytes = 200;
+        config.max_total_bytes = 200;
         let cli = Logger::new(config.clone(), Role::Cli).expect("logger");
         let daemon = Logger::new(config, Role::Daemon).expect("logger");
         cli.record_at(evt(Level::Info), at(0)).expect("CLI log");
-        daemon.record_at(evt(Level::Info), at(1)).expect("daemon log");
+        daemon
+            .record_at(evt(Level::Info), at(1))
+            .expect("daemon log");
         daemon.record_at(evt(Level::Info), at(1)).expect("budget");
         let entries = scan(&temp.0).expect("scan");
-        assert!(entries.iter().map(|entry| entry.len).sum::<u64>() <= 300);
-        assert!(entries.iter().any(|entry| entry.role == Role::Daemon));
-        assert_eq!(fs::read_to_string(temp.0.join("unrelated.log")).expect("read"), "keep");
+        assert!(entries.iter().map(|entry| entry.len).sum::<u64>() <= 200);
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].role, Role::Daemon);
+        assert_eq!(
+            fs::read_to_string(temp.0.join("unrelated.log")).expect("read"),
+            "keep"
+        );
     }
 
     #[test]
@@ -479,12 +520,17 @@ mod tests {
         let mut config = LogConfig::new(temp.0.clone());
         config.level = None;
         let logger = Logger::new(config, Role::Cli).expect("logger");
-        logger.record_at(evt(Level::Error), at(0)).expect("disabled");
+        logger
+            .record_at(evt(Level::Error), at(0))
+            .expect("disabled");
         assert!(scan(&temp.0).expect("scan").is_empty());
         let logger = Logger::new(LogConfig::new(temp.0.clone()), Role::Cli).expect("logger");
         let mut event = evt(Level::Info);
         event.name = "bad\nforged";
-        assert_eq!(logger.record_at(event, at(0)).expect_err("invalid").kind(), io::ErrorKind::InvalidInput);
+        assert_eq!(
+            logger.record_at(event, at(0)).expect_err("invalid").kind(),
+            io::ErrorKind::InvalidInput
+        );
         assert!(scan(&temp.0).expect("scan").is_empty());
     }
 
@@ -499,6 +545,15 @@ mod tests {
         let not_directory = temp.0.join("not-directory");
         fs::write(&not_directory, "synthetic").expect("file");
         assert!(Logger::new(LogConfig::new(not_directory), Role::Cli).is_err());
+        assert!(scan(&temp.0).expect("scan").is_empty());
+    }
+
+    #[test]
+    fn write_failure_after_initialization_is_returned() {
+        let temp = Temp::new();
+        let logger = Logger::new(LogConfig::new(temp.0.clone()), Role::Cli).expect("logger");
+        fs::create_dir(temp.0.join(LOCK_FILE)).expect("block log lock path");
+        assert!(logger.record_at(evt(Level::Info), at(0)).is_err());
         assert!(scan(&temp.0).expect("scan").is_empty());
     }
 
