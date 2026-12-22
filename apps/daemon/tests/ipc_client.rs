@@ -61,7 +61,7 @@ fn production_client_and_daemon() {
     }
     assert_eq!(request(Method::Status, "after"), Err(ErrorCode::NotRunning));
     println!(
-        "P01.03B1 production client PASS elapsed={:?}",
+        "P01.03B production client PASS elapsed={:?}",
         start.elapsed()
     );
 }

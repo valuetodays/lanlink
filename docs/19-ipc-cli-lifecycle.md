@@ -1,6 +1,6 @@
 # 19 · P01.03 正式 IPC 与 CLI 生命周期
 
-状态：P01.03A、B1 代码已通过双平台 CI；下一步 B2，C 待实施。基线 main `ab14b6df932d5d787bd4b2b54f920c854c548462`（P01.02 双平台 CI #54 成功）。仅本机 IPC；不实现 LAN 消息、订阅、GUI 或系统服务安装。
+状态：P01.03A、B1、B2 代码已通过双平台 CI；下一步 C。基线 main `ab14b6df932d5d787bd4b2b54f920c854c548462`（P01.02 双平台 CI #54 成功）。仅本机 IPC；不实现 LAN 消息、订阅、GUI 或系统服务安装。
 
 ## 分步实施
 
@@ -69,7 +69,7 @@ B 拆分为 B1 Linux + 共享客户端入口、B2 Windows；B2 完成后再开�
 
 [CI #62](https://github.com/valuetodays/lanlink/actions/runs/51087860028) 首次因 rustfmt 格式差异失败，修正后 #63 通过，未跳过检查。Linux production_client_and_daemon 在通常工作区测试中标 ignored，但专用 CI step 明确执行成功；绝不把 ignored 计为通过。测试中的 peer UID 不匹配为同账户 fd + 故意错误 UID 校验，既有真实跨 UID 的 daemon 端拒绝继续回归，尚未实测不同用户伪装服务端、用户实机及真实 LAN。耗时是 fixture 整段运行，不是性能基准。最终文档 head、合并及 main CI 见 PR #20 评论。下一步 B2 Windows 生产客户端，再到 C。
 
-## B2：Windows 生产客户端（实施候选）
+## B2：Windows 生产客户端（CI verified）
 
 基线 main 2b00b62b107f29ed5824c46f60b31054111fb295，[CI #65](https://github.com/valuetodays/lanlink/actions/runs/51089016629) 双平台成功。B2 使 lanlink-ipc 的 request 入口同样支持 Windows；不增加公开 CLI 命令，不增加第三方依赖。将 daemon 已验证的 Windows 原生管道、当前 SID、owner 查询、OVERLAPPED 生命周期与 3 项原生 fixture 移至 lanlink-ipc，daemon 保留控制协议、信号和进程生命周期；双方共用同一 native transport。Linux 的帧读写、关联/状态及异常映射移至共同 exchange 逻辑，不改变其语义。
 
@@ -81,4 +81,20 @@ B 拆分为 B1 Linux + 共享客户端入口、B2 Windows；B2 完成后再开�
 
 官方依据：[Named Pipe Client](https://learn.microsoft.com/en-us/windows/win32/ipc/named-pipe-client)、[CreateFileW](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-createfilew)、[Named Pipe Security and Access Rights](https://learn.microsoft.com/en-us/windows/win32/ipc/named-pipe-security-and-access-rights)、[GetSecurityInfo](https://learn.microsoft.com/en-us/windows/win32/api/aclapi/nf-aclapi-getsecurityinfo)、[CancelIoEx](https://learn.microsoft.com/en-us/windows/win32/fileio/cancelioex-func)。
 
-验证：工作区 fmt、严格 Clippy、locked 构建/测试与既有产物、两个平台真实 Daemon gate；`cargo test -p lanlink-daemon --release --locked --test ipc_client -- --ignored --nocapture`。实际结果待 CI，不预先标为 verified。
+验证：工作区 fmt、严格 Clippy、locked 构建/测试与既有产物、两个平台真实 Daemon gate；`cargo test -p lanlink-daemon --release --locked --test ipc_client -- --ignored --nocapture`。实际结果如下。
+
+### B2 验收证据（2026-12-22）
+
+[PR #21](https://github.com/valuetodays/lanlink/pull/21) 代码 head e8fc518ceeac1887dbf1781b841e8d20372298ed，[CI #67](https://github.com/valuetodays/lanlink/actions/runs/51090521502) 双平台必需 job success，Rust 1.100.1。
+
+| 检查 | Ubuntu 22.04 | Windows Server 2022 |
+| --- | --- | --- |
+| lanlink-ipc 单测 | 6/6，5.00s | 9/9，5.00s（含迁移的原有 3 项 native 测试与新增 6 项） |
+| Core / Daemon 单测 | 16/16、8/8 | 16/16、5/5（3 项移至 lanlink-ipc，不是删除） |
+| 专用 Release 实际进程集成 | 1/1，0.22s，fixture 223.712455ms | 1/1，0.33s，fixture 332.6869ms |
+| gate UTC 开始/结束、状态 | 15:05:33–15:05:34，elapsed=1s，exit=0 | 15:05:55–15:05:57，elapsed=2s，exit=0 |
+| 工作区 fmt、Clippy、locked build/test、归档及 P00/P01.01/.02 回归 | PASS | PASS |
+
+Windows 测试已证实真实 pipe busy 连接 3s、沉默对端交换 5s、连接身份错配拒绝、合法状态/错误与错误 ID/版本/状态、断管、读及 accept 取消回收全部通过；双平台真实 Release 进程均通过 status/status/stop/正常退出/停止前后状态检查。测试耗时为 fixture 整段运行，不是 IPC 性能基准。初次 [CI #66](https://github.com/valuetodays/lanlink/actions/runs/51090345089) 因 rustfmt 失败，修正后 #67 成功，不绕过门禁。#67 的两平台集成 stdout 仍写历史 B1 标签，最终证据提交统一为 B，不改变测试逻辑。最终 head 与独立 main CI 见 PR #21 评论。
+
+下一步 P01.03C：将已验证的双平台 IPC client 接入 CLI，实际 start/status/stop、两类命令语法、稳定退出码、文本/JSON 和日志隔离；现在还没有公开这些 CLI 命令。用户实机、Windows 独立登录账户冒充/远程负例、事件及 LAN 能力仍未验收。
