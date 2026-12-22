@@ -1,7 +1,7 @@
 # 09 · P00 工程基础建设实施计划 V0.1
 
 制定日期：2026-12-22
-状态：in-progress；P00.01–.06 在 Windows/Linux CI 环境验证通过；P00.05 仓库级保护和红灯不可合并已验证；真实结果见各子任务证据。
+状态：verified（2026-12-22）；P00.01–.07 必需验收通过，P00.07 三目标机实测见 [综合验收](15-phase-00-acceptance.md)。
 前置：[项目目标](00-project-objectives.md)、[产品路线](01-product-roadmap.md)、[架构](03-architecture.md)、[验证规范](04-development-and-verification.md)。
 
 ## 1. 阶段目标
@@ -20,7 +20,7 @@
 | P00.04 | 自动化测试基础 | .02,.03 | core 单测、CLI 进程集成测试、合成数据/临时目录约定；[自动化测试规范](12-automated-testing.md) | verified（Windows/Linux CI；实机 P00.07） |
 | P00.05 | 多平台 CI 与合并门禁 | .03,.04 | PR/push 工作流、平台矩阵及检查、失败验证、仓库门禁配置记录；[CI 与合并门禁](13-ci-quality-gate.md) | verified（CI、Ruleset 与实际阻止合并） |
 | P00.06 | 版本与构建产物追溯 | .05 | debug/release 构建产物、版本信息、构建清单/校验和、trial/release 发布约定；[版本与产物](14-build-provenance.md) | verified（CI；实机 P00.07） |
-| P00.07 | P00 综合验收与 P01 交接 | .01–.06 | CI 证据、实机记录、能力矩阵、遗留项及 P01 边界 | in-progress（[实机验收](15-phase-00-acceptance.md)；[P01 计划](16-phase-01-implementation-plan.md)） |
+| P00.07 | P00 综合验收与 P01 交接 | .01–.06 | CI 证据、实机记录、能力矩阵、遗留项及 P01 边界 | verified（[实机验收](15-phase-00-acceptance.md)；[P01 计划](16-phase-01-implementation-plan.md)） |
 
 执行顺序按编号；只实施当前授权的子任务。所有必需验收完成才能标记 P00 verified。非必需的 macOS 实机验收单独记录，不阻塞首批目标。
 
@@ -149,16 +149,16 @@ P00.06 实施证据（2026-12-22）：[PR #10](https://github.com/valuetodays/la
 - 更新能力 C19、阶段状态与证据链接，记录未验证平台/环境、缺陷、决策、下一步；不更新尚无证据的通信能力。
 - 准备 P01 详细实施任务：Daemon 生命周期、IPC、本地权限、CLI 接收模型、合成事件测试。不得在 P00 提前实现它们。
 
-P00.07 执行入口：[验收脚本及候选](15-phase-00-acceptance.md)，[P01 详细计划](16-phase-01-implementation-plan.md)。Windows 10/11 与 Ubuntu 实机结果仍待维护者执行。
+P00.07 执行入口：[验收脚本及候选](15-phase-00-acceptance.md)，[P01 详细计划](16-phase-01-implementation-plan.md)。Windows 10/11 与 Ubuntu 实机报告完整、全部通过，见综合验收。
 
 ## 4. P00 完成判定
 
-- [ ] P00.01–.06 的必需工作和验收全部有证据。
-- [ ] Windows/Linux 最小 CLI 真实运行并验证 help/version/错误退出。
-- [ ] 统一 fmt、Clippy、测试和构建命令可复现；main CI 和必需检查门禁有效。
-- [ ] 可追溯的 Windows/Linux release 构建产物与校验和。
-- [ ] 平台差异不泄漏到核心接口，未引入未确认的大型依赖。
-- [ ] 更新能力矩阵、真实证据、遗留事项与 P01 交接文档。
+- [x] P00.01–.06 的必需工作和验收全部有证据。
+- [x] Windows/Linux 最小 CLI 真实运行并验证 help/version/错误退出。
+- [x] 统一 fmt、Clippy、测试和构建命令可复现；main CI 和必需检查门禁有效。
+- [x] 可追溯的 Windows/Linux release 构建产物与校验和。
+- [x] 平台差异不泄漏到核心接口，未引入未确认的大型依赖。
+- [x] 更新能力矩阵、真实证据、遗留事项与 P01 交接文档。
 
 如必需环境或权限不可用，写 blocked，说明原因及后续操作；不能用 macOS、CI 或其他平台的结果替代 Windows 10/11 与 Ubuntu 实机。用户只需在阶段末集中实机验证及做必要的产品/仓库设置决策。
 
@@ -166,4 +166,4 @@ P00.07 执行入口：[验收脚本及候选](15-phase-00-acceptance.md)，[P01 
 
 不开发局域网设备发现、真正的消息/图片/文件收发、Daemon/IPC 服务、GUI、持久化、监控端点或自有协议。不要求基础网络实验先全部完成。不锁定未来的运行时、IPC 库或 GUI 框架。
 
-P00.01 证据：[基线说明](10-toolchain-baseline.md) 与 [CI #1](https://github.com/valuetodays/lanlink/actions/runs/51020517163)，两端编译执行探测成功。下一步：P00.07。实际执行后在本文件逐项更新状态、commit、CI/证据路径及未验证内容。
+P00.01 证据：[基线说明](10-toolchain-baseline.md) 与 [CI #1](https://github.com/valuetodays/lanlink/actions/runs/51020517163)，两端编译执行探测成功。下一步：P01.01（见 P01 计划）。

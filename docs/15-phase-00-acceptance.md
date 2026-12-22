@@ -1,6 +1,6 @@
 # 15 · P00.07 综合验收与交接
 
-状态：in-progress；以下真实目标机结果尚未执行。不得用 CI runner 替代目标机。
+状态：verified（2026-12-22，Windows 10/11 x64 与 Ubuntu 24.04.4 LTS x64 目标机报告全部通过）。不得用 CI runner 替代目标机。
 
 ## 1. 核查与验收候选
 
@@ -13,13 +13,15 @@ P00.01–.06 已有各子任务 CI 及规则集证据，详见 [P00 计划](09-p
 
 ## 2. 实机验收
 
-下载对应官方 Actions artifact ZIP，解压到独立目录；脚本与解压目录并列或使用绝对路径。无需安装 Rust 或管理员权限，不修改系统 PATH，不访问网络，不访问用户既有日志；测试使用隔离临时目录，结束清理。Linux 只对解压后的 Release 赋执行权限。建议至少一台无 Rust 环境，脚本记录 rustc/cargo 是否在 PATH（不等同全盘确认未安装），无需卸载既有工具链。脚本通过新的 CI 在 Windows Server/Ubuntu runner 自测，但真实机证据独立。
+下载对应官方 Actions artifact ZIP，解压到独立目录；脚本与解压目录并列或使用绝对路径。无需安装 Rust 或管理员权限，不修改系统 PATH，不访问网络，不访问用户既有日志；测试使用隔离临时目录，结束清理。Linux 只对解压后的 Release 赋执行权限。建议至少一台无 Rust 环境，脚本记录 rustc/cargo 是否在 PATH（不等同全盘确认未安装），无需卸载既有工具链。脚本通过 [PR #11](https://github.com/valuetodays/lanlink/pull/11) 的 [CI #30](https://github.com/valuetodays/lanlink/actions/runs/51040640012) 与 main d2af940445106d256f77a4759b5442d207964d25 的 [CI #31](https://github.com/valuetodays/lanlink/actions/runs/51040871965) 在 Windows Server/Ubuntu runner 自测，但真实机证据独立。
 
 Windows 10/11 x64：下载 [verify-windows.ps1](../tools/p00-07/verify-windows.ps1)，在包含脚本和解压目录 artifact 的目录使用 Windows PowerShell 5.1 或兼容环境，运行一条命令（若本地策略阻止脚本，按组织规则处理，不改变全局策略）：
 
 ```powershell
-powershell.exe -NoProfile -File .\verify-windows.ps1 -ArtifactRoot .\artifact -ExpectedCommit b65ac386cadae61e81d40c0da8147d479596ef51 > p00-07-windows.txt; $LASTEXITCODE
+powershell.exe -NoProfile -File .\verify-windows.ps1 -ArtifactRoot .\artifact -ExpectedCommit b65ac386cadae61e81d40c0da8147d479596ef51 > p00-07-windows.txt
 ```
+
+上述命令也可从 CMD 调用，不追加 PowerShell 专用的分号/退出码表达式；最终报告自带 exit。用户首次遇到下载脚本未签名的执行策略限制，按本机授权范围采用仅该 PowerShell 进程的 -ExecutionPolicy Bypass 后完成验收；不要求修改全局执行策略，不绕过组织强制策略。另一台在 CMD 传入分号导致 PositionalParameterNotFound，移除分号后通过。两项均为验收调用环境问题，不是 CLI 产品失败。
 
 Ubuntu x64：下载 [verify-linux.sh](../tools/p00-07/verify-linux.sh)，同样将解压目录命名为 artifact：
 
@@ -44,10 +46,26 @@ bash ./verify-linux.sh ./artifact b65ac386cadae61e81d40c0da8147d479596ef51 > p00
 
 脚本不测试真实 LAN、日常默认日志路径、强制断电、性能或完整 Windows 运行库清单。若不能启动，记录系统版本及缺失运行库/加载器错误；Linux glibc 版本是运行环境信息，不代表完整依赖清单。不要安装新运行库掩盖原始失败，先提供结果，按需排查。报告不主动输出用户名/主机名；分享前检查异常路径是否敏感。
 
-| 目标机 | 结果 |
-| --- | --- |
-| Windows 10 x64 | 待执行 |
-| Windows 11 x64 | 待执行 |
-| Ubuntu x64 | 待执行 |
+## 4. 维护者实机报告（2026-12-22）
 
-C19 保持 in-progress，C24 仍需 Daemon/Desktop 接入。macOS 非首批，不阻塞。返回三份实际报告后复核、记录结果；只有全部必需门槛满足才关闭 P00。如环境缺失，记录 blocked，不虚报通过。随后按 [P01 实施计划](16-phase-01-implementation-plan.md) 逐任务执行。
+三次运行均采用同一 main CI #27 候选 commit b65ac386cadae61e81d40c0da8147d479596ef51、0.1.0-dev、git_tag=none、Release profile，以及 PR #11 合并的验收脚本。来源为维护者实际返回的命令输出；以下为脱敏摘录，不记录账号、主机名或本地路径。
+
+| 目标机 | 版本/架构 | rustc/cargo on PATH | UTC 开始 | UTC 结束 | 脚本耗时 | exit |
+| --- | --- | --- | --- | --- | --- | --- |
+| Windows 11 IoT Enterprise LTSC | 10.0.26100 / x64 | present/present | 12:11:07.2818744 | 12:11:08.4765377 | 1.194s | 0 |
+| Windows 10 Enterprise LTSC | 10.0.17763 / x64 | not-on-PATH/not-on-PATH | 12:15:16.0391528 | 12:15:17.0038686 | 0.950s | 0 |
+| Ubuntu Server 24.04.4 LTS（无图形界面） | x86_64 / glibc 2.39 | not-on-PATH/not-on-PATH | 12:20:13 | 12:20:13 | 0s（整数秒精度） | 0 |
+
+| 报告检查 | Win11 | Win10 | Ubuntu |
+| --- | --- | --- | --- |
+| 六文件 SHA256（两个二进制、两个 build-info、manifest、LICENSE） | 6/6 | 6/6 | 6/6 |
+| CLI and build provenance（目标平台、完整 commit、版本、release） | PASS | PASS | PASS |
+| rejection, file logging, privacy（未实现命令 exit 2） | PASS | PASS | PASS |
+| log failure and OFF（非法日志目录 exit 1；OFF exit 0） | PASS | PASS | PASS |
+| P00.07 binary smoke | PASS | PASS | PASS |
+
+Windows target=x86_64-pc-windows-msvc；Ubuntu target=x86_64-unknown-linux-gnu。Ubuntu 实际输出包含 Error: unsupported command or arguments. See lanlink /help. 和 Error: unable to initialize file logging.，是预期负例，脚本最终 exit=0。Windows 10 与 Ubuntu 确认无需 PATH 中 Rust/Cargo 即可执行，不宣称已全盘核实未装工具链。Ubuntu headless 作为正式 CLI 目标机，非桌面验收。耗时为整个 smoke 脚本单次测量，不是冷启动或性能指标；Linux 的 0s 是计时粒度限制。
+
+P00.01–.06 的必需证据、CI 与仓库门禁、P00.07 三目标机结果、能力矩阵与 P01 交接均齐备。C19 verified；C24 CLI/核心部分已验证，整体仍 in-progress 直到 Daemon/Desktop 接入。macOS、其他 Linux 发行版、GUI、真实通信、性能/安全及完整运行库依赖矩阵均未验收，不推广为全平台兼容声明。
+
+P00.07 verified；下一步 [P01.01 IPC 调研与契约](16-phase-01-implementation-plan.md)。本阶段未发布正式版本、不实施通信业务。

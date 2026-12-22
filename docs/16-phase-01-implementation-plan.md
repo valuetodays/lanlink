@@ -1,10 +1,10 @@
 # 16 · P01 Daemon、IPC 与 CLI 基础实施计划（候选 V0.1）
 
-状态：planned，依赖 P00.07 综合验收。本文为交接规划，不表示已选型/已实现。P01 只验证本地 IPC 合成事件，不建立真实 LAN 通信；不预建空网络 crate，不引入 GUI 或数据库。
+状态：planned，P00.07 综合验收已通过（[证据](15-phase-00-acceptance.md)），P01.01 可开始。本文为交接规划，不表示已选型/已实现。P01 只验证本地 IPC 合成事件，不建立真实 LAN 通信；不预建空网络 crate，不引入 GUI 或数据库。
 
 ## 1. 目标
 
-同一用户的常驻 Daemon 独占后续通信生命周期；CLI/未来 Desktop 经同一 IPC 交互。CLI 支持 Windows 斜杠及 Linux 子命令形式。退出 listen/receive 不停止服务，IPC 不暴露到局域网。业务输出与日志分离；复用 P00 Logger，测试跨平台且通过既有门禁。
+同一用户的常驻 Daemon 独占后续通信生命周期；Ubuntu Server 无图形界面亦为 Daemon + CLI 的正式目标环境，不能依赖桌面会话；CLI/未来 Desktop 经同一 IPC 交互。CLI 支持 Windows 斜杠及 Linux 子命令形式。退出 listen/receive 不停止服务，IPC 不暴露到局域网。业务输出与日志分离；复用 P00 Logger，测试跨平台且通过既有门禁。
 
 ## 2. 子任务
 
