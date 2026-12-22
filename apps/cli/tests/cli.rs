@@ -117,7 +117,11 @@ fn log_initialization_failure_is_visible_and_off_is_supported() {
     let temp = Temp::new();
     let path = temp.0.join("file-instead-of-directory");
     fs::write(&path, "synthetic").expect("create file");
-    let result = output(isolated(&temp).env("LANLINK_LOG_DIR", &path).arg("/version"));
+    let result = output(
+        isolated(&temp)
+            .env("LANLINK_LOG_DIR", &path)
+            .arg("/version"),
+    );
     assert_eq!(result.status.code(), Some(1));
     assert!(result.stdout.is_empty());
     let error = String::from_utf8(result.stderr).expect("UTF-8 error");
