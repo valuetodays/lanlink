@@ -64,3 +64,10 @@ Linux：检查 XDG_RUNTIME_DIR 绝对路径、目录实际 UID/0700 和可信祖
 | Ubuntu 22.04 | CI #46 attempt 1 全套回归成功；CI #47 初次 job 在产物下载失败，不视为最终门禁成功 |
 
 CI #45 两平台 rustfmt 函数声明换行失败后修复；CI #46 attempt 1 Windows 产物下载失败，attempt 2 Windows 真实进程脚本退出码断言失败；改用 Diagnostics.Process.Start 持有实际子进程句柄、捕获 stdout/stderr 并保留严格断言，CI #47 Windows 实际报告 exit=1 与 ownership unavailable 并通过。最终精确 PR head 及 main CI 见 PR 验收评论。不将 fixture I/O 视作正式 CLI、完整协议、写阻塞取消或 Windows 实机验收。下一步 P01.02B3。
+
+## .02B3 有界生命周期控制服务
+
+- 两平台原生端点复用同一控制处理器：4 字节大端长度、1–65536 字节 UTF-8 JSON、单连接单请求、5 秒单调时钟总预算（头、正文、响应和等待客户端关闭共享预算）。本阶段只接收正式 v1 协议的严格生命周期子集：五个必需字段可任意排序，JSON 空白允许，v=1、kind=request、未转义的 ASCII 标识、空 params 对象；拒绝重复字段、额外字段、未知版本/kind、坏帧等。正式通用 JSON 解析、完整错误映射及 CLI 由 P01.03 完成，不引入第二种线协议，不新增依赖。
+- status 返回 running，stop 返回 stopping；响应完整写入本机传输后才允许停止，不能将写入视为客户端已确认。未知方法返回关联 UNKNOWN_METHOD；坏帧直接关闭，不记录 payload。Linux 非阻塞读写；Windows 将既有 fixture 的 overlapped I/O 提升为正式服务，超时/停止取消后必须回收内核操作。依据 [DisconnectNamedPipe](https://learn.microsoft.com/windows/win32/api/namedpipeapi/nf-namedpipeapi-disconnectnamedpipe)，断开可能丢弃未读取的数据；避免阻塞 FlushFileBuffers；等待对端读响应后关闭，最多剩余帧预算，然后 DisconnectNamedPipe。客户端必须在完成响应读取后关闭连接。当前串行处理一个连接，慢连接最多占用一个帧预算；并发 32 连接目标尚未验证。
+- 实际 Release 进程验证：保留不同用户/受限 token 拒绝、重复启动、强杀恢复及 Linux SIGTERM；新增 status/unknown/stop、超界帧、停滞半帧约五秒超时、后续连接恢复、正常退出和端点释放。单测覆盖分片、无效请求、未知方法、写失败不停止、长度与截断。Windows C# 与 Linux Python 仅为 CI 测试客户端，不是公开 CLI。Windows 生产客户端 owner 校验和连接预算留 P01.03；C# 实际进程探针校验 owner。
+- 正式验收以本 PR 双平台必需 CI 及合并后 main CI 的实际结果为准；本机无 Rust 工具链，不宣称本机编译或用户机器验收。下一步 P01.03（CLI start/status/stop）。

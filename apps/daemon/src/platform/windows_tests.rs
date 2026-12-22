@@ -1,8 +1,5 @@
-//! Real Win32 byte-stream fixtures. No public command protocol in B2.
+//! Real Win32 byte-stream fixtures.
 use super::*;
-use std::sync::atomic::AtomicBool;
-use std::thread;
-use std::time::{Duration, Instant};
 
 #[link(name = "kernel32")]
 unsafe extern "system" {
@@ -15,20 +12,6 @@ unsafe extern "system" {
         flags: u32,
         template: Handle,
     ) -> Handle;
-    fn ReadFile(
-        handle: Handle,
-        buffer: *mut u8,
-        count: u32,
-        transferred: *mut u32,
-        overlapped: *mut Overlapped,
-    ) -> i32;
-    fn WriteFile(
-        handle: Handle,
-        buffer: *const u8,
-        count: u32,
-        transferred: *mut u32,
-        overlapped: *mut Overlapped,
-    ) -> i32;
 }
 
 #[link(name = "advapi32")]
@@ -96,60 +79,6 @@ fn client(namespace: &str) -> io::Result<OwnedHandle> {
     let handle = unsafe { OwnedHandle::from_raw_handle(raw) };
     verify_owner(&handle, &sid)?;
     Ok(handle)
-}
-
-fn transfer(
-    handle: &OwnedHandle,
-    buffer: &mut [u8],
-    write: bool,
-    stop: &AtomicBool,
-    deadline: Instant,
-) -> io::Result<usize> {
-    if stop.load(Ordering::Relaxed) {
-        return Err(io::Error::from(io::ErrorKind::Interrupted));
-    }
-    let count = u32::try_from(buffer.len()).map_err(io::Error::other)?;
-    let mut operation = Operation::new(handle.as_raw_handle())?;
-    // SAFETY: buffer and handle outlive operation; on every exit Drop waits
-    // for cancellation completion before the borrowed buffer can be reused.
-    let result = unsafe {
-        if write {
-            WriteFile(
-                operation.pipe,
-                buffer.as_ptr(),
-                count,
-                null_mut(),
-                operation.data.get(),
-            )
-        } else {
-            ReadFile(
-                operation.pipe,
-                buffer.as_mut_ptr(),
-                count,
-                null_mut(),
-                operation.data.get(),
-            )
-        }
-    };
-    if result == 0 {
-        let error = io::Error::last_os_error();
-        if error.raw_os_error() != Some(ERROR_IO_PENDING) {
-            return Err(error);
-        }
-        operation.pending = true;
-    }
-    loop {
-        if let Some(count) = operation.result(false)? {
-            return Ok(count as usize);
-        }
-        if stop.load(Ordering::Relaxed) {
-            return Err(io::Error::from(io::ErrorKind::Interrupted));
-        }
-        if Instant::now() >= deadline {
-            return Err(io::Error::from(io::ErrorKind::TimedOut));
-        }
-        thread::sleep(Duration::from_millis(5));
-    }
 }
 
 fn namespace(case: &str) -> String {

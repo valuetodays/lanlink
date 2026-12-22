@@ -1,11 +1,13 @@
-use crate::STOP;
+use crate::{STOP, control};
 use std::cell::UnsafeCell;
 use std::ffi::c_void;
 use std::io;
 use std::mem::size_of;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::ptr::{null, null_mut};
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread;
+use std::time::{Duration, Instant};
 
 type Handle = *mut c_void;
 
@@ -39,6 +41,20 @@ unsafe extern "system" {
         initial: i32,
         name: *const u16,
     ) -> Handle;
+    fn ReadFile(
+        handle: Handle,
+        buffer: *mut u8,
+        count: u32,
+        transferred: *mut u32,
+        overlapped: *mut Overlapped,
+    ) -> i32;
+    fn WriteFile(
+        handle: Handle,
+        buffer: *const u8,
+        count: u32,
+        transferred: *mut u32,
+        overlapped: *mut Overlapped,
+    ) -> i32;
     fn ConnectNamedPipe(pipe: Handle, overlapped: *mut Overlapped) -> i32;
     fn DisconnectNamedPipe(pipe: Handle) -> i32;
     fn CancelIoEx(handle: Handle, overlapped: *mut Overlapped) -> i32;
@@ -238,6 +254,63 @@ impl Drop for Operation {
     }
 }
 
+fn transfer(
+    handle: &OwnedHandle,
+    buffer: &mut [u8],
+    write: bool,
+    stop: &AtomicBool,
+    deadline: Instant,
+) -> io::Result<usize> {
+    if stop.load(Ordering::Relaxed) {
+        return Err(io::Error::from(io::ErrorKind::Interrupted));
+    }
+    if Instant::now() >= deadline {
+        return Err(io::Error::from(io::ErrorKind::TimedOut));
+    }
+    let count = u32::try_from(buffer.len()).map_err(io::Error::other)?;
+    let mut operation = Operation::new(handle.as_raw_handle())?;
+    // SAFETY: buffer and handle outlive operation; on every exit Drop waits
+    // for cancellation completion before the borrowed buffer can be reused.
+    let result = unsafe {
+        if write {
+            WriteFile(
+                operation.pipe,
+                buffer.as_ptr(),
+                count,
+                null_mut(),
+                operation.data.get(),
+            )
+        } else {
+            ReadFile(
+                operation.pipe,
+                buffer.as_mut_ptr(),
+                count,
+                null_mut(),
+                operation.data.get(),
+            )
+        }
+    };
+    if result == 0 {
+        let error = io::Error::last_os_error();
+        if error.raw_os_error() != Some(ERROR_IO_PENDING) {
+            return Err(error);
+        }
+        operation.pending = true;
+    }
+    loop {
+        if let Some(count) = operation.result(false)? {
+            return Ok(count as usize);
+        }
+        if stop.load(Ordering::Relaxed) {
+            return Err(io::Error::from(io::ErrorKind::Interrupted));
+        }
+        if Instant::now() >= deadline {
+            return Err(io::Error::from(io::ErrorKind::TimedOut));
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
 pub struct Instance {
     // Drop order matters: drain pending accept before closing the pipe handle.
     pending: Option<Operation>,
@@ -351,11 +424,16 @@ impl Instance {
         Ok(())
     }
 
-    // Server authorization is enforced by the native protected DACL and
-    // remote rejection at connect time. B2 does not read or emit a protocol.
+    // Native protected DACL and remote rejection authorize the client.
     pub fn poll(&mut self) -> io::Result<()> {
         if self.accept()? {
+            let result = control::serve(|buffer, write, deadline| {
+                transfer(&self.pipe, buffer, write, &STOP, deadline)
+            });
             self.disconnect()?;
+            if matches!(result, Ok(true)) {
+                STOP.store(true, Ordering::Relaxed);
+            }
         }
         Ok(())
     }

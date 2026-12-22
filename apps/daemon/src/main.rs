@@ -1,4 +1,4 @@
-//! Foreground lifecycle; control requests will be added in P01.02B.
+//! Foreground lifecycle and local control service.
 use lanlink_core::logging::{Event, Level, LogConfig, Logger, Role};
 use std::io::{self, Write};
 use std::process::ExitCode;
@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
+mod control;
 mod platform;
 
 static STOP: AtomicBool = AtomicBool::new(false);

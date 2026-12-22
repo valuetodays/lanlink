@@ -177,39 +177,99 @@ public static class LanLinkPipeProbe {
         }
     }
 
-    // Only called by the disposable CI process test. The actual Rust daemon
-    // owns this endpoint; the C# client does not create a server.
+    private static IntPtr ProductionClient(string name, string sid) {
+        IntPtr client = Invalid;
+        var deadline = System.Diagnostics.Stopwatch.StartNew();
+        while (deadline.ElapsedMilliseconds < 3000) {
+            client = Open(name);
+            if (client != Invalid) {
+                break;
+            }
+            int error = Marshal.GetLastWin32Error();
+            Require(error == 231, "expected busy while reconnecting, actual=" + error);
+            System.Threading.Thread.Sleep(20);
+        }
+        Require(client != Invalid, "production pipe connect timed out");
+        try {
+            IntPtr owner, descriptor;
+            uint result = GetSecurityInfo(client, 1, 1, out owner, IntPtr.Zero,
+                IntPtr.Zero, IntPtr.Zero, out descriptor);
+            Require(result == 0, "production owner query failed");
+            try {
+                Require(new SecurityIdentifier(owner).Value == sid, "wrong production owner");
+            } finally {
+                LocalFree(descriptor);
+            }
+            return client;
+        } catch {
+            CloseHandle(client);
+            throw;
+        }
+    }
+
+    private static byte[] Frame(string json) {
+        byte[] payload = System.Text.Encoding.UTF8.GetBytes(json);
+        byte[] frame = new byte[payload.Length + 4];
+        frame[0] = (byte)(payload.Length >> 24);
+        frame[1] = (byte)(payload.Length >> 16);
+        frame[2] = (byte)(payload.Length >> 8);
+        frame[3] = (byte)payload.Length;
+        Array.Copy(payload, 0, frame, 4, payload.Length);
+        return frame;
+    }
+
+    private static void Request(string name, string sid, string method, string result) {
+        IntPtr client = ProductionClient(name, sid);
+        try {
+            Send(client, Frame("{\"v\":1,\"kind\":\"request\",\"request_id\":\"r-1\",\"method\":\"" + method + "\",\"params\":{}}"));
+            Receive(client, Frame("{\"v\":1,\"kind\":\"response\",\"request_id\":\"r-1\"," + result + "}"));
+        } finally {
+            CloseHandle(client);
+        }
+        Console.WriteLine("[PASS] actual daemon " + method);
+    }
+
+    private static void RejectedFrame(string name, string sid, byte[] bytes, bool stalled) {
+        IntPtr client = ProductionClient(name, sid);
+        try {
+            var timer = System.Diagnostics.Stopwatch.StartNew();
+            Send(client, bytes);
+            byte[] buffer = new byte[1];
+            uint read;
+            bool result = ReadFile(client, buffer, 1, out read, IntPtr.Zero);
+            int error = Marshal.GetLastWin32Error();
+            Require((result && read == 0) ||
+                    (!result && (error == 109 || error == 232 || error == 233)),
+                    "unexpected malformed frame response");
+            if (stalled) {
+                Require(timer.ElapsedMilliseconds >= 4000 && timer.ElapsedMilliseconds <= 7000,
+                    "stalled frame deadline exceeded");
+            }
+        } finally {
+            CloseHandle(client);
+        }
+    }
+
+    // Only called by the disposable CI process test.
     public static void CheckProductionEndpoint() {
         using (WindowsIdentity identity = WindowsIdentity.GetCurrent()) {
-            string name = @"\\.\pipe\lanlink-v1-" + identity.User.Value;
+            string sid = identity.User.Value;
+            string name = @"\\.\pipe\lanlink-v1-" + sid;
             CheckRestrictedClient(name, identity);
-            for (int attempt = 0; attempt < 3; attempt++) {
-                IntPtr client = Invalid;
-                var deadline = System.Diagnostics.Stopwatch.StartNew();
-                while (deadline.ElapsedMilliseconds < 3000) {
-                    client = Open(name);
-                    if (client != Invalid) {
-                        break;
-                    }
-                    int error = Marshal.GetLastWin32Error();
-                    Require(error == 231, "expected busy while reconnecting, actual=" + error);
-                    System.Threading.Thread.Sleep(20);
-                }
-                Require(client != Invalid, "production pipe connect timed out");
-                try {
-                    // Daemon deliberately disconnects without reading/responding.
-                    byte[] data = new byte[1];
-                    uint read;
-                    bool result = ReadFile(client, data, 1, out read, IntPtr.Zero);
-                    int error = Marshal.GetLastWin32Error();
-                    Require((result && read == 0) ||
-                            (!result && (error == 109 || error == 232 || error == 233)),
-                            "unexpected production pipe response");
-                } finally {
-                    CloseHandle(client);
-                }
-            }
-            Console.WriteLine("[PASS] actual daemon admits and disconnects three consecutive clients");
+            Request(name, sid, "status", "\"ok\":true,\"result\":{\"state\":\"running\"}");
+            RejectedFrame(name, sid, new byte[] {0, 1, 0, 1}, false);
+            RejectedFrame(name, sid, new byte[] {0}, true);
+            Console.WriteLine("[PASS] oversized and stalled frames rejected");
+            Request(name, sid, "unknown", "\"ok\":false,\"error\":{\"code\":\"UNKNOWN_METHOD\"}");
+            Request(name, sid, "status", "\"ok\":true,\"result\":{\"state\":\"running\"}");
+        }
+    }
+
+    public static void CheckProductionStop() {
+        using (WindowsIdentity identity = WindowsIdentity.GetCurrent()) {
+            string sid = identity.User.Value;
+            string name = @"\\.\pipe\lanlink-v1-" + sid;
+            Request(name, sid, "stop", "\"ok\":true,\"result\":{\"state\":\"stopping\"}");
         }
     }
 }
