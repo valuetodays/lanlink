@@ -1,6 +1,6 @@
 # 18 · P01.02 Daemon 生命周期
 
-状态：P01.02A implemented + 双平台 CI verified；P01.02B1 implemented，CI 待验证；B2/B3 planned。
+状态：P01.02A implemented + 双平台 CI verified；P01.02B1 implemented + CI verified（Linux 端点及实际进程验证）；B2/B3 planned。
 
 ## .02A 范围
 
@@ -32,4 +32,16 @@ Linux：检查 XDG_RUNTIME_DIR 绝对路径、目录实际 UID/0700 和可信祖
 - Linux 原生 getsockopt(SOL_SOCKET, SO_PEERCRED) 验证已连接 peer UID；非阻塞 accept 每 50ms 最多一连接，暂时验证并关闭，不发送数据、不接收命令。真实双向四字节 fixture 验证适配器；生产客户端连接截止、正式请求帧 I/O、Windows accept 和双向认证、跨平台状态/停止仍待 B2/B3/P01.03。当前不提供用户可用 IPC 命令，不提前更新 C20/C21/C24。
 - 依据：[unix(7)](https://man7.org/linux/man-pages/man7/unix.7.html)、[connect(2)](https://man7.org/linux/man-pages/man2/connect.2.html)、[Rust UnixListener](https://doc.rust-lang.org/std/os/unix/net/struct.UnixListener.html)。无新增 Cargo 依赖；unsafe 限 Linux ABI 的 socket/connect/getsockopt。
 
-验证命令：`cargo test --workspace --all-targets --all-features --locked`；仅授权一次性 Linux CI runner，在 release build 后 `bash tools/p01-02/verify-linux.sh`（实际生产 Daemon，隔离日志、两种 XDG 目录及 unset、sudo -u nobody、强杀、SIGTERM、最多 2 分钟 CI 上限）。本地工具环境无 Rust，CI 执行结果待记录。
+验证命令：`cargo test --workspace --all-targets --all-features --locked`；仅授权一次性 Linux CI runner，在 release build 后 `bash tools/p01-02/verify-linux.sh`（实际生产 Daemon，隔离日志、两种 XDG 目录及 unset、sudo -u nobody、强杀、SIGTERM、最多 2 分钟 CI 上限）。本地工具环境无 Rust，CI 执行证据见下。
+
+### .02B1 CI 证据（2026-12-22）
+
+[PR #15](https://github.com/valuetodays/lanlink/pull/15) 代码 head `66263349eb003b480852e1334f415a71e8ed5d8d`，[CI #42](https://github.com/valuetodays/lanlink/actions/runs/51065268783) 双平台必需 job success；初次 [CI #41](https://github.com/valuetodays/lanlink/actions/runs/51065058486) 两平台在 rustfmt 断言换行处失败，修复格式后重新运行，不跳过门禁。
+
+| 验证 | 实际结果 |
+| --- | --- |
+| Ubuntu 22.04 daemon 测试 | 6 passed / 0 failed / 0 ignored，0.06s；包含实际 socket 双向字节与 peer UID、活 socket 保留/陈旧恢复、普通文件和符号链接拒绝 |
+| Ubuntu Release 实际进程脚本 | 13:08:08.052–13:08:08.374 UTC，脚本整数秒 elapsed=0s，exit=0；不同 XDG 目录和 unset 互斥、真实 nobody UID 内核拒绝、同 UID 连接后无协议响应、SIGKILL 后陈旧 socket 恢复、SIGTERM 正常退出并移除 socket/记录日志全部 PASS |
+| Windows Server 2022 | 既有全套 CI 回归 success；B2 正式连接尚未实现 |
+
+最终 PR head 与合并后 CI 见 PR 验收评论。仅证明上述环境的本机行为，不是实机 Ubuntu 24.04、其他挂载命名空间或 LAN 通信验证。下一步 P01.02B2。
