@@ -49,3 +49,14 @@ macOS 不纳入本阶段必需矩阵，后续有明确支持范围再增设检�
 修复仅涉及 CI 与文档：上传 Action 保留固定 SHA，下载改用官方 REST 精确 artifact ID / ZIP 摘要；6 次有界尝试，间隔 5s，每个 curl 调用 15s 上限，外层步骤 5 分钟。仅重试 404/408/429/指定 5xx 和明确的临时传输错误；身份错误、异常 ZIP、摘要不一致、重试耗尽直接失败。Python/curl 为 CI runner 工具，无产品 Rust 依赖。新增下载器回归测试为必需 job 的一部分。actions: read 为 GitHub job token 最小额外权限，无写权限；令牌仅认证 API 请求，不发送至签名存储 URL；不记录令牌、签名 URL 或 HTTP 正文。继续禁止 continue-on-error、回退本地构建产物、跳过 SHA-256 或改变 Ruleset/job 名。
 
 本机 Python 3.12.16 实测 8/8 单元测试通过（404 后恢复、传输失败清理重试、预算耗尽、非重试错误/不安全 URL、令牌隔离、ZIP 摘要及未知路径拒绝、合法解压），Python 编译及 YAML 解析成功。真实 PR/main 双平台 CI 为最终验收，尚未执行时不标通过。
+
+### 实际修复验收
+
+[PR #19](https://github.com/valuetodays/lanlink/pull/19) 代码 head `7905277827d6a95e5b3161c8aca959af5a74b129`，[CI #59](https://github.com/valuetodays/lanlink/actions/runs/51081443089) 两个必需 job 成功，8/8 下载器用例均通过。真实下载日志（不是模拟）：
+
+| Runner | artifact ID | 首次尝试 | 成功尝试 | 下载耗时 | ZIP bytes | SHA-256/来源/下载二进制执行 |
+| --- | --- | --- | --- | --- | ---: | --- |
+| Ubuntu 22.04 | 17555882568 | HTTP 404 | 2 | 6.250s | 2371540 | PASS |
+| Windows Server 2022 | 17556757924 | curl exit=28 | 2 | 17.891s | 274065 | PASS |
+
+真实恢复说明有界重试有效；不能保证未来所有 GitHub 服务异常均能恢复。超出预算仍失败。最终文档提交与新 main 验收见 PR #19 评论，不将历史 #58 的失败标为通过。

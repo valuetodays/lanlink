@@ -39,3 +39,5 @@
 ### A 的 main 后续门禁
 
 P01.03A PR #18 双平台验收已通过并合并。旧 main CI #58 的 Windows 归档查询连续三次失败，见 [CI 修复记录](13-ci-quality-gate.md)；不将这些失败尝试标为通过。先完成 CI 稳定性修复且新 main 双平台全绿，再进入 P01.03B。此次不修改产品源代码。
+
+[CI #59](https://github.com/valuetodays/lanlink/actions/runs/51081443089) 已实际验证归档修复的 PR 双平台成功；两个平台首次下载异常均在第二次尝试恢复。最终 main CI 见 [PR #19](https://github.com/valuetodays/lanlink/pull/19) 评论；P01.03B 仍须等待 main 门禁完成。
