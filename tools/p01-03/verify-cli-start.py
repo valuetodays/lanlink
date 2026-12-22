@@ -21,6 +21,7 @@ def require(condition, message):
 
 
 def invoke(env, args, code, stdout="", stderr="", binary=CLI, cwd=None):
+    print(f"[CASE] {args[0]} expected_exit={code}", flush=True)
     result = subprocess.run(
         [str(binary), *args], env=env, cwd=cwd, stdin=subprocess.DEVNULL,
         capture_output=True, text=True, encoding="utf-8", timeout=25,
@@ -74,7 +75,7 @@ def main():
                 shutil.copy2(CLI, isolated / ("lanlink-daemon" + SUFFIX))
                 invoke(env, ["/start"], 1, stderr="Error: INTERNAL\n", binary=copied_cli)
                 invoke(env, ["status", "--json"], 3, stderr=ABSENT)
-                print("[PASS] missing sibling, no PATH/cwd fallback, exited child is not ready")
+                print("[PASS] missing sibling, no PATH/cwd fallback, exited child is not ready", flush=True)
                 invoke(env, ["/start", "private-start-test"], 2,
                        stderr="Error: unsupported command or arguments. See lanlink /help.\n")
                 invoke(env, ["/start"], 0, "running\n", cwd=isolated)
@@ -83,7 +84,7 @@ def main():
                 invoke(env, ["start", "--json"], 0, RUNNING)
                 require(daemon_logs(root).count("event=started") == 1, "duplicate daemon")
                 stopped(root, env, 1)
-                print("[PASS] detached readiness, sibling resolution, aliases, restartable stop")
+                print("[PASS] detached readiness, sibling resolution, aliases, restartable stop", flush=True)
                 with ThreadPoolExecutor(max_workers=2) as pool:
                     first = pool.submit(invoke, env, ["start", "--json"], 0, RUNNING)
                     second = pool.submit(invoke, env, ["/start", "--json"], 0, RUNNING)
@@ -96,7 +97,7 @@ def main():
                 require("event=command_completed" in logs, "CLI success log missing")
                 require("event=command_rejected" in logs, "CLI rejection log missing")
                 require("private-start-test" not in logs and str(root) not in logs, "privacy leak")
-                print("[PASS] concurrent start, single owner, recovery and file log privacy")
+                print("[PASS] concurrent start, single owner, recovery and file log privacy", flush=True)
             finally:
                 # This dedicated CI account was proven absent before the test.
                 # Only authenticated IPC cleanup; never search/kill a PID.

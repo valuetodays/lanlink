@@ -11,6 +11,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
+mod background;
+pub use background::BackgroundChild;
+
 type Handle = *mut c_void;
 
 const ERROR_IO_PENDING: i32 = 997;

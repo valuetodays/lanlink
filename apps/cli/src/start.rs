@@ -1,11 +1,41 @@
 //! Same-user background launch; readiness is an authenticated status response.
 use lanlink_core::ipc::{CONNECT_BUDGET, ErrorCode, FRAME_BUDGET, State};
 use lanlink_ipc::Method;
-use std::process::{Child, Command, Stdio};
+use std::path::Path;
 use std::thread;
 use std::time::{Duration, Instant};
 
-fn spawn() -> Result<Child, ErrorCode> {
+#[cfg(windows)]
+use lanlink_ipc::windows::BackgroundChild;
+
+#[cfg(target_os = "linux")]
+struct BackgroundChild(std::process::Child);
+
+#[cfg(target_os = "linux")]
+impl BackgroundChild {
+    fn spawn(path: &Path) -> std::io::Result<Self> {
+        use std::process::{Command, Stdio};
+        Command::new(path)
+            .arg("--background")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map(Self)
+    }
+
+    fn exited(&mut self) -> std::io::Result<bool> {
+        self.0.try_wait().map(|status| status.is_some())
+    }
+
+    fn terminate(&mut self) {
+        if self.0.kill().is_ok() {
+            let _ = self.0.wait();
+        }
+    }
+}
+
+fn spawn() -> Result<BackgroundChild, ErrorCode> {
     let exe = std::env::current_exe().map_err(|_| ErrorCode::Internal)?;
     let directory = exe.parent().ok_or(ErrorCode::Internal)?;
     let name = if cfg!(windows) {
@@ -15,24 +45,16 @@ fn spawn() -> Result<Child, ErrorCode> {
     };
     // Never resolve through PATH or invoke a shell. The installed sibling
     // belongs to the same trust domain as this CLI.
-    let mut command = Command::new(directory.join(name));
-    command
-        .arg("--background")
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const DETACHED_PROCESS: u32 = 0x00000008;
-        command.creation_flags(DETACHED_PROCESS);
+    let path = directory.join(name);
+    if !Path::is_file(&path) {
+        return Err(ErrorCode::Internal);
     }
-    command.spawn().map_err(|_| ErrorCode::Internal)
+    BackgroundChild::spawn(&path).map_err(|_| ErrorCode::Internal)
 }
 
 fn ensure_running(
     mut request: impl FnMut(Method, Instant) -> Result<State, ErrorCode>,
-    launch: impl FnOnce() -> Result<Child, ErrorCode>,
+    launch: impl FnOnce() -> Result<BackgroundChild, ErrorCode>,
     budget: Duration,
 ) -> Result<&'static str, ErrorCode> {
     match request(
@@ -51,7 +73,7 @@ fn ensure_running(
         if now >= deadline {
             break Err(ErrorCode::Timeout);
         }
-        let exited = child.try_wait().map_err(|_| ErrorCode::Internal);
+        let exited = child.exited().map_err(|_| ErrorCode::Internal);
         let result = request(
             Method::Status,
             (now + Duration::from_millis(500)).min(deadline),
@@ -80,16 +102,12 @@ fn ensure_running(
         // Cleanup only this invocation's direct child, not a PID obtained
         // from a file or a different daemon. Never send stop to an unknown owner.
         match child.try_wait() {
-            Ok(Some(_)) => {
+            Ok(true) => {
                 if outcome == Err(ErrorCode::Timeout) {
                     return Err(ErrorCode::Internal);
                 }
             }
-            Ok(None) => {
-                if child.kill().is_ok() {
-                    let _ = child.wait();
-                }
-            }
+            Ok(false) => child.terminate(),
             Err(_) => {}
         }
     }
