@@ -35,7 +35,10 @@ fn ensure_running(
     launch: impl FnOnce() -> Result<Child, ErrorCode>,
     budget: Duration,
 ) -> Result<&'static str, ErrorCode> {
-    match request(Method::Status, Instant::now() + CONNECT_BUDGET + FRAME_BUDGET) {
+    match request(
+        Method::Status,
+        Instant::now() + CONNECT_BUDGET + FRAME_BUDGET,
+    ) {
         Ok(State::Running) => return Ok("running"),
         Err(ErrorCode::NotRunning) => {}
         Ok(State::Stopping) => return Err(ErrorCode::InvalidFrame),

@@ -86,7 +86,12 @@ fn unimplemented_send_does_not_report_success() {
 #[test]
 fn extra_arguments_are_rejected() {
     for command in [
-        "/help", "/version", "/buildinfo", "/start", "/status", "/stop",
+        "/help",
+        "/version",
+        "/buildinfo",
+        "/start",
+        "/status",
+        "/stop",
     ] {
         let output = invoke(&[command, "unexpected"]);
         assert_eq!(output.status.code(), Some(2));
