@@ -10,10 +10,12 @@ mod platform;
 
 static STOP: AtomicBool = AtomicBool::new(false);
 
-fn run_until(stop: &AtomicBool) {
+fn run_until(stop: &AtomicBool, mut poll: impl FnMut() -> io::Result<()>) -> io::Result<()> {
     while !stop.load(Ordering::Relaxed) {
+        poll()?;
         thread::sleep(Duration::from_millis(50));
     }
+    Ok(())
 }
 
 fn record(logger: &Logger, name: &'static str, result: u8, elapsed: Duration) -> io::Result<()> {
@@ -48,7 +50,7 @@ fn foreground() -> io::Result<()> {
         writeln!(stdout, "READY")?;
         stdout.flush()?;
     }
-    run_until(&STOP);
+    run_until(&STOP, || guard.poll())?;
     drop(guard);
     record(&logger, "stopped", 0, start.elapsed())
 }
@@ -175,7 +177,7 @@ mod tests {
                 thread::sleep(Duration::from_millis(20));
                 stop.store(true, Ordering::Relaxed);
             });
-            run_until(&stop);
+            run_until(&stop, || Ok(())).unwrap();
         });
     }
 }
