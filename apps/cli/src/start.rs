@@ -101,7 +101,7 @@ fn ensure_running(
     if outcome.is_err() {
         // Cleanup only this invocation's direct child, not a PID obtained
         // from a file or a different daemon. Never send stop to an unknown owner.
-        match child.try_wait() {
+        match child.exited() {
             Ok(true) => {
                 if outcome == Err(ErrorCode::Timeout) {
                     return Err(ErrorCode::Internal);
