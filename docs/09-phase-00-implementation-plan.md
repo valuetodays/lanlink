@@ -1,0 +1,133 @@
+# 09 · P00 工程基础建设实施计划 V0.1
+
+制定日期：2026-12-22
+状态：planned；本文件仅规划，不代表代码、CI、构建或平台验收已经执行。
+前置：[项目目标](00-project-objectives.md)、[产品路线](01-product-roadmap.md)、[架构](03-architecture.md)、[验证规范](04-development-and-verification.md)。
+
+## 1. 阶段目标
+
+建立一个可持续研发的跨平台 Rust 工程：最小 Cargo Workspace、明确依赖方向、可重复构建、统一质量门禁、跨平台构建与测试、可追溯版本和阶段进度。先实现一个可运行的最小 CLI 工程骨架作为验证载体；不实现正式通信功能。
+
+首批 Windows 10/11 x64、Linux x64（Ubuntu 优先）；macOS 后续正式支持，CI 可作为早期反馈，不宣称已实机验证。GUI、IPC、网络运行时、具体协议及数据存储均不在此阶段冻结。
+
+## 2. 子任务与依赖
+
+| ID | 任务 | 前置 | 交付物 | 状态 |
+| --- | --- | --- | --- | --- |
+| P00.01 | 工具链与平台基线 | 无 | Rust 版本/edition/target 决策、安装/核验命令、平台矩阵、工具链配置 | planned |
+| P00.02 | Cargo Workspace 与最小 CLI | .01 | workspace、core、CLI 骨架、Cargo.lock、目录/构建说明 | planned |
+| P00.03 | 编码规范与静态检查 | .02 | fmt、Clippy、错误/依赖规范、本地质量检查命令 | planned |
+| P00.04 | 自动化测试基础 | .02,.03 | core 单测、CLI 进程集成测试、合成数据/临时目录约定 | planned |
+| P00.05 | 多平台 CI 与合并门禁 | .03,.04 | PR/push 工作流、平台矩阵及检查、失败验证、仓库门禁配置记录 | planned |
+| P00.06 | 版本与构建产物追溯 | .05 | debug/release 构建产物、版本信息、构建清单/校验和、trial/release 发布约定 | planned |
+| P00.07 | P00 综合验收与 P01 交接 | .01–.06 | CI 证据、实机记录、能力矩阵、遗留项及 P01 边界 | planned |
+
+执行顺序按编号；只实施当前授权的子任务。所有必需验收完成才能标记 P00 verified。非必需的 macOS 实机验收单独记录，不阻塞首批目标。
+
+## 3. 详细实施任务
+
+### P00.01 工具链与平台基线
+
+工作：
+- 查阅 Rust/Cargo 官方资料与 GitHub Actions 可用 runner；记录查阅日期、依据及选型理由。
+- 确认 stable Rust 确切版本、edition、最低支持 Rust 版本（如暂不承诺更低版本则明确）、Windows MSVC 和 Ubuntu GNU 构建目标、macOS 后续目标。
+- 制定 Windows PowerShell / Ubuntu shell 安装与验证步骤；尽量单行命令，记录 rustc -Vv、cargo -V、rustup show、OS/架构与目标。
+- 采用 rust-toolchain.toml 固定实际选择的工具链与 fmt/Clippy components；不预先编造版本号。明确构建工具链及系统依赖，应用运行时不要求安装 Rust。
+- 记录维护者可用的 Windows 11 宿主、Windows 10 测试环境、Ubuntu 环境；CI runner 不等价于这三种目标机器。
+
+验收：确切版本/目标和依据已记录；至少可用环境完成版本检测，缺失环境如实列出；P00.07 补足 Windows/Linux 实机运行证据。不得把编译目标可用视为 Windows 10 实机兼容。
+
+### P00.02 Cargo Workspace 与最小 CLI
+
+候选结构（按需创建，不批量生成空 crate）：
+
+```text
+lanlink/
+  Cargo.toml
+  Cargo.lock
+  rust-toolchain.toml
+  .gitignore
+  crates/lanlink-core/
+  apps/cli/
+  docs/
+  experiments/
+```
+
+工作：
+- 创建 workspace 及统一 package 元信息、依赖约定；最小 core 库及名为 lanlink 的 CLI binary，CLI 依赖 core；core 不依赖 CLI、GUI、操作系统服务。
+- 仅实现可验证的基础 help/version（含用户提出的 /help；也支持 --help 或 help，完整命令规范由 P01 定稿）与未知命令失败。不得让尚未实现的 sendtext 等返回成功，不启动网络监听。
+- Cargo.lock 入库，忽略 target 和本地临时产物；保留 LICENSE、实验目录与既有文档。
+- core/daemon/desktop 未来接口在架构文档描述；P01 才建立 daemon/IPC 的真实骨架，P06 再加入 GUI。不引入无用途的 Tokio、Tauri、数据库及 GUI 依赖。
+
+验收：cargo metadata --locked、cargo check --workspace --locked、cargo run --locked --bin lanlink -- /help 与版本输出、未知命令非零退出均有实际结果；实验与产品 workspace 隔离。
+
+### P00.03 编码规范与静态检查
+
+工作：
+- Rust 默认格式规则优先，按需要增加明确配置；Clippy warnings 视为错误，新增例外必须范围最小、记录原因，不以全局 allow 消除告警。
+- 明确 Result 错误传播、边界验证、日志隐私、资源释放、无无理由 unsafe；正常/异常用户输入不得 panic；业务条件控制流采用明确块结构，不用难读的压缩写法。
+- 依赖遵循最小必要、许可证兼容和可维护性。版本升级有理由及回归测试。编写开发者可直接执行的检查命令，CI 复用同一标准。
+
+验收（命令以 P00.01 确定的工具链实际通过为准）：
+```bash
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+cargo check --workspace --all-targets --locked
+```
+记录开始/结束时刻和耗时（自动化脚本及实验），检查失败返回非零；如果提供跨平台脚本，必须实际验证各运行环境，不隐式修改源文件。
+
+### P00.04 自动化测试基础
+
+工作：
+- core 单元测试验证实际存在的纯逻辑；CLI 集成测试启动实际编译的 binary，检查 help/version、未知命令、stdout/stderr 和退出码。
+- 测试使用合成数据、独立临时目录，不依赖公网、真实飞秋或生产账号；清理资源、避免固定端口和无限等待。
+- 定义单元、进程级、本机 Socket、跨主机、人工 GUI 等测试分层；本阶段不伪造网络测试。
+- 后续新增业务能力同步增加正常、边界、失败和回归用例；不以空测试或单纯编译通过代替功能验收。
+
+验收：cargo test --workspace --all-targets --all-features --locked 实际通过，列出用例和数量；验证一个受控失败断言会使测试进程非零退出（临时验证，不提交故意失败测试）。
+
+### P00.05 多平台 CI 与合并门禁
+
+工作：
+- 配置 GitHub Actions 在 PR 和 main push 执行检查，固定关键工具链，使用最小 workflow 权限；缓存以工具链与 lockfile 区分平台（不依赖缓存正确性）。
+- Windows x64、Ubuntu x64 为必需 checks；macOS 可作为明确标记的早期兼容检查。其是否作为必需门禁在 P00.05 根据可用 runner 确认，不用 continue-on-error 隐藏必需检查。
+- 验证 fmt、Clippy、locked check、测试和 release 构建；确保命令失败能够使相应 job/门禁失败，PR 触发不被 path filter 意外跳过。
+- 确认 main 的保护/规则集所需权限、稳定检查名与合并策略；有授权且支持时设置必需检查，不绕过保护。无法配置则记录阻塞并请维护者操作。
+- 采用小 PR，核对 head SHA 与实际 CI，成功后方可合并；合并后核对 main push CI。保留失败日志，不虚报通过。
+
+验收：真实 PR CI 对应同一 head SHA，Windows/Linux 必需检查绿色；用临时未合并分支触发受控失败，确认不应被合并并恢复，提交证据；macOS 与仓库保护状态独立记录。
+
+### P00.06 版本与构建产物追溯
+
+工作：
+- 确定应用版本、Git commit、tag（无 tag 时明确）、构建平台和架构的记录规范；版本输出可用于诊断。初始版本及 trial/release tag 语法待此任务决策，最终首版候选 v0.1.0。
+- 在已确认的 Windows/Linux target 上执行 cargo build --release --locked；CI 编译产物按平台区分、记录 commit、SHA-256、文件大小、构建命令与工具链。
+- 确定 release artifact/CI 保留约定；本阶段只产生可验证的试验构建产物，不发布正式版本，不承诺安装包或资源阈值。
+- 最小 CLI 产物在对应平台启动并获取 help/version，记录无 Rust 工具链的运行验证（适用真实测试机）；不声称网络功能或性能达标。
+
+验收：两个首批平台 release 编译、产物可下载与校验、版本可以关联实际 commit；实机运行不足留给 P00.07 检查。
+
+### P00.07 综合验收与 P01 交接
+
+工作：
+- 检查 P00.01–.06 必需任务及证据；验证 Windows 10、Windows 11、Ubuntu 实际二进制执行（注明系统版本、架构、运行依赖；无 Rust 的机器优先）。
+- 核查 main HEAD、最新 CI、实际产物和版本信息；检查不存在任何虚假实现或无关依赖。
+- 更新能力 C19、阶段状态与证据链接，记录未验证平台/环境、缺陷、决策、下一步；不更新尚无证据的通信能力。
+- 准备 P01 详细实施任务：Daemon 生命周期、IPC、本地权限、CLI 接收模型、合成事件测试。不得在 P00 提前实现它们。
+
+## 4. P00 完成判定
+
+- [ ] P00.01–.06 的必需工作和验收全部有证据。
+- [ ] Windows/Linux 最小 CLI 真实运行并验证 help/version/错误退出。
+- [ ] 统一 fmt、Clippy、测试和构建命令可复现；main CI 和必需检查门禁有效。
+- [ ] 可追溯的 Windows/Linux release 构建产物与校验和。
+- [ ] 平台差异不泄漏到核心接口，未引入未确认的大型依赖。
+- [ ] 更新能力矩阵、真实证据、遗留事项与 P01 交接文档。
+
+如必需环境或权限不可用，写 blocked，说明原因及后续操作；不能用 macOS、CI 或其他平台的结果替代 Windows 10/11 与 Ubuntu 实机。用户只需在阶段末集中实机验证及做必要的产品/仓库设置决策。
+
+## 5. 非目标
+
+不开发局域网设备发现、真正的消息/图片/文件收发、Daemon/IPC 服务、GUI、持久化、监控端点或自有协议。不要求基础网络实验先全部完成。不锁定未来的运行时、IPC 库或 GUI 框架。
+
+下一步：P00.01。实际执行后在本文件逐项更新状态、commit、CI/证据路径及未验证内容。
