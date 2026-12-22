@@ -41,3 +41,15 @@
 P01.03A PR #18 双平台验收已通过并合并。旧 main CI #58 的 Windows 归档查询连续三次失败，见 [CI 修复记录](13-ci-quality-gate.md)；不将这些失败尝试标为通过。先完成 CI 稳定性修复且新 main 双平台全绿，再进入 P01.03B。此次不修改产品源代码。
 
 [CI #59](https://github.com/valuetodays/lanlink/actions/runs/51081443089) 已实际验证归档修复的 PR 双平台成功；两个平台首次下载异常均在第二次尝试恢复。最终 main CI 见 [PR #19](https://github.com/valuetodays/lanlink/pull/19) 评论；P01.03B 仍须等待 main 门禁完成。
+
+## B1：Linux 生产客户端（实施候选）
+
+B 拆分为 B1 Linux + 共享客户端入口、B2 Windows；B2 完成后再开放 C CLI。新增非空 `crates/lanlink-ipc` 供未来 CLI/Desktop 复用，Core 仍无 unsafe；Linux daemon 复用该 crate 已有的原生端点校验、非阻塞 connect 和 SO_PEERCRED 封装（从 daemon 平移），不改变监听、锁、信号或服务协议。暂仅 Linux 导出 request API，不提供 Windows 假实现；B2 补齐 Windows。无新增第三方依赖。
+
+- 固定当前 EUID 的 /tmp/lanlink-{uid}/v1.sock，客户端只读取元数据，不创建目录、不修改权限、不锁定或删除 socket。校验 root sticky /tmp、0700 当前 UID 目录、0600 单链接当前 UID socket，拒绝链接及其他文件类型。连接后、发送前校验内核 peer UID，无法确认即拒绝。信任边界仍为同 UID，不防同 UID 冒充或管理员。
+- 每次 connect 创建 CLOEXEC 非阻塞 fd；EAGAIN/Interrupted 关闭 fd 后限时重试，连接总预算 3s，满 backlog 不挂死；其他失败不重试。依据 [connect(2)](https://man7.org/linux/man-pages/man2/connect.2.html) 与 [unix(7)](https://man7.org/linux/man-pages/man7/unix.7.html)。本地系统调用以可用本地 /tmp 为前提；不承诺异常内核或挂载卡死时的硬实时保证。
+- 连接成功后一个绝对单调 5s deadline 覆盖完整请求写及响应读；每次新连接只发送一次，绝不自动重发 stop。关联 ID、版本和响应形状由 Core 校验；status 仅接受 running，stop 仅接受 stopping。stop 成功是响应，不代表已完成退出，C 再收敛。
+- NOT_RUNNING：连接前缺失/拒绝连接；ACCESS_DENIED：权限、路径类型/模式、无法验证 peer；TIMEOUT：预算超期；INVALID_FRAME：畸形、截断、连接重置/断管或不符 ID/状态；UNSUPPORTED_VERSION：收到明确的不支持版本的响应（沉默断开无法推断版本）；其他本地 IO 错误 INTERNAL；合法服务端错误码原样返回。
+- 测试：真实 native socket 缺失、陈旧、普通文件/符号链接/宽权限拒绝且不改动；已连接 fd UID 验证与不匹配；满 backlog 3s；沉默 peer 5s、截断、错误关联/版本/状态及服务端错误；无效 ID 在连接前拒绝。专用 CI 执行独立 Release daemon 的真正客户端 status/status/stop/退出/NOT_RUNNING（canonical 端点，因此该测试默认忽略，只在明确隔离账户执行，不允许误停用户运行中的 daemon）。既有跨 UID 拒绝、强杀恢复、IPC 权限和双平台门禁继续运行。用户实机验收留 P01.06。
+
+验证命令：工作区 fmt/Clippy/test/locked；Linux 专用 gate `cargo test -p lanlink-daemon --release --locked --test ipc_client -- --ignored --nocapture`。实际结果待 CI，不预先标为通过。

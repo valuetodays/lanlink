@@ -35,6 +35,14 @@ name = "lanlink-daemon"
 version = "0.1.0-dev"
 dependencies = [
  "lanlink-core",
+ "lanlink-ipc",
+]
+
+[[package]]
+name = "lanlink-ipc"
+version = "0.1.0-dev"
+dependencies = [
+ "lanlink-core",
 ]
 
 [[package]]
