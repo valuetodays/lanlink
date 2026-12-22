@@ -33,7 +33,12 @@ struct SecurityAttributes {
 #[link(name = "kernel32")]
 unsafe extern "system" {
     fn GetCurrentProcess() -> Handle;
-    fn CreateEventW(attributes: *const c_void, manual: i32, initial: i32, name: *const u16) -> Handle;
+    fn CreateEventW(
+        attributes: *const c_void,
+        manual: i32,
+        initial: i32,
+        name: *const u16,
+    ) -> Handle;
     fn ConnectNamedPipe(pipe: Handle, overlapped: *mut Overlapped) -> i32;
     fn DisconnectNamedPipe(pipe: Handle) -> i32;
     fn CancelIoEx(handle: Handle, overlapped: *mut Overlapped) -> i32;
