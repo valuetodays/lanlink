@@ -4,12 +4,12 @@ A lightweight, decentralized LAN messenger and file transfer application built w
 
 一个轻量、去中心化、无需中心服务器的局域网即时通信与文件传输工具。同时也是 Rust 网络编程、计算机网络与可观测性的实践工程。
 
-> 当前状态：总体路线 V0.1 已确定；P00 工程基础建设待实施。尚未实现通信功能，所有运行能力和性能目标均待验证。
+> 当前状态：总体路线 V0.1 已确定；P00 工程基础建设进行中。尚未实现通信功能，所有运行能力和性能目标均待验证。
 
 ## 三个目标
 
 - **Product**：现代化局域网通信工具，支持 Windows 10/11、Ubuntu 等 Linux（首批 x64），macOS 后续验证；兼容目标飞秋版本，支持 CLI 与 GUI、文字、图片、文件双向收发、自定义皮肤与高 DPI。
-- **Engineering**：跨平台 Rust、Core / Daemon / CLI / Desktop 分层、自动化测试与 CI；产品开发优先，按需研究 Socket、协议及桌面技术。
+- **Engineering**：跨平台 Rust、Core / Daemon / CLI / Desktop 分层、统一滚动文件日志、自动化测试与 CI；产品开发优先，按需研究 Socket、协议及桌面技术。
 - **Research**：通过 tcpdump / Wireshark、可控故障与可重复实验理解真实网络行为。
 
 核心原则：以产品交付为主线，技术研究按需推进，产品研发与技术知识沉淀并行，由实际功能引出网络问题，以实验和证据验证结论；不要求先学完整套网络课程。开发便利度优先，性能可测量，UI 与 Rust 核心解耦。
@@ -28,6 +28,7 @@ A lightweight, decentralized LAN messenger and file transfer application built w
 | [能力与进度看板](docs/07-capability-matrix.md) | 实现状态与可验证目标 |
 | [双路线研发与知识索引](docs/08-product-driven-research.md) | 研究背景、知识体系、文档模板及恢复研发约定 |
 | [P00 详细实施计划](docs/09-phase-00-implementation-plan.md) | 工程基础建设任务、依赖与验收 |
+| [工具链与平台基线](docs/10-toolchain-baseline.md) | P00.01 选型、版本和验证记录 |
 | [实验总目录](experiments/README.md) | 实验编号、依赖、输出、验收 |
 | [第一个 TCP 实验](experiments/01-tcp-basic/README.md) | 从 Socket 到完整抓包分析 |
 | [实验记录模板](experiments/TEMPLATE.md) | 可复用报告格式 |
@@ -45,7 +46,7 @@ lanlink/
 
 ## 如何开始
 
-下一步 P00.01：确认工具链和平台基线，按 [P00 实施计划](docs/09-phase-00-implementation-plan.md) 逐项执行。近期里程碑为 P05 完成 Windows 和 Linux 下 CLI 文字、图片、文件双向收发及目标飞秋互通；桌面界面随后实施。CLI 是正式产品，不是临时实验工具。
+当前 P00.01：确认工具链和平台基线，按 [P00 实施计划](docs/09-phase-00-implementation-plan.md) 逐项执行。近期里程碑为 P05 完成 Windows 和 Linux 下 CLI 文字、图片、文件双向收发及目标飞秋互通；桌面界面随后实施。CLI 是正式产品，不是临时实验工具。
 
 ## License
 
