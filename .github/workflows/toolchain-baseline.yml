@@ -60,6 +60,7 @@ jobs:
           finish() {
             rc=$?
             trap - EXIT
+            if [[ -n "${log_tmp:-}" ]]; then rm -rf -- "$log_tmp"; fi
             echo "[END] $(date -u +%FT%TZ) elapsed=$(( $(date +%s) - start ))s exit=$rc"
             exit "$rc"
           }
@@ -67,17 +68,12 @@ jobs:
           echo "[START] $(date -u +%FT%TZ)"
           # Prevent Git Bash from converting /help into a Windows path.
           export MSYS2_ARG_CONV_EXCL='*'
-          # Temporary P00.03 dependency-lock generation and formatting probe.
-          cargo generate-lockfile
-          cargo fmt --all
-          echo 'BEGIN_CARGO_LOCK'
-          cat Cargo.lock
-          echo 'END_CARGO_LOCK'
-          for source in crates/lanlink-core/src/logging.rs apps/cli/src/main.rs apps/cli/tests/cli.rs; do
-            echo "BEGIN_SOURCE:$source"
-            cat "$source"
-            echo "END_SOURCE:$source"
-          done
+          # Use an isolated location for the CLI smoke commands, not a real user log directory.
+          log_tmp=$(mktemp -d)
+          export LANLINK_LOG_DIR="$log_tmp"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            export LANLINK_LOG_DIR="$(cygpath -w "$LANLINK_LOG_DIR")"
+          fi
           cargo metadata --locked --format-version 1
           cargo fmt --all -- --check
           cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
@@ -90,4 +86,4 @@ jobs:
           rc=$?
           set -e
           test "$rc" -eq 2
-          # The generated lock and formatting will be committed before merge.
+          git diff --exit-code -- Cargo.lock
