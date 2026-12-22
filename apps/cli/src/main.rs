@@ -38,7 +38,9 @@ fn parse(args: &[OsString]) -> Option<Command> {
             Some("help" | "/help" | "--help" | "-h") => Some(Command::Help),
             Some("version" | "/version" | "--version" | "-V") => Some(Command::Version),
             Some("buildinfo" | "/buildinfo" | "--build-info") => Some(Command::BuildInfo),
-            Some("status" | "/status") => Some(Command::Lifecycle(lifecycle::Action::Status, false)),
+            Some("status" | "/status") => {
+                Some(Command::Lifecycle(lifecycle::Action::Status, false))
+            }
             Some("stop" | "/stop") => Some(Command::Lifecycle(lifecycle::Action::Stop, false)),
             _ => None,
         },
