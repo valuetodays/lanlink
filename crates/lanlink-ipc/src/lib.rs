@@ -40,7 +40,25 @@ impl Method {
 /// fallback, retries after sending, or process termination.
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 pub fn request(method: Method, request_id: &str) -> Result<State, ErrorCode> {
-    native::request(method, request_id)
+    request_until(
+        method,
+        request_id,
+        Instant::now() + ipc::CONNECT_BUDGET + ipc::FRAME_BUDGET,
+    )
+}
+
+/// Cap both connection and exchange budgets by an absolute caller deadline.
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+pub fn request_until(
+    method: Method,
+    request_id: &str,
+    deadline: Instant,
+) -> Result<State, ErrorCode> {
+    let result = native::request(method, request_id, deadline);
+    if Instant::now() >= deadline {
+        return Err(ErrorCode::Timeout);
+    }
+    result
 }
 
 #[cfg(any(target_os = "linux", target_os = "windows"))]
@@ -78,5 +96,18 @@ fn exchange(
         Outcome::Success(state) if state == method.expected_state() => Ok(state),
         Outcome::Success(_) => Err(ErrorCode::InvalidFrame),
         Outcome::Failure(code) => Err(code),
+    }
+}
+
+#[cfg(all(test, any(target_os = "linux", target_os = "windows")))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn expired_caller_deadline_never_contacts_endpoint() {
+        assert_eq!(
+            request_until(Method::Stop, "expired", Instant::now()),
+            Err(ErrorCode::Timeout)
+        );
     }
 }

@@ -201,9 +201,16 @@ fn exchange(
     )
 }
 
-pub(crate) fn request(method: Method, request_id: &str) -> Result<State, ErrorCode> {
+pub(crate) fn request(
+    method: Method,
+    request_id: &str,
+    outer: Instant,
+) -> Result<State, ErrorCode> {
     let payload = ipc::encode_request(request_id, method.as_str()).map_err(protocol_error)?;
-    let deadline = Instant::now() + CONNECT_BUDGET;
+    let deadline = (Instant::now() + CONNECT_BUDGET).min(outer);
+    if Instant::now() >= deadline {
+        return Err(ErrorCode::Timeout);
+    }
     let uid = effective_uid();
     let directory = runtime_path(uid).map_err(connect_error)?;
     let stream = connect_endpoint(&directory, uid, deadline).map_err(connect_error)?;
@@ -212,7 +219,7 @@ pub(crate) fn request(method: Method, request_id: &str) -> Result<State, ErrorCo
         method,
         request_id,
         &payload,
-        Instant::now() + FRAME_BUDGET,
+        (Instant::now() + FRAME_BUDGET).min(outer),
     )
 }
 

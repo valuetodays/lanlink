@@ -10,3 +10,4 @@ publish = false
 
 [dependencies]
 lanlink-core.workspace = true
+lanlink-ipc.workspace = true

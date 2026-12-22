@@ -98,3 +98,15 @@ B 拆分为 B1 Linux + 共享客户端入口、B2 Windows；B2 完成后再开�
 Windows 测试已证实真实 pipe busy 连接 3s、沉默对端交换 5s、连接身份错配拒绝、合法状态/错误与错误 ID/版本/状态、断管、读及 accept 取消回收全部通过；双平台真实 Release 进程均通过 status/status/stop/正常退出/停止前后状态检查。测试耗时为 fixture 整段运行，不是 IPC 性能基准。初次 [CI #66](https://github.com/valuetodays/lanlink/actions/runs/51090345089) 因 rustfmt 失败，修正后 #67 成功，不绕过门禁。#67 的两平台集成 stdout 仍写历史 B1 标签，最终证据提交统一为 B，不改变测试逻辑。最终 head 与独立 main CI 见 PR #21 评论。
 
 下一步 P01.03C：将已验证的双平台 IPC client 接入 CLI，实际 start/status/stop、两类命令语法、稳定退出码、文本/JSON 和日志隔离；现在还没有公开这些 CLI 命令。用户实机、Windows 独立登录账户冒充/远程负例、事件及 LAN 能力仍未验收。
+
+## C1：CLI status/stop（实施候选）
+
+C 分为 C1 status/stop 与 C2 start/后台进程启动、重复启动、就绪；先实现 C1，不公开 start，避免在同一增量改变前台 daemon 与后台 process 管理。C1 只使用现有认证 IPC，不引入第三方依赖、网络监听、PID 查找或强杀；CLI 本身继续 forbid unsafe。
+
+- 命令：`lanlink status` / `lanlink /status`、`lanlink stop` / `lanlink /stop`，两者可附一个 `--json`；严格区分大小写，不接受额外参数。保留 help/version/buildinfo 既有字节输出契约（help 增加新命令）。
+- 成功文本 stdout 为 running 或 stopped 单行；JSON stdout 为 {"ok":true,"state":"running"} 或 {"ok":true,"state":"stopped"} 单行。失败 stdout 空、stderr 固定 Error: CODE 或 JSON {"ok":false,"error":"CODE"} 单行；语法、日志初始化/写入及 stdout IO 失败保留原 stderr 诊断，不伪造业务 JSON。CLI 日志仅固定事件与数字退出码，不输出路径、SID、UID、参数或内容。
+- 退出码：0 成功；1 INTERNAL/本地 IO/日志故障；2 参数错误；3 NOT_RUNNING；4 ACCESS_DENIED；5 TIMEOUT；6 INVALID_FRAME；7 UNSUPPORTED_VERSION；8 ADDRESS_IN_USE；9 UNKNOWN_METHOD；10 RESOURCE_LIMIT；11 SUBSCRIPTION_OVERFLOW。status 不运行也返回 3；stop 不运行返回 3（不把未执行操作标成功）。
+- stop 只发送一次，收到合法 stopping 才进入额外最多 10s 收敛；每次 status 探测最多 500ms，每次间隔最多 50ms；确认 NOT_RUNNING 才输出 stopped；超时、断开时的坏帧只作为有界探测重试，不当作成功；其他明确错误立即返回。新增 IPC request_until 以同一个外部单调截止限制连接 3s、交换 5s，避免单次探测突破总预算。stopped 表示观察到端点不可用，不声称已经获得进程退出码或防止同用户并发重启；集成测试另持真实子进程句柄核验正常退出。收到 stop ACK 前任何错误不再发送 stop。
+- 现有工作区单元测试验证命令解析、错误映射、JSON/stderr 分离、收敛状态机和不重发。新增专用 CI gate 使用实际 Release CLI 和前台 Daemon，独立临时日志目录、两轮真实 status/stop、双语法、文本/JSON、无服务、进程退出、日志隐私和原有功能回归；只在 CI 隔离用户操作 canonical 端点，明确拒绝已运行的服务，不自动替换。测试失败时只清理由 fixture 启动的子进程。
+
+验证命令（仅隔离用户）：`cargo build --workspace --release --locked` 后 `python tools/p01-03/verify-cli-lifecycle.py`；完整双平台 fmt/Clippy/locked/test、原生 IPC 与归档回归门禁仍运行。实际结果待 CI。
