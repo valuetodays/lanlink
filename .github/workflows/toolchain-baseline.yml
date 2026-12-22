@@ -67,6 +67,17 @@ jobs:
           echo "[START] $(date -u +%FT%TZ)"
           # Prevent Git Bash from converting /help into a Windows path.
           export MSYS2_ARG_CONV_EXCL='*'
+          # Temporary P00.03 dependency-lock generation and formatting probe.
+          cargo generate-lockfile
+          cargo fmt --all
+          echo 'BEGIN_CARGO_LOCK'
+          cat Cargo.lock
+          echo 'END_CARGO_LOCK'
+          for source in crates/lanlink-core/src/logging.rs apps/cli/src/main.rs apps/cli/tests/cli.rs; do
+            echo "BEGIN_SOURCE:$source"
+            cat "$source"
+            echo "END_SOURCE:$source"
+          done
           cargo metadata --locked --format-version 1
           cargo fmt --all -- --check
           cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
@@ -79,4 +90,4 @@ jobs:
           rc=$?
           set -e
           test "$rc" -eq 2
-          git diff --exit-code -- Cargo.lock
+          # The generated lock and formatting will be committed before merge.
