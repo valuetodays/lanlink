@@ -1,6 +1,6 @@
 # 18 · P01.02 Daemon 生命周期
 
-状态：P01.02A implemented + 双平台 CI verified；P01.02B1 implemented + CI verified（Linux 端点及实际进程验证）；B2/B3 planned。
+状态：P01.02A implemented + 双平台 CI verified；P01.02B1 implemented + CI verified（Linux 端点及实际进程验证）；B2 implemented（CI 待验证），B3 planned。
 
 ## .02A 范围
 
@@ -45,3 +45,10 @@ Linux：检查 XDG_RUNTIME_DIR 绝对路径、目录实际 UID/0700 和可信祖
 | Windows Server 2022 | 既有全套 CI 回归 success；B2 正式连接尚未实现 |
 
 最终 PR head 与合并后 CI 见 PR 验收评论。仅证明上述环境的本机行为，不是实机 Ubuntu 24.04、其他挂载命名空间或 LAN 通信验证。下一步 P01.02B2。
+
+## .02B2 Windows 原生连接与可取消 I/O
+
+- 保留当前 SID 显式 owner、protected DACL exact-user allow、NETWORK deny、PIPE_REJECT_REMOTE_CLIENTS、FIRST_PIPE_INSTANCE；首个 pipe 句柄持续持有，跨连接不会释放所有权。使用 FILE_FLAG_OVERLAPPED 与独立 manual-reset event、stable heap OVERLAPPED，非阻塞 ConnectNamedPipe / GetOverlappedResult 轮询；处理连接先于 accept 及客户端提前关闭，当前不读取、不响应协议，只断开后继续接受。服务端边界由内核 DACL/remote reject 执行，不使用客户端自报 PID/用户名。
+- 请求取消时 CancelIoEx 后等待操作实际完成再释放 OVERLAPPED、event、pipe（Microsoft 文档明确取消不等于完成）；本机管道预期快速收敛，但不声称内核故障下硬截止。Rust fixture 使用实际同 SID client 最小权限与 SQOS Identification，在发送前 GetSecurityInfo 核对 owner，验证双向合成字节、owner 不符、空闲 accept 取消、read 超时及主动取消之后重用管道。客户端及 read/write wrapper 当前只在 fixture 编译，B3 将接入正式控制服务，不暴露临时命令；尚无阻塞写取消/跨 Windows 账户或远程实际负例证据。无新增 Cargo 依赖。
+- CI 增加 Windows Release 实际进程测试：启动、重复启动拒绝、restricted token 内核 DACL 拒绝、连续三个客户端连接并断开、强杀后重启。restricted token 不是实际另一用户；生产 binary 的正常 Ctrl+C 退出与正式 status/stop 留 B3/.05/.06。验证只在授权一次性 CI runner 执行；保留 P00/P01.01/B1 回归。当前本地无 Rust 工具链，CI 待执行。
+- 官方依据：[ConnectNamedPipe](https://learn.microsoft.com/windows/win32/api/namedpipeapi/nf-namedpipeapi-connectnamedpipe)、[CancelIoEx](https://learn.microsoft.com/windows/win32/api/ioapiset/nf-ioapiset-cancelioex)、[GetOverlappedResult](https://learn.microsoft.com/windows/win32/api/ioapiset/nf-ioapiset-getoverlappedresult)、[Named Pipe Security](https://learn.microsoft.com/windows/win32/ipc/named-pipe-security-and-access-rights)、[GetSecurityInfo](https://learn.microsoft.com/windows/win32/api/aclapi/nf-aclapi-getsecurityinfo)。

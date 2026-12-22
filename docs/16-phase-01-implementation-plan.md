@@ -1,6 +1,6 @@
 # 16 · P01 Daemon、IPC 与 CLI 基础实施计划（候选 V0.1）
 
-状态：in-progress，P00.07 综合验收已通过（[证据](15-phase-00-acceptance.md)），P01.01 原生探针与契约已 verified，P01.02 进行中（.02A 双平台 CI 已通过，.02B1 Linux 端点 CI 已通过，B2 待实施），见 [IPC 选型与契约](17-local-ipc-contract.md)。本文为交接规划，不表示已选型/已实现。P01 只验证本地 IPC 合成事件，不建立真实 LAN 通信；不预建空网络 crate，不引入 GUI 或数据库。
+状态：in-progress，P00.07 综合验收已通过（[证据](15-phase-00-acceptance.md)），P01.01 原生探针与契约已 verified，P01.02 进行中（.02A 双平台 CI 已通过，.02B1 Linux 端点 CI 已通过，B2 已实现待 CI 验证），见 [IPC 选型与契约](17-local-ipc-contract.md)。本文为交接规划，不表示已选型/已实现。P01 只验证本地 IPC 合成事件，不建立真实 LAN 通信；不预建空网络 crate，不引入 GUI 或数据库。
 
 ## 1. 目标
 

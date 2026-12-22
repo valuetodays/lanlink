@@ -37,7 +37,7 @@ fn foreground() -> io::Result<()> {
     let start = Instant::now();
     let logger = Logger::new(LogConfig::from_env()?, Role::Daemon)?;
     platform::install_stop_handler()?;
-    let guard = match platform::Instance::acquire("v1") {
+    let mut guard = match platform::Instance::acquire("v1") {
         Ok(guard) => guard,
         Err(error) => {
             record(&logger, "ownership_rejected", 1, start.elapsed())?;

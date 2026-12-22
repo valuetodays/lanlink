@@ -228,3 +228,11 @@ jobs:
         timeout-minutes: 2
         shell: bash
         run: bash tools/p01-02/verify-linux.sh
+
+      - name: P01.02B2 Windows daemon native endpoint
+        if: runner.os == 'Windows'
+        timeout-minutes: 2
+        shell: powershell
+        run: |
+          & .\tools\p01-02\verify-windows.ps1
+          exit $LASTEXITCODE

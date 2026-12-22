@@ -1,0 +1,59 @@
+# Authorized disposable Windows CI runner only. Actual Release daemon.
+$ErrorActionPreference = 'Stop'
+$timer = [Diagnostics.Stopwatch]::StartNew()
+$rc = 1
+$root = Join-Path ([IO.Path]::GetTempPath()) ("lanlink-daemon-" + [Guid]::NewGuid().ToString('N'))
+$daemon = $null
+$duplicate = $null
+$bin = (Resolve-Path 'target\release\lanlink-daemon.exe').Path
+function Require($condition, $message) {
+    if (-not $condition) { throw $message }
+}
+function Start-Daemon {
+    $stdout = Join-Path $root ("ready-" + [Guid]::NewGuid().ToString('N') + ".txt")
+    $stderr = "$stdout.err"
+    $script:daemon = Start-Process -FilePath $bin -ArgumentList '--foreground' -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+    $wait = [Diagnostics.Stopwatch]::StartNew()
+    while ($wait.ElapsedMilliseconds -lt 5000) {
+        if ($daemon.HasExited) { throw 'daemon exited before readiness' }
+        if ((Test-Path $stdout) -and ((Get-Content $stdout -Raw) -match '(?m)^READY\r?$')) { return }
+        Start-Sleep -Milliseconds 50
+    }
+    throw 'daemon readiness deadline exceeded'
+}
+function Stop-Forced($process) {
+    if ($null -ne $process -and -not $process.HasExited) {
+        $process.Kill()
+        Require ($process.WaitForExit(5000)) 'daemon did not exit after forced termination'
+    }
+}
+Write-Output "[START] $([DateTime]::UtcNow.ToString('o'))"
+try {
+    New-Item -ItemType Directory -Path $root | Out-Null
+    $env:LANLINK_LOG_DIR = $root
+    $env:LANLINK_LOG_LEVEL = 'INFO'
+    Add-Type -Path (Join-Path $PSScriptRoot '..\p01-01\NamedPipeProbe.cs')
+    Start-Daemon
+    $duplicate = Start-Process -FilePath $bin -ArgumentList '--foreground' -PassThru -RedirectStandardOutput (Join-Path $root 'dup.txt') -RedirectStandardError (Join-Path $root 'dup.err')
+    Require ($duplicate.WaitForExit(5000)) 'duplicate daemon did not exit'
+    Require ($duplicate.ExitCode -eq 1) 'duplicate unexpected exit code'
+    Require ((Get-Content (Join-Path $root 'dup.err') -Raw) -match 'ownership unavailable') 'duplicate error missing'
+    Require (-not $daemon.HasExited) 'original daemon stopped unexpectedly'
+    Write-Output '[PASS] actual daemon duplicate rejected'
+    [LanLinkPipeProbe]::CheckProductionEndpoint()
+    Stop-Forced $daemon
+    $daemon = $null
+    Start-Daemon
+    [LanLinkPipeProbe]::CheckProductionEndpoint()
+    Write-Output '[PASS] actual daemon forced termination and recovery'
+    $rc = 0
+} catch {
+    Write-Output "[FAIL] $($_.Exception.Message)"
+} finally {
+    Stop-Forced $duplicate
+    Stop-Forced $daemon
+    Remove-Item -Recurse -Force $root -ErrorAction SilentlyContinue
+    $timer.Stop()
+    Write-Output "[END] $([DateTime]::UtcNow.ToString('o')) elapsed=$($timer.Elapsed.TotalSeconds.ToString('F3'))s exit=$rc"
+}
+exit $rc
