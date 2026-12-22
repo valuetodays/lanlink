@@ -1,7 +1,7 @@
 # 09 · P00 工程基础建设实施计划 V0.1
 
 制定日期：2026-12-22
-状态：in-progress；P00.01 在 Windows/Linux CI 环境验证通过；真实结果见各子任务证据。
+状态：in-progress；P00.01–.02 在 Windows/Linux CI 环境验证通过；真实结果见各子任务证据。
 前置：[项目目标](00-project-objectives.md)、[产品路线](01-product-roadmap.md)、[架构](03-architecture.md)、[验证规范](04-development-and-verification.md)。
 
 ## 1. 阶段目标
@@ -15,7 +15,7 @@
 | ID | 任务 | 前置 | 交付物 | 状态 |
 | --- | --- | --- | --- | --- |
 | P00.01 | 工具链与平台基线 | 无 | Rust 版本/edition/target 决策、安装/核验命令、平台矩阵、工具链配置；[基线说明](10-toolchain-baseline.md) | verified（CI 工具链探测；实机 P00.07） |
-| P00.02 | Cargo Workspace 与最小 CLI | .01 | workspace、core、CLI 骨架、Cargo.lock、目录/构建说明 | implemented（CI 待核） |
+| P00.02 | Cargo Workspace 与最小 CLI | .01 | workspace、core、CLI 骨架、Cargo.lock、目录/构建说明 | verified（Windows/Linux CI；实机 P00.07） |
 | P00.03 | 编码规范、静态检查与文件日志 | .02 | fmt、Clippy、错误/依赖规范、共享文件日志基础、检查命令 | planned |
 | P00.04 | 自动化测试基础 | .02,.03 | core 单测、CLI 进程集成测试、合成数据/临时目录约定 | planned |
 | P00.05 | 多平台 CI 与合并门禁 | .03,.04 | PR/push 工作流、平台矩阵及检查、失败验证、仓库门禁配置记录 | planned |
@@ -60,6 +60,15 @@ lanlink/
 - core/daemon/desktop 未来接口在架构文档描述；P01 才建立 daemon/IPC 的真实骨架，P06 再加入 GUI。不引入无用途的 Tokio、Tauri、数据库及 GUI 依赖。
 
 验收：cargo metadata --locked、cargo check --workspace --locked、cargo run --locked --bin lanlink -- /help 与版本输出、未知命令非零退出均有实际结果；实验与产品 workspace 隔离。
+
+P00.02 实施证据（2026-12-22）：PR #4 head ef63c68c7e1fa407efc215747de0317ec4b3175b，[CI #4](https://github.com/valuetodays/lanlink/actions/runs/51023188420)。最小 workspace 仅两个成员 lanlink-core、lanlink；无第三方依赖，Cargo.lock v4 通过 locked 校验。原有 .gitignore 已忽略 target/debug，未覆盖；experiments 保持独立。开发版本暂用 0.1.0-dev，P00.06 再确认完整版本和产物追踪规范。
+
+| Runner | Core 单测 | CLI 集成测试 | 失败 | 验证步骤开始/结束（UTC） | 耗时 |
+| --- | --- | --- | --- | --- | --- |
+| Ubuntu 22.04 x64 | 1 | 6 | 0 | 09:32:53 → 09:32:54 | 1s |
+| Windows Server 2022 x64 | 1 | 5 | 0 | 09:33:00 → 09:33:03 | 3s |
+
+两平台 locked metadata、fmt、Clippy -D warnings、check、test、/help、/version、未实现 /sendtext 退出 2、lockfile 无改动均通过。Linux 额外测试非 Unicode 参数安全拒绝；Windows 没有执行该 Unix 专属用例。CI 日志输出 lanlink 0.1.0-dev。当前只有最小 CLI，不启动网络、不提供文件日志或 IPC；P00.03 才实现日志基础。Windows 10/11 与 Ubuntu 实机留 P00.07。
 
 ### P00.03 编码规范、静态检查与文件日志
 
@@ -131,4 +140,4 @@ cargo check --workspace --all-targets --locked
 
 不开发局域网设备发现、真正的消息/图片/文件收发、Daemon/IPC 服务、GUI、持久化、监控端点或自有协议。不要求基础网络实验先全部完成。不锁定未来的运行时、IPC 库或 GUI 框架。
 
-P00.01 证据：[基线说明](10-toolchain-baseline.md) 与 [CI #1](https://github.com/valuetodays/lanlink/actions/runs/51020517163)，两端编译执行探测成功。下一步：P00.02。实际执行后在本文件逐项更新状态、commit、CI/证据路径及未验证内容。
+P00.01 证据：[基线说明](10-toolchain-baseline.md) 与 [CI #1](https://github.com/valuetodays/lanlink/actions/runs/51020517163)，两端编译执行探测成功。下一步：P00.03。实际执行后在本文件逐项更新状态、commit、CI/证据路径及未验证内容。
