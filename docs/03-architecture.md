@@ -6,12 +6,14 @@
 
 ```mermaid
 flowchart TD
-    UI[Desktop UI / Tauri 候选] --> CORE[Application Core]
+    UI[Desktop UI adapter] --> CORE[Application Core]
     CLI[CLI] --> CORE
     CORE --> DISC[Discovery]
     CORE --> MSG[Messaging]
     CORE --> FILE[File Transfer]
     CORE --> STORE[Local Storage]
+    CORE --> METRICS[Optional Metrics]
+    CORE --> COMPAT[FeiQ compatibility adapter]
     DISC --> NET[Network Transport]
     MSG --> PROTO[Protocol Codec]
     FILE --> PROTO
@@ -37,7 +39,11 @@ flowchart TD
 | apps/cli | 最先实现的产品入口 |
 | apps/desktop | UI、托盘、通知，不直接管理网络 |
 
-初期不必立即拆成多个 crate；在接口稳定后再形成 Cargo Workspace，避免空壳模块和过度抽象。实验用 std::net 和同步 IO；后续比较 Tokio 的必要性和资源成本。桌面候选 Tauri + Vue 3 + TypeScript；选型需通过 DPI、安装、内存测试。
+初期不必立即拆成多个 crate；在接口稳定后再形成 Cargo Workspace，避免空壳模块和过度抽象。实验用 std::net 和同步 IO；后续比较 Tokio 的必要性和资源成本。桌面候选 Qt Widgets、Slint、Direct2D 等，暂不锁定。优先开发便利度，以统一功能样例实测资源占用、皮肤、图片混排、中文输入法（包括五笔）、文件拖放、100–200% DPI 及多屏切换。Qt 需评估 Rust/C++ 桥接、构建和许可；不强制原生系统控件外观或自行实现完整渲染。UI 通过稳定应用 API 接收事件并发出命令，核心不感知 UI。初期可分别构建 UI 版本，未来按实验结果考虑重启切换，不要求同时携带多套运行库。
+
+## 可观测性（候选）
+
+可关闭的 Prometheus `/metrics` HTTP 入口，默认关闭；开启默认 loopback，远程采集显式配置监听与访问限制。统一进程、业务、UI 指标，标识版本/UI 框架；不输出聊天内容、文件名或联系人、不主动外传。记录 Private Bytes、私有工作集、CPU 累计时间、线程、句柄、启动/窗口耗时、重绘、消息与传输计数和延迟；Grafana 对比版本/框架。评估监控自身开销，关闭时不保留专用监听或采集线程。
 
 ## 数据流
 
