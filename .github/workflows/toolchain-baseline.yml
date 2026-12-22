@@ -1,0 +1,54 @@
+name: Toolchain baseline
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  baseline:
+    name: Toolchain (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+          - runner: windows-2022
+            target: x86_64-pc-windows-msvc
+    env:
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install pinned Rust and verify native toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          start=$(date +%s)
+          tmp=$(mktemp -d)
+          finish() {
+            rc=$?
+            trap - EXIT
+            rm -rf "$tmp"
+            echo "[END] $(date -u +%FT%TZ) elapsed=$(( $(date +%s) - start ))s exit=$rc"
+            exit "$rc"
+          }
+          trap finish EXIT
+          echo "[START] $(date -u +%FT%TZ)"
+          uname -a
+          rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy
+          rustup show
+          rustc -Vv
+          cargo -V
+          rustfmt --version
+          cargo clippy --version
+          rustc -Vv | grep -Fx "host: $TARGET"
+          rustc --version | grep -E '^rustc 1\.100\.1 '
+          printf '%s\n' 'fn main() { println!("lanlink-toolchain-ok"); }' > "$tmp/probe.rs"
+          rustc --edition=2024 "$tmp/probe.rs" -o "$tmp/probe.exe"
+          "$tmp/probe.exe" | grep -Fx 'lanlink-toolchain-ok'
