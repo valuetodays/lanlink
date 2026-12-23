@@ -194,10 +194,24 @@ def verify(binary, host_ns):
         # Bind while the first process is still alive: proves socket release.
         next_probe = start_probe(processes, binary, host_ns)
         print("[PASS] real EXIT and immediate port rebind", flush=True)
+        require(command_line(next_probe, "poll") == "PEERS 0 0", "unexpected new peer")
+        require(command_line(allowed, "announce") == "RECEIVED", "new ENTRY not received")
+        require(command_line(allowed, "entry") == "SENT", "new positive stimulus failed")
+        deadline = time.monotonic() + 3
+        while True:
+            result = command_line(next_probe, "poll")
+            if result == "PEERS 1 1":
+                break
+            require(result == "PEERS 0 0", "unexpected new peer state")
+            require(time.monotonic() < deadline, "new peer not observed")
+            time.sleep(0.02)
+        require(command_line(allowed, "answer") == "RECEIVED", "new answer not received")
         ip("link", "set", "chosen", "down")
         require(command_line(next_probe, "poll") == "REVOKED", "topology change not revoked")
         ip("link", "set", "chosen", "up")
         require(command_line(next_probe, "poll") == "REVOKED", "revocation was not sticky")
+        require(command_line(allowed, "quiet") == "QUIET", "revoked session emitted packet")
+        require(command_line(denied, "quiet") == "QUIET", "revoked session leaked packet")
         start_probe(processes, binary, host_ns)
         print("[PASS] topology revocation, no implicit recovery, immediate port rebind", flush=True)
     finally:
