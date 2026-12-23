@@ -63,7 +63,10 @@ impl Buffer<'_> {
 
     fn identity(&self, addr: usize) -> io::Result<Vec<u8>> {
         let tail = self.tail(addr)?;
-        let end = tail.iter().take(256).position(|byte| *byte == 0)
+        let end = tail
+            .iter()
+            .take(256)
+            .position(|byte| *byte == 0)
             .ok_or_else(|| invalid("unterminated native adapter identity"))?;
         Ok(tail[..end].to_vec())
     }
@@ -95,7 +98,8 @@ impl Buffer<'_> {
                 unicast = pointer(row, 8)?;
                 let addr = self.tail(pointer(row, 16)?)?;
                 let length = number(row, 24)? as usize;
-                let address = addr.get(..length)
+                let address = addr
+                    .get(..length)
                     .ok_or_else(|| invalid("native socket address outside buffer"))?;
                 if u16::from_ne_bytes(field(address, 0)?) != AF_INET as u16 {
                     continue;
@@ -139,8 +143,13 @@ pub(super) fn snapshot() -> io::Result<Vec<AdapterAddress>> {
         // SAFETY: initialized, aligned, writable storage of size bytes;
         // the API is synchronous and retains no pointer.
         let status = unsafe {
-            GetAdaptersAddresses(AF_INET, 0x2 | 0x4 | 0x8 | 0x20, ptr::null_mut(),
-                words.as_mut_ptr().cast(), &mut size)
+            GetAdaptersAddresses(
+                AF_INET,
+                0x2 | 0x4 | 0x8 | 0x20,
+                ptr::null_mut(),
+                words.as_mut_ptr().cast(),
+                &mut size,
+            )
         };
         match status {
             ERROR_BUFFER_OVERFLOW => continue,
@@ -154,12 +163,18 @@ pub(super) fn snapshot() -> io::Result<Vec<AdapterAddress>> {
                 let bytes = unsafe {
                     std::slice::from_raw_parts(words.as_ptr().cast::<u8>(), size as usize)
                 };
-                return Buffer { base: bytes.as_ptr() as usize, bytes }.parse();
+                return Buffer {
+                    base: bytes.as_ptr() as usize,
+                    bytes,
+                }
+                .parse();
             }
             code => return Err(io::Error::from_raw_os_error(code as i32)),
         }
     }
-    Err(invalid("native interface topology changed during enumeration"))
+    Err(invalid(
+        "native interface topology changed during enumeration",
+    ))
 }
 
 #[cfg(test)]
@@ -189,15 +204,39 @@ mod tests {
         bytes[184] = 24;
         put(&mut bytes, 192, 2u16.to_ne_bytes());
         put(&mut bytes, 196, [192, 0, 2, 1]);
-        let rows = Buffer {base, bytes: &bytes}.parse().unwrap();
+        let rows = Buffer {
+            base,
+            bytes: &bytes,
+        }
+        .parse()
+        .unwrap();
         assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].interface.selection.address, Ipv4Addr::new(192, 0, 2, 1));
+        assert_eq!(
+            rows[0].interface.selection.address,
+            Ipv4Addr::new(192, 0, 2, 1)
+        );
         assert_eq!(rows[0].interface.selection.prefix, 24);
         assert_eq!(rows[0].interface.selection.index, 7);
         assert!(rows[0].interface.up && rows[0].interface.broadcast_capable);
         put(&mut bytes, 168, 3u32.to_ne_bytes());
-        assert!(!Buffer {base, bytes: &bytes}.parse().unwrap()[0].interface.up);
+        assert!(
+            !Buffer {
+                base,
+                bytes: &bytes
+            }
+            .parse()
+            .unwrap()[0]
+                .interface
+                .up
+        );
         put(&mut bytes, 144, (base + 257).to_ne_bytes());
-        assert!(Buffer {base, bytes: &bytes}.parse().is_err());
+        assert!(
+            Buffer {
+                base,
+                bytes: &bytes
+            }
+            .parse()
+            .is_err()
+        );
     }
 }
