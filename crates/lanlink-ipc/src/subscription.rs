@@ -126,7 +126,7 @@ extern "C" fn interrupt(_: i32) {
 #[cfg(target_os = "windows")]
 #[link(name = "kernel32")]
 unsafe extern "system" {
-    fn SetConsoleCtrlHandler(handler: extern "system" fn(u32) -> i32, add: i32) -> i32;
+    fn SetConsoleCtrlHandler(handler: Option<extern "system" fn(u32) -> i32>, add: i32) -> i32;
 }
 
 #[cfg(target_os = "windows")]
@@ -144,10 +144,18 @@ pub fn install_cli_interrupt_handler() -> io::Result<&'static AtomicBool> {
     if unsafe { signal(2, interrupt) } == usize::MAX {
         return Err(io::Error::last_os_error());
     }
-    // SAFETY: the static handler remains valid throughout the CLI process.
     #[cfg(target_os = "windows")]
-    if unsafe { SetConsoleCtrlHandler(interrupt, 1) } == 0 {
-        return Err(io::Error::last_os_error());
+    {
+        // SAFETY: the static handler remains valid throughout the CLI process.
+        if unsafe { SetConsoleCtrlHandler(Some(interrupt), 1) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // A parent can pass down the ignore-Ctrl+C attribute. Explicitly restore
+        // normal delivery only in the receiving CLI, after registering its handler.
+        // SAFETY: a null handler with FALSE clears the documented ignore attribute.
+        if unsafe { SetConsoleCtrlHandler(None, 0) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
     }
     Ok(&INTERRUPTED)
 }
