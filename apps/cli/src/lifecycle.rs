@@ -12,7 +12,7 @@ pub enum Action {
     Stop,
 }
 
-fn error_details(error: ErrorCode) -> (u8, &'static str) {
+pub(crate) fn error_details(error: ErrorCode) -> (u8, &'static str) {
     match error {
         ErrorCode::NotRunning => (3, "NOT_RUNNING"),
         ErrorCode::AccessDenied => (4, "ACCESS_DENIED"),

@@ -278,6 +278,25 @@ pub fn read_frame(
 ) -> io::Result<Vec<u8>> {
     let mut head = [0; 4];
     exact(transfer, &mut head, false, deadline)?;
+    read_payload(transfer, head, deadline)
+}
+
+/// Read the remainder of an event frame after waiting for its first byte.
+pub fn read_frame_after_first_byte(
+    transfer: &mut impl FnMut(&mut [u8], bool, Instant) -> io::Result<usize>,
+    first: u8,
+    deadline: Instant,
+) -> io::Result<Vec<u8>> {
+    let mut head = [first, 0, 0, 0];
+    exact(transfer, &mut head[1..], false, deadline)?;
+    read_payload(transfer, head, deadline)
+}
+
+fn read_payload(
+    transfer: &mut impl FnMut(&mut [u8], bool, Instant) -> io::Result<usize>,
+    head: [u8; 4],
+    deadline: Instant,
+) -> io::Result<Vec<u8>> {
     let len = u32::from_be_bytes(head) as usize;
     if len == 0 || len > MAX_FRAME {
         return Err(ProtocolError::InvalidFrame.into());
