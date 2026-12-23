@@ -82,13 +82,8 @@ const _: () = {
 };
 
 unsafe extern "C" {
-    fn setsockopt(
-        fd: c_int,
-        level: c_int,
-        name: c_int,
-        value: *const c_void,
-        len: c_uint,
-    ) -> c_int;
+    fn setsockopt(fd: c_int, level: c_int, name: c_int, value: *const c_void, len: c_uint)
+    -> c_int;
     fn recvmsg(fd: c_int, message: *mut MsgHdr, flags: c_int) -> isize;
     fn sendmsg(fd: c_int, message: *const MsgHdr, flags: c_int) -> isize;
 }
@@ -118,11 +113,7 @@ fn loopback_identity(index: u32) -> io::Result<Vec<u8>> {
     Ok(row.adapter_id)
 }
 
-fn message(
-    name: &mut SockAddrIn,
-    iov: &mut IoVec,
-    control: &mut Control,
-) -> MsgHdr {
+fn message(name: &mut SockAddrIn, iov: &mut IoVec, control: &mut Control) -> MsgHdr {
     MsgHdr {
         name: (name as *mut SockAddrIn).cast(),
         name_len: size_of::<SockAddrIn>() as c_uint,
@@ -235,12 +226,7 @@ impl LinuxLoopbackUdp {
     /// One nonblocking send, with a fresh loopback identity check and an
     /// explicit outgoing interface and source address in IP_PKTINFO.
     /// No retries, broadcast or fallback to ordinary send_to.
-    pub fn send_to(
-        &self,
-        index: u32,
-        bytes: &[u8],
-        destination: SocketAddrV4,
-    ) -> io::Result<()> {
+    pub fn send_to(&self, index: u32, bytes: &[u8], destination: SocketAddrV4) -> io::Result<()> {
         if index != self.index
             || *destination.ip() != Ipv4Addr::LOCALHOST
             || destination.port() == 0
@@ -272,7 +258,10 @@ impl LinuxLoopbackUdp {
             return Err(io::Error::last_os_error());
         }
         if sent as usize != bytes.len() {
-            return Err(io::Error::new(io::ErrorKind::WriteZero, "incomplete UDP send"));
+            return Err(io::Error::new(
+                io::ErrorKind::WriteZero,
+                "incomplete UDP send",
+            ));
         }
         Ok(())
     }
