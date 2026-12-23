@@ -93,8 +93,13 @@ const _: () = {
 unsafe extern "C" {
     fn socket(domain: c_int, kind: c_int, protocol: c_int) -> c_int;
     fn bind(fd: c_int, address: *const SockAddrIn, len: c_uint) -> c_int;
-    fn getsockopt(fd: c_int, level: c_int, name: c_int, value: *mut c_void, len: *mut c_uint)
-    -> c_int;
+    fn getsockopt(
+        fd: c_int,
+        level: c_int,
+        name: c_int,
+        value: *mut c_void,
+        len: *mut c_uint,
+    ) -> c_int;
     fn setsockopt(fd: c_int, level: c_int, name: c_int, value: *const c_void, len: c_uint)
     -> c_int;
     fn recvmsg(fd: c_int, message: *mut MsgHdr, flags: c_int) -> isize;
@@ -335,14 +340,14 @@ impl LinuxLoopbackUdp {
     /// consumed and rejected, never exposed as a partial datagram.
     pub fn try_receive(&mut self) -> io::Result<Option<ReceivedPacket>> {
         verify_device(&self.socket, self.index)?;
-        let Some(packet) = receive_packet(&self.socket, &mut self.buffer, self.local.port())? else {
+        let Some(packet) = receive_packet(&self.socket, &mut self.buffer, self.local.port())?
+        else {
             return Ok(None);
         };
         check_loopback(packet.ingress, self.local, self.index)?;
         Ok(Some(packet))
     }
 }
-
 
 fn send_packet(
     socket: &UdpSocket,
@@ -462,9 +467,9 @@ impl LinuxScopedUdp {
     }
 
     fn socket(&self) -> io::Result<&UdpSocket> {
-        self.socket
-            .as_ref()
-            .ok_or_else(|| io::Error::new(io::ErrorKind::PermissionDenied, "discovery socket closed"))
+        self.socket.as_ref().ok_or_else(|| {
+            io::Error::new(io::ErrorKind::PermissionDenied, "discovery socket closed")
+        })
     }
 
     fn check_device(&mut self) -> io::Result<()> {
@@ -558,30 +563,14 @@ mod tests {
     #[test]
     fn kernel_device_binding_and_direct_send_on_loopback_only() {
         let index = localhost_selection().index;
-        let receiver = bind_device(
-            SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 0),
-            index,
-            true,
-        )
-        .unwrap();
+        let receiver =
+            bind_device(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 0), index, true).unwrap();
         let port = receiver.local_addr().unwrap().port();
-        let sender = bind_device(
-            SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0),
-            index,
-            false,
-        )
-        .unwrap();
+        let sender = bind_device(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0), index, false).unwrap();
         verify_device(&receiver, index).unwrap();
         assert!(verify_device(&receiver, 0).is_err());
         assert!(bind_device(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0), 0, false).is_err());
-        assert!(
-            bind_device(
-                SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, port),
-                index,
-                true,
-            )
-            .is_err()
-        );
+        assert!(bind_device(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, port), index, true).is_err());
         send_packet(
             &sender,
             index,
@@ -602,7 +591,10 @@ mod tests {
         };
         assert_eq!(packet.bytes, b"synthetic");
         assert_eq!(packet.ingress.interface_index, index);
-        assert_eq!(packet.ingress.source.port(), sender.local_addr().unwrap().port());
+        assert_eq!(
+            packet.ingress.source.port(),
+            sender.local_addr().unwrap().port()
+        );
         assert_eq!(
             packet.ingress.destination,
             SocketAddrV4::new(Ipv4Addr::LOCALHOST, port)
