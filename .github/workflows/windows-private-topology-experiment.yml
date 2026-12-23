@@ -1,0 +1,35 @@
+name: Windows private topology experiment
+
+# Exploratory only; does not replace or change either required Toolchain job.
+on:
+  pull_request:
+    paths:
+      - 'tools/p02-04/probe-hyperv-private-topology.ps1'
+      - '.github/workflows/windows-private-topology-experiment.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'tools/p02-04/probe-hyperv-private-topology.ps1'
+      - '.github/workflows/windows-private-topology-experiment.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  private-topology:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    name: Hyper-V private topology (experimental)
+    runs-on: windows-2022
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Probe diskless private topology and cleanup
+        shell: powershell
+        env:
+          LANLINK_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          & .\tools\p02-04\probe-hyperv-private-topology.ps1 -HostedExperiment
+          exit $LASTEXITCODE
