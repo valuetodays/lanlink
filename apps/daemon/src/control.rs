@@ -1,7 +1,7 @@
 //! Bounded, authenticated v1 lifecycle service.
-use lanlink_core::ipc::{ErrorCode, Outcome, State};
 #[cfg(any(windows, test))]
 use lanlink_core::ipc;
+use lanlink_core::ipc::{ErrorCode, Outcome, State};
 #[cfg(any(windows, test))]
 use std::io;
 #[cfg(any(windows, test))]

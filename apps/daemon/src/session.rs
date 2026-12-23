@@ -1,7 +1,7 @@
 //! Linux nonblocking connection state; at most one incomplete frame per direction.
 use crate::control;
-use lanlink_core::ipc::{self, ErrorCode, Outcome, State};
 use lanlink_core::ipc::subscription::{SubscribeOutcome, encode_ack};
+use lanlink_core::ipc::{self, ErrorCode, Outcome, State};
 use lanlink_core::subscriptions::{Hub, SubscriptionId};
 use std::io::{self, Read, Write};
 use std::os::unix::net::UnixStream;
@@ -111,7 +111,11 @@ impl Session {
             } else {
                 After::Close
             };
-            self.phase = output(ipc::encode_response(&request.request_id, outcome)?, deadline, after);
+            self.phase = output(
+                ipc::encode_response(&request.request_id, outcome)?,
+                deadline,
+                after,
+            );
         }
         Ok(())
     }
