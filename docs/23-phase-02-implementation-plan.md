@@ -1,6 +1,6 @@
 # 23 · P02 局域网设备发现及在线状态实施计划
 
-状态：in-progress（2026-12-23，P02.01 / P02.02 自动化验证完成；P02.03 loopback UDP transport 实现、CI 待验）；基线 main `d85f4c7b7ef50d76c08ecfca7429fc445d4e2b2b` [CI #107](https://github.com/valuetodays/lanlink/actions/runs/51257478389)，Windows Server 2022 / Ubuntu 22.04 均 success。[P01.06](22-phase-01-target-acceptance.md) Win11 / Ubuntu 实机已通过；P01.06-WIN10 延期，不扩展 CI 矩阵。P02 不提前开发文字/图片/文件或 GUI。
+状态：in-progress（2026-12-23，P02.01–P02.03 自动化验证完成；P02.04A 授权与调度纯逻辑实现、CI 待验）；基线 main `d85f4c7b7ef50d76c08ecfca7429fc445d4e2b2b` [CI #107](https://github.com/valuetodays/lanlink/actions/runs/51257478389)，Windows Server 2022 / Ubuntu 22.04 均 success。[P01.06](22-phase-01-target-acceptance.md) Win11 / Ubuntu 实机已通过；P01.06-WIN10 延期，不扩展 CI 矩阵。P02 不提前开发文字/图片/文件或 GUI。
 
 ## 1. 产品目标及完成口径
 
@@ -80,3 +80,33 @@
 ### 7.2 实际 Socket 测试与验收
 
 `crates/lanlink-core/tests/udp_transport.rs` 新增 8 个真实 loopback 集成测试（V2）：双向字节/源地址；空包/边界/最大合法 8192；8193、32768、65507 的超长合法前缀拒绝并继续接收；无效绑定/地址/发送长度/接收预算；空闲/零/亚毫秒超时；协作取消与复用；占用端口冲突和 Drop 后重新绑定；真实接收的发现/退出 envelope 更新 peer_table。所有接收与写入有界，测试只用合成数据、动态端口；不声称 UDP 可靠性、真实 LAN 或飞秋互通已经验证。命令 `cargo test -p lanlink-core --test udp_transport --locked`，以及既有双平台 full workspace fmt/Clippy/test/Release 和 P01 实际进程回归。当前会话无本地 Rust 工具链；以 PR 精确 head 和 squash 后独立 main CI 为证据，结果未出前不标 verified。EXP-02/03 正式独立网络实验及抓包仍未执行，本机集成测试只覆盖其数据报边界部分。
+
+### 7.3 P02.03 验证记录
+
+[PR #34](https://github.com/valuetodays/lanlink/pull/34) 精确 head `ae7c9691fc8aa6de738619400b58beee983d4160`，[PR CI #114](https://github.com/valuetodays/lanlink/actions/runs/51273641757) 双平台 success、8/8 真实 loopback 测试；squash main `44b69493aa7957b8f09db5381ddf1f9fe6eafffa`，[main CI #115](https://github.com/valuetodays/lanlink/actions/runs/51274155874) 两端 success，见 [最终验收](https://github.com/valuetodays/lanlink/pull/34#issuecomment-7983601793)。未验证 LAN、广播、目标飞秋或 Win10。
+
+## 8. P02.04 网卡授权与发现调度
+
+考虑实际 OS 入站接口归属与定向广播隔离，拆小 PR 保留 P02.04 总验收目标：
+
+| 子任务 | 内容 | 验收 |
+| --- | --- | --- |
+| P02.04A | Core 纯逻辑：显式选网卡地址/前缀、子网与入站校验、限流与调度、重配置 | 全合成快照/报文/单调时钟，无 Socket 或真实广播；V0/V1 |
+| P02.04B | OS 网卡枚举与真实 scoped transport、集成调度（如有必要再拆 Linux/Windows） | 两平台真实枚举、接口元数据与出站约束、受控本机端口/变更负例；真实 LAN/Broadcast 证据在 P02.07 |
+
+### 8.1 为什么不能用源 IP 代替网卡标识
+
+- Linux [getifaddrs](https://man7.org/linux/man-pages/man3/getifaddrs.3.html) 提供接口地址、掩码及 flags（区分 broadcast 与 point-to-point）；[IP_PKTINFO](https://www.man7.org/linux/man-pages/man2/in_pktinfo.2type.html) 在 recvmsg 给出实际入站 index 与目的地址，sendmsg 可指定出站接口/源地址，但需核对多地址时路由优先级。
+- Windows [GetAdaptersAddresses 的 IPv4 前缀](https://learn.microsoft.com/en-us/windows/win32/api/iptypes/ns-iptypes-ip_adapter_unicast_address_lh) 及适配器状态/索引可供选择；[IP_PKTINFO](https://learn.microsoft.com/en-us/windows/win32/winsock/ip-pktinfo) 与 [IN_PKTINFO](https://learn.microsoft.com/en-us/windows/win32/api/ws2ipdef/ns-ws2ipdef-in_pktinfo) 获取目的地址和入站 index、指定发送接口。不能仅凭 std recv_from 的来源 IP 或绑定本地单播 IP 推断入站广播接口；B 需实际验证 OS 入/出站 metadata，禁止缺失 metadata 时回退到猜网卡。
+- [RFC 2644](https://www.rfc-editor.org/info/rfc2644/) 禁止默认跨路由转发 directed broadcast；这里只允许明确授权的同链路 IPv4 子网。B 应验证路由/接口约束与接收过滤，不改 OS 路由、防火墙、网卡配置，无授权则不发送。A 不选择第三方依赖或 unsafe 方案；B 另做最小适配选型及依赖锁定。
+
+### 8.2 P02.04A 规则（工程候选值）
+
+- `lanlink-core::discovery_policy` 接收可信 OS snapshot 与用户明确选择的 (interface index, IPv4 address, prefix) 三元组；默认空选择、无广播。最多 256 个快照地址和 8 个已选择接口；一接口限一个地址。选中条目必须存在、up、broadcast-capable、非零 index，地址全局无重复；任意选项无效则整组拒绝。初始支持 /16–/30（限制广播范围，/31/32 无常规广播主机范围，/0–15 暂拒），拒绝网段、广播、loopback、0/8 及组播/保留 224/4 以上地址。不凭名称推断物理/虚拟/VPN；显式选择仍需 OS 适配验证；接口 index 可能复用，B 需检测拓扑/身份变化并重新授权，不把三元组当永久网卡身份。
+- Ingress 必须由实际接收元数据提供 index/目的 IP:port，来源必须是选中子网内可用单播 host、端口非零，不能是任何当前已知本地 IPv4。目的必须是该选中地址或其定向广播且端口 2425；拒绝全局广播 255.255.255.255、未选接口、错误目的、来源越界。未认证源仍可伪造，本逻辑不是安全认证。A 的 UDP transport 保持 loopback-only，任何 action 都只是计划，不是真实发送。
+- 启动首次 active tick 产生每个选中接口一个 ENTRY 定向广播，随后至少 30s 间隔；不补发错过的周期。仅接受的 ENTRY 可以产生一个 ANSENTRY 单播到实际来源，ANSENTRY/ABSENCE/EXIT、重复/乱序、坏包、未授权和表满均无回应。每滚动 1s 全局最多 8 个回应，同一 source IP 每 1s 最多一个（更换源端口不绕过）；无积压、无自动重试。止机一次 EXIT/接口，不承诺送达。广播与周期为候选，B/实机前须审查抖动/响应放大和真实客户端行为；A 不发送数据、不解码显示名称、不定义生产身份。调度输入使用同一单调时钟，回拨拒绝。
+- 每次刷新从最新 snapshot 重新验证授权，失败关闭整个集合；任意授权集合或已知本地地址改变，保守忘记全部旧候选（Forgotten，不是 Offline）。保持公告与回答限流历史，不因刷新增加突发；下一次 tick 按间隔处理。调用者负责定期 tick 和刷新、立刻消费计划，不得缓存跨刷新 action；B 需要在发送点重新验证接口身份/地址/路由，并在变更上 fail closed，实际 OS 测试前不得宣称已实现接口隔离。
+
+### 8.3 测试
+
+新增 10 个纯逻辑集成测试：/16、/30、错误前缀/host；显式选择、重复/歧义/失效、容量；真实 metadata 契约的合成负例；多接口定向广播计划/无 catchup/停止一次；仅 ENTRY 应答及重复/回环；每 IP 及滚动全局预算、端口变化；非法源/报文与表满；失效刷新/清理/保持限流；单调时钟与 stale/forget。命令 `cargo test -p lanlink-core --test discovery_policy --locked`，以及既有双平台 fmt/Clippy/full test/Release/P01 IPC、P02.03 实际 loopback 回归。此会话未安装本地 Rust，实际精确 head CI 待完成；不改网络配置、CI 矩阵或 Daemon。P02.04 仍 in-progress，真实枚举和广播适配属于 B。
