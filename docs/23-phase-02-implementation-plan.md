@@ -259,3 +259,30 @@ python3 tools/p02-04/verify-linux-isolation.py target/debug/examples/isolated_di
 ```
 
 必需 Ubuntu job 增加隔离验证步骤（现有 job 名、runner、权限、Ruleset 不变）；Windows 仍执行原有完整回归，不执行 Linux fixture。新 user/net namespace 初始接口/路由检查、拒绝宿主 namespace、只创建虚拟接口；各命令及等待有界、40s 总预算、私有进程组清理，不连接公网、不记录原始包；若环境不支持则失败而非跳过或回退到宿主。测试 example 不进入正式产品归档。实际执行证据以精确 PR head 与独立 main CI 为准，未本地运行。d2b 需设计 Windows 隔离拓扑；物理出站、复杂路由/NAT/竞态等仍需后续实机；P02.04 保持 in-progress，不提升产品能力矩阵。
+
+
+### 8.17 P02.04B2c3d2a 验收与 d2b1 Windows 私有实验 fixture
+
+[PR #48](https://github.com/valuetodays/lanlink/pull/48) 精确 head `ebd7cb6616f1970c7c44ce6b2ccebba2a2070576`，[PR CI #151](https://github.com/valuetodays/lanlink/actions/runs/51316233838) 双平台 success；squash main `936f8b397f9a7cb007ba873fe8ee147bb6819646`，[main CI #152](https://github.com/valuetodays/lanlink/actions/runs/51316795796) 双端 success。真实 Linux veth 四组 PASS，PR 2.219s/main 2.220s，exit=0，[最终验收](https://github.com/valuetodays/lanlink/pull/48#issuecomment-7990243605)。Windows 仅常规回归。
+
+Windows 选择独立三 guest 私有网络：GitHub-hosted runner 的嵌套虚拟化不受官方支持，Docker Windows 默认 NAT 有宿主/外联路由，transparent 会连接物理网，均不能直接视为无外联隔离。Hyper-V Private switch 仅 guest 间连通，无宿主管理 vNIC；可使用同等可审计的其他 hypervisor 内部网络。参考 [GitHub-hosted runners](https://docs.github.com/en/actions/concepts/runners/github-hosted-runners)、[Windows 容器网络驱动](https://learn.microsoft.com/en-us/virtualization/windowscontainers/container-networking/network-drivers-topologies)、[Hyper-V networking](https://learn.microsoft.com/en-us/windows-server/virtualization/hyper-v/plan/plan-hyper-v-networking-in-windows-server)。
+
+d2b1 不在普通 runner 创建/配置网络、安装 Hyper-V、启动 Docker 或发 LAN 报文。新增只读 Windows 能力探测（Hyper-V feature、VM/switch cmdlet、vmms 状态、Docker CLI presence；不输出网卡/地址/主机身份），能力 presence 不构成 private lab 证据。CI 双端新增 3 组 Python fixture 单测（严格地址清单、报文与来源、控制行上限和 EOF）；Windows 实际构建 example 并证明未显式 opt-in 时拒绝，Linux 原有 veth 回归，保留双端必需 gate。无新 Rust 或 Python 外部依赖。
+
+实际隔离工具 `tools/p02-04/verify-windows-isolation.py`：控制端 Windows x64 guest 与两个 Ubuntu guest 各在独立 Private switch 上，仅合成地址 192.0.2.1/24 ↔ 192.0.2.2/24、198.51.100.1/24 ↔ 198.51.100.2/24，无 NAT、网关、桥接、外联网卡、路由转发或其他 IPv4 地址；严禁在真实办公网络运行。故障前先从 hypervisor 确认 switch 类型和全部 guest NIC 连接关系，IP 清单和无默认路由不能单独证明物理隔离。客机已有防火墙必须仅允许此实验链路的 UDP/2425 与控制 TCP/2426；工具不改变防火墙、网卡、路由、服务或权限，不公开控制端口，不下载或暴露实际数据。控制协议不认证，仅用于完全离线、独占临时 guest，限制固定合成源地址、行长度、超时和命令集合；不得用于产品。
+
+在断开外网前准备同一精确 commit 的 Rust example、Python 文件（需要 Python 3，Rust 仅构建机）；离线后启动两个 peer，再在 Windows guest 执行。三个终端分别：
+
+```bash
+# Ubuntu guest on allowed private switch
+python3 tools/p02-04/verify-windows-isolation.py --private-lab --peer allowed
+# Ubuntu guest on excluded private switch
+python3 tools/p02-04/verify-windows-isolation.py --private-lab --peer excluded
+```
+
+```powershell
+# Windows isolated guest; example built beforehand
+python tools/p02-04/verify-windows-isolation.py --private-lab --controller target/debug/examples/isolated_discovery.exe
+```
+
+预期四组 PASS：先无 scope 的独占 UDP baseline 证明 excluded 侧真实可达，再关闭 baseline 后启动 scoped session；正向 ENTRY/ANSENTRY、来源端口和唯一 allowed peer；excluded 发同样合成报文，有限窗口内不观察/应答；EXIT、旧进程保持存活时重绑；abort 不发 EXIT、sticky refusal、再重绑。负例 baseline 不是对 restricted socket 同时抓包的证据，d2b2 仍需 hypervisor guest 链路监测确认实际刺激到达与无泄漏，且另外测试 selected NIC 断开/恢复导致已有 peer 清空、sticky revocation、新显式 bind；当前自动脚本只验证显式 abort，不把它冒充拓扑撤销。可使用 example 的 stdin poll/stop/abort/quit 进行受控故障，不能在普通 CI 修改真实网卡。所有新工具未实际执行 LAN 场景；CI 仅验证单测/拒绝/能力探测及既有回归。等待独立私有拓扑，保持 P02.04 in-progress，产品入口关闭，Win10 实机延期。不得将 Windows Server CI 当作 Win11 实机证据。
