@@ -1,7 +1,7 @@
 #![cfg(all(target_os = "windows", target_arch = "x86_64"))]
 
 use lanlink_core::ipmsg_discovery::MAX_DATAGRAM_BYTES;
-use lanlink_network::windows_udp::{WindowsLoopbackUdp, ReceivedPacket};
+use lanlink_network::windows_udp::{ReceivedPacket, WindowsLoopbackUdp};
 use std::io;
 use std::net::{Ipv4Addr, SocketAddrV4, UdpSocket};
 use std::thread;
@@ -83,7 +83,10 @@ fn rejects_outside_scope_without_sending_and_releases_port() {
     );
     assert!(receiver.try_receive().unwrap().is_none());
     assert_eq!(
-        WindowsLoopbackUdp::bind(target, index).err().unwrap().kind(),
+        WindowsLoopbackUdp::bind(target, index)
+            .err()
+            .unwrap()
+            .kind(),
         io::ErrorKind::AddrInUse
     );
     drop(receiver);
