@@ -146,6 +146,10 @@ fn idle_timeout_and_zero_wait_are_distinct_from_empty_payload() {
     );
     assert!(started.elapsed() >= Duration::from_millis(100));
     assert!(started.elapsed() < WAIT);
+    assert_eq!(
+        b.receive(Duration::from_micros(200), &cancelled).unwrap(),
+        ReceiveOutcome::Timeout
+    );
     a.send_to(b"", b.local_addr()).unwrap();
     assert_eq!(
         b.receive(Duration::ZERO, &cancelled).unwrap(),
