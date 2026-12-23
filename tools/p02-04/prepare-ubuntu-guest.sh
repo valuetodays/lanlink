@@ -42,6 +42,12 @@ echo "[PASS] QCOW2/VHDX logical sectors and virtual lengths match"
 python3 "$script_dir/inspect-ubuntu-media.py" --self-test
 python3 "$script_dir/inspect-ubuntu-media.py" --vhdx "$out/guest.vhdx" --require-hyperv-storage
 
+# The signed source has been verified and compared above. Derive only the
+# disposable no-NIC experiment image; never consume this image for LAN tests.
+python3 "$script_dir/derive-offline-guest.py" --self-test
+python3 "$script_dir/derive-offline-guest.py" --source "$out/guest.vhdx" --destination "$out/offline-derived.vhdx"
+mv "$out/offline-derived.vhdx" "$out/guest.vhdx"
+
 nonce="$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
 printf 'instance-id: lanlink-%s\nlocal-hostname: lanlink-guest\n' "$nonce" > meta-data
 printf 'version: 2\nethernets: {}\n' > network-config

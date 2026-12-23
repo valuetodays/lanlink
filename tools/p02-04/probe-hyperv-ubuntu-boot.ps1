@@ -1,8 +1,36 @@
 # Exploratory disposable hosted guest only. No guest network adapters.
 [CmdletBinding()]
-param([switch]$HostedExperiment, [Parameter(Mandatory=$true)][string]$Media)
+param([switch]$HostedExperiment, [switch]$SelfTest, [string]$Media)
 $ErrorActionPreference = "Stop"
-if (-not $HostedExperiment -or $env:GITHUB_ACTIONS -ne "true" -or
+$timingPatterns = (Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot "ubuntu-boot-timing-patterns.json") | ConvertFrom-Json).PSObject.Properties
+function Observe-BootTiming([string]$Text, [long]$ElapsedMs, [hashtable]$First) {
+    $cleanText = [regex]::Replace($Text, ([string][char]27 + '\[[0-?]*[ -/]*[@-~]'), "")
+    foreach ($pattern in $timingPatterns) {
+        if (-not $First.ContainsKey($pattern.Name) -and $cleanText -match $pattern.Value) {
+            $First[$pattern.Name] = $ElapsedMs
+        }
+    }
+}
+function Write-BootTiming([hashtable]$First) {
+    foreach ($label in @($First.Keys | Sort-Object)) {
+        Write-Output ("boot_timing stage=" + $label + " host_elapsed_ms=" + $First[$label])
+    }
+    $missing = @($timingPatterns | Where-Object { -not $First.ContainsKey($_.Name) } | ForEach-Object Name | Sort-Object)
+    Write-Output ("boot_timing_unobserved=" + ($missing -join ","))
+}
+if ($SelfTest) {
+    $first = @{}
+    $esc = [string][char]27
+    Observe-BootTiming ("private unrelated text" + "`nStarting " + $esc + "[1msystemd-networkd-wait-online.service" + $esc + "[0m") 500 $first
+    Observe-BootTiming "Starting systemd-networkd-wait-online.service" 900 $first
+    Observe-BootTiming ("Failed to start Wait for Network to be Configured." + "`nCloud-init v. 24 running 'init' at time") 120500 $first
+    if ($first.Count -ne 3 -or $first["network_wait_start"] -ne 500 -or $first["network_wait_failed"] -ne 120500 -or $first["cloud_init_network_running"] -ne 120500) {
+        throw "Boot timing self-test failed"
+    }
+    Write-Output "[PASS] Boot timing allowlist and first observation self-test"
+    exit 0
+}
+if (-not $HostedExperiment -or -not $Media -or $env:GITHUB_ACTIONS -ne "true" -or
     $env:LANLINK_RUNNER_ENVIRONMENT -ne "github-hosted" -or
     $env:RUNNER_OS -ne "Windows" -or -not $env:RUNNER_TEMP -or
     $env:GITHUB_RUN_ID -notmatch '^[0-9]+$' -or $env:GITHUB_RUN_ATTEMPT -notmatch '^[0-9]+$') {
@@ -66,6 +94,8 @@ try {
     $stage = "guest_start"
     Start-VM -Name $name
     $stage = "serial_read"
+    $bootTimer = [Diagnostics.Stopwatch]::StartNew()
+    $first = @{}
     $deadline = [DateTime]::UtcNow.AddSeconds(180)
     $expected = "LANLINK_GUEST_BOOT nonce=" + $env:GITHUB_RUN_ID + "-" + $env:GITHUB_RUN_ATTEMPT + " os=ubuntu-24.04 kernel=Linux nic=loopback-only"
     $buffer = New-Object byte[] 4096
@@ -150,7 +180,9 @@ try {
         foreach ($key in $signals.Keys) {
             $observed[$key] = $observed[$key] -or $tail.Contains($signals[$key])
         }
+        Observe-BootTiming $tail $bootTimer.ElapsedMilliseconds $first
         if ($tail -match ("(?:^|[\r\n])" + [regex]::Escape($expected) + "[\r\n]")) {
+            $first["runtime_marker"] = $bootTimer.ElapsedMilliseconds
             $booted = $true
             $readEnd = "marker"
             break
@@ -159,6 +191,7 @@ try {
             $tail = $tail.Substring($tail.Length - 4096)
         }
     }
+    Write-BootTiming $first
     $state = (Get-VM -Name $name).State
     $heartbeat = (Get-VM -Name $name).Heartbeat
     $summary = @($signals.Keys | ForEach-Object { $_ + "_text=" + $observed[$_].ToString().ToLowerInvariant() }) -join " "
