@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 
 pub mod ipc;
+pub mod ipmsg_discovery;
 pub mod logging;
 pub mod subscriptions;
 

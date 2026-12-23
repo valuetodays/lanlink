@@ -4,7 +4,7 @@ A lightweight, decentralized LAN messenger and file transfer application built w
 
 一个轻量、去中心化、无需中心服务器的局域网即时通信与文件传输工具。同时也是 Rust 网络编程、计算机网络与可观测性的实践工程。
 
-> 当前状态：总体路线 V0.1 已确定；P00 工程基础建设已验收（Windows 10/11、Ubuntu Server x64）；P01.01 原生 IPC 选型与探针已通过；P01.02A 前台 Daemon 骨架已通过双平台 CI，P01.02B1 Linux 原生端点及真实进程验证通过 CI；B2 Windows 原生连接及实际进程验证通过 CI；B3 有界生命周期控制服务已通过双平台 CI，P01.03A 共享正式协议已通过双平台 CI，P01.03B1/B2 Linux/Windows 正式 IPC 客户端已通过双平台 CI，P01.03C1 CLI status/stop 已通过双平台 CI，P01.03C2 CLI start 已通过双平台 CI，P01.04A 事件 codec/有界订阅核心已通过双平台 CI，P01.04B1/B2 Linux/Windows 实际订阅输送已通过双平台 CI，P01.04C 正式订阅客户端与 CLI 已通过双平台 CI，P01.05A 双 binary 归档已通过双平台 CI，P01.05B 混合并发、权限负例、异常恢复及日志隐私已通过双平台 CI，P01.06 Windows 11 与 Ubuntu 24.04 实机通过（Windows 10 实机延期，仍为支持目标）；P01 当前范围验收完成，下一步 P02 设备发现及在线状态。尚未实现通信功能，性能目标待验证。
+> 当前状态：总体路线 V0.1 已确定；P00 工程基础建设已验收（Windows 10/11、Ubuntu Server x64）；P01.01 原生 IPC 选型与探针已通过；P01.02A 前台 Daemon 骨架已通过双平台 CI，P01.02B1 Linux 原生端点及真实进程验证通过 CI；B2 Windows 原生连接及实际进程验证通过 CI；B3 有界生命周期控制服务已通过双平台 CI，P01.03A 共享正式协议已通过双平台 CI，P01.03B1/B2 Linux/Windows 正式 IPC 客户端已通过双平台 CI，P01.03C1 CLI status/stop 已通过双平台 CI，P01.03C2 CLI start 已通过双平台 CI，P01.04A 事件 codec/有界订阅核心已通过双平台 CI，P01.04B1/B2 Linux/Windows 实际订阅输送已通过双平台 CI，P01.04C 正式订阅客户端与 CLI 已通过双平台 CI，P01.05A 双 binary 归档已通过双平台 CI，P01.05B 混合并发、权限负例、异常恢复及日志隐私已通过双平台 CI，P01.06 Windows 11 与 Ubuntu 24.04 实机通过（Windows 10 实机延期，仍为支持目标）；P01 当前范围验收完成，P02 设备发现及在线状态进入 P02.01（基础协议研究与 Core envelope；尚未接入网络）。尚未实现通信功能，性能目标待验证。
 
 ## 三个目标
 
@@ -41,6 +41,7 @@ A lightweight, decentralized LAN messenger and file transfer application built w
 | [P01.04 事件订阅](docs/20-event-subscriptions.md) | 合成事件、协议、订阅与有界队列 |
 | [P01.05 综合验证](docs/21-phase-01-integration-verification.md) | 双 binary 产物、并发、权限、异常恢复 |
 | [P01.06 目标机验收](docs/22-phase-01-target-acceptance.md) | 固定候选、集中验收脚本和报告 |
+| [P02 实施计划](docs/23-phase-02-implementation-plan.md) | 设备发现、在线状态、协议研究及验收 |
 | [实验总目录](experiments/README.md) | 实验编号、依赖、输出、验收 |
 | [第一个 TCP 实验](experiments/01-tcp-basic/README.md) | 从 Socket 到完整抓包分析 |
 | [实验记录模板](experiments/TEMPLATE.md) | 可复用报告格式 |
