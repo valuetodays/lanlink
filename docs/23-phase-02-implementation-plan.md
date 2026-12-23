@@ -161,3 +161,17 @@ B2c1 新增 `lanlink-network::authorization::NativeAuthorization`，公开 autho
 每次 check_ingress/check_action 都先刷新快照；入站复用 Core admit，出站必须与完整已选三元组匹配：ENTRY/EXIT 只允许该子网 directed broadcast:2425，ANSENTRY 只允许该子网非本机 host 和非零端口，ABSENCE 暂不产生，不接受全局广播、网络地址、其他子网或未选接口。此检查只验证 action 范围，不证明远端身份、action 来自调度器或时间新鲜性；不得缓存 action 跨 refresh 或实例。真实发送前必须结合实际 codec/调度约束、OS 地址状态、路由和出口约束。快照是点时观察，无法检测两次采样之间恢复的变化，也不原子绑定后续 socket 调用；不能声称已经解决路由变化竞态或真正的 LAN 隔离。B2c2/3 须明确这些边界及失败关闭策略，路由查询参考 [rtnetlink](https://man7.org/linux/man-pages/man7/rtnetlink.7.html) 和 [GetBestRoute2](https://learn.microsoft.com/en-us/windows/win32/api/netioapi/nf-netioapi-getbestroute2)。
 
 验证：5 个合成单测覆盖空选择/无效整体选择、别名/身份歧义、模式/地址/端口约束、拓扑全字段变更/顺序无关、快照失败与 sticky revoke；1 个使用真实 OS snapshot 的双平台集成测试验证 localhost 禁止授权、空授权入/出站均拒绝及 revoke 后不能恢复。没有打开 LAN Socket，不改变网卡、路由、防火墙、Daemon/CLI 或 CI 矩阵，不在 CI 自动选择未知真实接口。按现有 workspace fmt/严格 Clippy/check/test/Release/实际 IPC 进程及产物回归，精确 PR head 与独立 main CI 成功后验收；此会话未本地运行 Rust。
+
+### 8.10 P02.04B2c1 验收与 B2c2a Linux 原生地址状态和路由查询
+
+[PR #41](https://github.com/valuetodays/lanlink/pull/41) 精确 head `51b47be1d1474edea28f8a3468d8f1095aabe0e8`，[PR CI #132](https://github.com/valuetodays/lanlink/actions/runs/51293881098) 两端成功；squash main `a87b908854258ed2980174742bda63d5068ed655`，[独立 main CI #133](https://github.com/valuetodays/lanlink/actions/runs/51294430689) 两端成功（5 单测 + 1 真实 snapshot 集成测试/平台），[最终验收](https://github.com/valuetodays/lanlink/pull/41#issuecomment-7986766986)。B2c2 拆为 B2c2a Linux、B2c2b Windows，随后 B2c3 scoped UDP。不同 OS 的 ABI 和路由语义独立验证，避免一次改动跨过真实通信边界。
+
+B2c2a `lanlink-network::linux_route`（Linux x64 glibc）使用 AF_NETLINK/NETLINK_ROUTE，独立 FD，CLOEXEC、RAII、仅单播给 kernel（无 multicast subscription），只发 RTM_GETADDR dump 和 RTM_GETROUTE lookup，不改地址/路由，不发 IP 数据报。最小 FFI，不增加第三方依赖。每次请求独立 FD 与序号，校验源 sockaddr_nl 为 kernel、消息长度/对齐/序号/类型/多段状态、拆分 attribute 及重复关键字段；内核 errno 不吞掉，dump interrupted、datagram truncated、超量或意外响应拒绝整个结果。64 KiB 接收缓冲，最多 32 datagram、256 记录，收/发各 1s syscall timeout，2s 查询预算（非硬实时，单次系统调用可能跨过预算）；不自动 retry。
+
+地址状态使用 RTM_GETADDR 的 IFA_LOCAL（不将可能为 P2P 目的的 IFA_ADDRESS 当本地），IFA_FLAGS 存在时优先于 8-bit header，检查 IFA_CACHEINFO 的 preferred/valid lifetime；拒绝缺失必要信息、异常 prefix/index、重复关键 attribute、preferred lifetime 大于 valid。preferred() 保守排除 secondary/optimistic/DADFAILED/deprecated/tentative 及任一 lifetime 为 0；不等同于网卡 Up 或授权。后续 B2c3 需将完整 snapshot/selection 与该结果组合，未知/缺失/过期/变化 fail closed。
+
+RTM_GETROUTE 传显式 /32 source/destination 和 RTA_OIF；读取实际目的、出口 index、RTA_SRC、RTA_PREFSRC（分别保留，允许缺失）、gateway、route kind，标记 multipath/VIA/NEWDST/encap/nexthop object 等复杂路径。保留 local、unicast、broadcast、other 类型，不把 loopback local route 误作真实 on-link 验证。仅为点时查询结果：不是运行时 egress 绑定，不证明物理链路、实际 IP_PKTINFO 的 source/route 行为或所有 socket option、策略路由/flow selectors；不据此允许发送。B2c3 必须进一步明确哪些返回可接受、结合端口和 OS 强制约束及撤销策略；不能保证检索与发送原子性。
+
+验证：4 个合成单测（IFA_LOCAL 与 peer、扩展 flags、寿命、坏地址、gateway/复杂路径、重复/缺失字段、截断/序号/interrupted dump/errno）；2 个真实本机内核集成测试（RTM_GETADDR 与 getifaddrs 的 localhost 三元组一致、preferred；RTM_GETROUTE 127.0.0.1 源和目的及显式 index、local 类型、无 gateway、非法 index）。不选真实 LAN 网卡、不发广播、不修改 Daemon/CLI/CI 矩阵或网络配置、不记录原始 IP/adapter 信息。Windows 只回归，B2c2b 尚未实施。本会话直接 GitHub 提交，未本地执行 Rust；以精确 PR head 和独立 main 双平台 CI 为准。
+
+依据：[Linux rtnetlink](https://man7.org/linux/man-pages/man7/rtnetlink.7.html)、[rt-addr](https://docs.kernel.org/netlink/specs/rt-addr.html)、[rt-route](https://docs.kernel.org/netlink/specs/rt-route.html)、[if_addr.h](https://github.com/torvalds/linux/blob/master/include/uapi/linux/if_addr.h)。
