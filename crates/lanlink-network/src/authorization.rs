@@ -124,7 +124,9 @@ impl NativeAuthorization {
         canonical(&mut rows);
         if rows != self.baseline {
             self.revoke();
-            return Err(denied("IPv4 topology changed; explicit authorization required"));
+            return Err(denied(
+                "IPv4 topology changed; explicit authorization required",
+            ));
         }
         Ok(())
     }
@@ -291,7 +293,9 @@ mod tests {
         new_row.push(row(9, 30, 3));
         let mut removed = topology();
         removed.pop();
-        for changed in [identity, address, down, prefix, capability, new_row, removed] {
+        for changed in [
+            identity, address, down, prefix, capability, new_row, removed,
+        ] {
             let mut guard = NativeAuthorization::from_rows(topology(), &[selected()]).unwrap();
             assert!(guard.refresh_rows(Ok(changed)).is_err());
             assert!(guard.is_revoked());
