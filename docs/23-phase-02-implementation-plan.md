@@ -1,6 +1,6 @@
 # 23 · P02 局域网设备发现及在线状态实施计划
 
-状态：in-progress（2026-12-23，计划与 P02.01 基础协议研究/实现）；基线 main `d85f4c7b7ef50d76c08ecfca7429fc445d4e2b2b` [CI #107](https://github.com/valuetodays/lanlink/actions/runs/51257478389)，Windows Server 2022 / Ubuntu 22.04 均 success。[P01.06](22-phase-01-target-acceptance.md) Win11 / Ubuntu 实机已通过；P01.06-WIN10 延期，不扩展 CI 矩阵。P02 不提前开发文字/图片/文件或 GUI。
+状态：in-progress（2026-12-23，P02.01 自动化验证完成；P02.02 设备表实现、CI 待验）；基线 main `d85f4c7b7ef50d76c08ecfca7429fc445d4e2b2b` [CI #107](https://github.com/valuetodays/lanlink/actions/runs/51257478389)，Windows Server 2022 / Ubuntu 22.04 均 success。[P01.06](22-phase-01-target-acceptance.md) Win11 / Ubuntu 实机已通过；P01.06-WIN10 延期，不扩展 CI 矩阵。P02 不提前开发文字/图片/文件或 GUI。
 
 ## 1. 产品目标及完成口径
 
@@ -43,3 +43,22 @@
 ### P02.01 实现约束
 
 仅支持基础发现 envelope 的双向字节编解码，不创建 socket、不发送网络报文、无 Daemon/CLI 入口；不新增依赖。输入长度候选上限 8192 bytes（不是规范最大值），名称/主机分别最多 255 bytes（不是规范承诺），非空且拒绝 ASCII 控制字节；数字十进制严格解析且不溢出；版本仅 1，命令只接受上述四种低位值，其余 flags 原样保留，未知 flags 不是已支持的行为。扩展区保留任意字节（含 NUL、冒号和非 UTF8），后续语义层要严格验证后再显示或回应；仅此 codec 成功不能作为可直接处理报文的依据。
+
+## 5. P02.01 验证记录
+
+[PR #32](https://github.com/valuetodays/lanlink/pull/32) 精确 head `7938a2dc6e214978a1c7db9a851af283ba7d8dbe`，[PR CI #109](https://github.com/valuetodays/lanlink/actions/runs/51261164076) 两端 success（8 个新增 codec 单测均通过），squash main `153ff99fae54e8fe570028ed29c350bc8481a266`，[main CI #110](https://github.com/valuetodays/lanlink/actions/runs/51261773817) 两端成功。详见 [最终验收](https://github.com/valuetodays/lanlink/pull/32#issuecomment-7981652710)。仅基础字节 codec 的 V0/V1 自动化验证，不是实际网络/飞秋兼容验收。
+
+## 6. P02.02 有界设备候选表与时间状态机
+
+### 6.1 对象和状态
+
+- `lanlink-core::peer_table`：仅纯逻辑；输入为完整 UDP datagram 的字节、实际来源 IPv4/端口、调用方提供的接口 scope（本地标识，不能由报文指定）及同一单调时钟的 elapsed Duration。调用方在后续 transport 层确认完整报文、自身过滤、接口授权和源地址合理性。当前拒绝零端口、未指定地址、组播及有限广播源地址；定向广播/子网检查不在此层。
+- 观察键 = (接口 scope, 源 IP:port, 原始 sender_name, 原始 sender_host)。相同名字不同端点或接口不合并；同端点不同声明名字也不合并。地址变化产生独立候选，旧记录自然失效；这不是持久设备 ID，更不是可信身份。仅保留有界名称、选项、报文号、时间和状态；不复制/解释 opaque extension，不记录真实网络数据或日志。
+- Online 表示在观察窗口内收到有效非退出声明（ENTRY/ANSENTRY/ABSENCE）；ABSENCE 是协议状态变化，不是离线判定，当前不解释扩展或具体离开模式。Stale 表示缺乏近期证据，不表示已知下线；Offline 表示最近收到被接受的 EXIT 声明（仍未经认证）；忘记记录表示 unknown。仅沉默从 Online → Stale → Forgotten；可在 Stale 或 Offline 接受新证据恢复 Online。
+- 默认候选工程参数：容量 1024（可配置 1–4096）；60 秒 stale，300 秒 forget（从最后接受的报文起算）；Offline 60 秒保留（从最近接受的 EXIT 起算）。超时大于等于阈值触发；无实际心跳假设，无延迟/在线率承诺，P02.04/P02.07 按观察修订。单调时间输入必须非递减，拒绝回拨；不使用 wall clock 或线程 sleep。大幅跳时直接 Forgotten，避免生成虚构的中间状态。
+- 严格按同观察键内最后报文号保守过滤相等/较小的报文（含迟到 EXIT）；重复不刷新时间，不会产生重复事件。Stale 允许较小 ENTRY 建立新观察 epoch（兼顾重启/回绕）；Offline 保留期内低号不接受，过期可重新发现。未知 EXIT 忽略。此策略不是协议规定或防重放机制，无法识别所有延迟报文、伪造或重启（例如重启后旧高号退出仍可能影响新记录），目标飞秋报文号行为必须实测，不能据此建立可信身份。
+- 容量满拒绝新键而不驱逐存活/保留中的已有记录；到期优先回收、并允许已有键更新。由调用方定时 advance，observe 也先推进时钟，返回有界事件列表（最多容量+1）；无效来源/报文不推进时钟，调用方仍须定期 advance。BTreeMap 稳定遍历顺序，仅单所有者使用，暂无并发共享/IO。事件只表示表级变化：Discovered / Updated（选项改变） / Stale / Offline / Reappeared / Forgotten；刷新无实质变化不发事件；不是 P02.05 IPC schema。快照以只读引用提供，后续 Daemon 决定脱敏/编码及输出。
+
+### 6.2 测试及验收
+
+新增 9 个纯逻辑单元测试覆盖新发现/刷新/选项变更、重复/迟到 EXIT、时间边界及回收、未知/已知 EXIT、重现及回绕、网卡/端点/同名冲突、容量与回收、无效输入及时间回拨、无效参数及大幅时间推进。使用合成 datagram 和显式 Duration，零 sleep、零 socket。验证命令：`cargo fmt --all --check`、`cargo clippy --workspace --all-targets --all-features --locked -- -D warnings`、`cargo test --workspace --all-targets --all-features --locked` 及既有 Release/实际 IPC 回归门禁；以精确 PR head 两平台 CI 和合并后独立 main CI 为准。本会话无本地 Rust 工具链，CI 未完成前不标 verified；不改 CI 矩阵、不开发 UDP transport、Daemon/CLI 网络命令或消息。
