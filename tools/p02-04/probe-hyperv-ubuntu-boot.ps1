@@ -81,6 +81,20 @@ try {
         systemd = "systemd[1]"
         cloud_init = "cloud-init"
         nocloud = "DataSourceNoCloud"
+        panic_vfs = "VFS: Unable to mount root fs"
+        panic_init = "Attempted to kill init"
+        no_init = "No working init found"
+        oom = "Out of memory"
+        root_unknown_block = "unknown-block("
+        storage = "hv_storvsc"
+        vmbus = "hv_vmbus"
+        systemd_failed = "Failed to start"
+        systemd_dependency = "Dependency failed"
+        emergency = "emergency mode"
+        systemd_wait = "A start job is running"
+        cloud_local = "cloud-init-local.service"
+        cloud_failed = "Failed to start cloud-init"
+        cloud_disabled = "cloud-init is disabled"
     }
     $observed = @{}
     foreach ($key in $signals.Keys) {
