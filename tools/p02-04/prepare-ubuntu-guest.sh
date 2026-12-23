@@ -36,7 +36,7 @@ disable_root: true
 package_update: false
 package_upgrade: false
 runcmd:
-  - [sh, -c, 'test "\$(uname -s)" = Linux && . /etc/os-release && test "\$VERSION_ID" = 24.04 && test "\$(ls -1 /sys/class/net | wc -l)" = 1 && test -e /sys/class/net/lo && printf "LANLINK_GUEST_BOOT nonce=${nonce} os=ubuntu-24.04 kernel=Linux nic=loopback-only\\n" > /dev/ttyS0']
+  - [sh, -c, 'test "\$(uname -s)" = Linux && . /etc/os-release && test "\$VERSION_ID" = 24.04 && test "\$(ls -1 /sys/class/net | wc -l)" = 1 && test -e /sys/class/net/lo && printf "\\nLANLINK_GUEST_BOOT nonce=${nonce} os=ubuntu-24.04 kernel=Linux nic=loopback-only\\n" > /dev/ttyS0']
 EOF
 genisoimage -quiet -output "$out/seed.iso" -volid cidata -joliet -rock user-data meta-data network-config
 cd "$out"
