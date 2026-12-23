@@ -28,7 +28,11 @@ fn actual_ip_helper_address_state_matches_loopback_snapshot() {
         !state.skip_as_source && state.preferred_lifetime > 0
     );
     let mut stale = local;
-    stale.prefix = if local.prefix == 32 { 31 } else { local.prefix + 1 };
+    stale.prefix = if local.prefix == 32 {
+        31
+    } else {
+        local.prefix + 1
+    };
     assert!(address_state(stale).is_err());
     stale = local;
     stale.index = u32::MAX;
