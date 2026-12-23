@@ -111,8 +111,11 @@ def verify_and_extract(archive, expected_digest, destination, binary):
 
     if binary not in {"lanlink", "lanlink.exe"}:
         raise DownloadError("unexpected binary name")
+    daemon = binary.replace("lanlink", "lanlink-daemon", 1)
     expected = {
         f"debug/{binary}", f"release/{binary}",
+        f"debug/{daemon}", f"release/{daemon}",
+        "debug/daemon-build-info.txt", "release/daemon-build-info.txt",
         "debug/build-info.txt", "release/build-info.txt",
         "BUILD-MANIFEST.txt", "SHA256SUMS", "LICENSE",
     }

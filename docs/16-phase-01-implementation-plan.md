@@ -33,6 +33,10 @@
 
 见 [P01.04 事件订阅设计](20-event-subscriptions.md)：A（CI verified）共享 codec 与有界队列；B1/B2（双平台 CI verified）Linux/Windows 实际多连接及订阅输送；C（双平台 CI verified）接收 CLI。A 只提供 Core，不提前公开未实现的命令。
 
+## 2.3 P01.05 增量实施
+
+见 [综合验证](21-phase-01-integration-verification.md)：A 双 binary 产物及下载执行；B 综合并发、权限与异常恢复。分别核查双平台 CI，完成后进入 .06 实机验收。
+
 ## 3. .01 需要确定的约束
 
 - 本地权限安全默认：按用户隔离，拒绝其他未授权用户；不默认对所有本机用户开放，也不因为某平台不支持而回退到无授权 TCP。比较平台系统 API、依赖、测试可行性及服务权限方案，若不能验证安全边界则阻塞。

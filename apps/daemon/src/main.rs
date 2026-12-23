@@ -61,11 +61,15 @@ fn run_daemon(background: bool) -> io::Result<()> {
 fn main() -> ExitCode {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     if args.len() == 1 && args[0] == "--help" {
-        println!("Usage: lanlink-daemon --foreground");
+        println!("Usage: lanlink-daemon --foreground | --build-info");
+        return ExitCode::SUCCESS;
+    }
+    if args.len() == 1 && args[0] == "--build-info" {
+        println!("{}", lanlink_core::build_info_for("lanlink-daemon"));
         return ExitCode::SUCCESS;
     }
     if args.len() != 1 || (args[0] != "--foreground" && args[0] != "--background") {
-        eprintln!("Error: expected --foreground or --help.");
+        eprintln!("Error: expected --foreground, --build-info or --help.");
         return ExitCode::from(2);
     }
     match run_daemon(args[0] == "--background") {

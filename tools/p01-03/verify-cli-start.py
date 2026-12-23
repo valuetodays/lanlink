@@ -3,12 +3,13 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 
-ROOT = Path("target/release").resolve()
+ROOT = Path(sys.argv[1] if len(sys.argv) == 2 else "target/release").resolve()
 SUFFIX = ".exe" if os.name == "nt" else ""
 CLI = ROOT / ("lanlink" + SUFFIX)
 RUNNING = '{"ok":true,"state":"running"}\n'

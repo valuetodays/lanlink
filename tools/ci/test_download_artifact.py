@@ -90,10 +90,18 @@ class DownloadTests(unittest.TestCase):
             self.assertIsNone(run.call_args.kwargs["input"])
             self.assertNotIn("--header", run.call_args.args[0])
 
-    def make_zip(self, extra=None):
-        names = ["debug/lanlink", "release/lanlink", "debug/build-info.txt",
-                 "release/build-info.txt", "BUILD-MANIFEST.txt", "SHA256SUMS", "LICENSE"]
-        # The real artifact contains seven files (two binaries and five metadata files).
+    def make_zip(self, extra=None, missing=None, suffix=""):
+        names = [
+            f"{profile}/{binary}{suffix}"
+            for profile in ("debug", "release")
+            for binary in ("lanlink", "lanlink-daemon")
+        ] + [
+            "debug/build-info.txt", "release/build-info.txt",
+            "debug/daemon-build-info.txt", "release/daemon-build-info.txt",
+            "BUILD-MANIFEST.txt", "SHA256SUMS", "LICENSE",
+        ]
+        if missing:
+            names.remove(missing)
         with zipfile.ZipFile(self.archive, "w") as bundle:
             for name in names:
                 bundle.writestr(name, b"fixture")
@@ -106,6 +114,21 @@ class DownloadTests(unittest.TestCase):
         dest = self.root / "download"
         verify_and_extract(self.archive, digest, dest, "lanlink")
         self.assertEqual((dest / "release/lanlink").read_bytes(), b"fixture")
+        self.assertEqual((dest / "release/lanlink-daemon").read_bytes(), b"fixture")
+
+    def test_windows_binary_names(self):
+        digest = self.make_zip(suffix=".exe")
+        dest = self.root / "download"
+        verify_and_extract(self.archive, digest, dest, "lanlink.exe")
+        self.assertEqual((dest / "debug/lanlink-daemon.exe").read_bytes(), b"fixture")
+
+    def test_missing_daemon_or_build_info_rejected(self):
+        for missing in ("debug/lanlink-daemon", "release/daemon-build-info.txt"):
+            digest = self.make_zip(missing=missing)
+            dest = self.root / "download"
+            with self.assertRaisesRegex(DownloadError, "ZIP contents"):
+                verify_and_extract(self.archive, digest, dest, "lanlink")
+            self.assertFalse(dest.exists())
 
     def test_digest_mismatch_fails_without_extracting(self):
         self.make_zip()

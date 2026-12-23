@@ -18,8 +18,13 @@ pub const BUILD_PROFILE: &str = env!("LANLINK_BUILD_PROFILE");
 
 /// Compile-time provenance; local builds may explicitly report unknown.
 pub fn build_info() -> String {
+    build_info_for(PRODUCT_NAME)
+}
+
+/// Same fixed provenance fields for each independently executed binary.
+pub fn build_info_for(product: &str) -> String {
     format!(
-        "product={PRODUCT_NAME}\nversion={VERSION}\ngit_commit={BUILD_COMMIT}\ngit_tag={BUILD_TAG}\ntarget={BUILD_TARGET}\nprofile={BUILD_PROFILE}"
+        "product={product}\nversion={VERSION}\ngit_commit={BUILD_COMMIT}\ngit_tag={BUILD_TAG}\ntarget={BUILD_TARGET}\nprofile={BUILD_PROFILE}"
     )
 }
 

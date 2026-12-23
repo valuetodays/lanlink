@@ -28,8 +28,13 @@ for tool in rustc cargo; do
     fi
 done
 cd "$root"
-# Restrict the manifest to exactly the six known relative paths.
-printf '%s\n' BUILD-MANIFEST.txt LICENSE debug/build-info.txt debug/lanlink release/build-info.txt release/lanlink > "$tmp/expected"
+# Preserve historical P00 artifacts and require all P01 files when schema=2.
+{
+    printf '%s\n' BUILD-MANIFEST.txt LICENSE debug/build-info.txt debug/lanlink release/build-info.txt release/lanlink
+    if grep -Fxq 'artifact_schema=2' BUILD-MANIFEST.txt; then
+        printf '%s\n' debug/daemon-build-info.txt debug/lanlink-daemon release/daemon-build-info.txt release/lanlink-daemon
+    fi
+} | LC_ALL=C sort > "$tmp/expected"
 awk 'length($1)==64 && $1 ~ /^[0-9a-f]+$/ && NF==2 && $2 ~ /^[a-zA-Z0-9_.\/-]+$/ {print $2; next} {exit 1}' SHA256SUMS | LC_ALL=C sort > "$tmp/actual"
 cmp "$tmp/expected" "$tmp/actual"
 sha256sum --check SHA256SUMS
