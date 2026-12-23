@@ -25,8 +25,14 @@ test "$(wc -l < image.sha256)" -eq 1
 sha256sum --check image.sha256
 echo "[PASS] dated Ubuntu Server image signature and SHA256"
 qemu-img info -f qcow2 --output=json "$image" | python3 -c 'import json,sys; v=json.load(sys.stdin); assert v["format"] == "qcow2" and 0 < v["virtual-size"] <= 16*1024**3 and not v.get("backing-filename")'
-qemu-img convert -f qcow2 -O vhdx -o subformat=dynamic "$image" "$out/guest.vhdx"
-test "$(stat -c %s "$out/guest.vhdx")" -lt 2147483648
+# A smaller VHDX allocation block reduces container amplification without changing logical sectors.
+qemu-img convert -f qcow2 -O vhdx -o subformat=dynamic,block_size=2097152 "$image" "$out/guest.vhdx"
+vhdx_bytes="$(stat -c %s "$out/guest.vhdx")"
+printf 'dynamic_vhdx_bytes=%s allocation_block_bytes=2097152 limit_bytes=2147483648\n' "$vhdx_bytes"
+if (( vhdx_bytes >= 2147483648 )); then
+    echo "[FAIL] dynamic VHDX exceeds experimental media bound"
+    exit 1
+fi
 # compare ignores allocation differences, so independently require equal virtual lengths.
 qemu-img info -f qcow2 --output=json "$image" > source-info.json
 qemu-img info -f vhdx --output=json "$out/guest.vhdx" > target-info.json
