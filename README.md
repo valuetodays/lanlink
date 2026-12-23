@@ -4,7 +4,7 @@ A lightweight, decentralized LAN messenger and file transfer application built w
 
 一个轻量、去中心化、无需中心服务器的局域网即时通信与文件传输工具。同时也是 Rust 网络编程、计算机网络与可观测性的实践工程。
 
-> 当前状态：总体路线 V0.1 已确定；P00 工程基础建设已验收（Windows 10/11、Ubuntu Server x64）；P01.01 原生 IPC 选型与探针已通过；P01.02A 前台 Daemon 骨架已通过双平台 CI，P01.02B1 Linux 原生端点及真实进程验证通过 CI；B2 Windows 原生连接及实际进程验证通过 CI；B3 有界生命周期控制服务已通过双平台 CI，P01.03A 共享正式协议已通过双平台 CI，P01.03B1/B2 Linux/Windows 正式 IPC 客户端已通过双平台 CI，P01.03C1 CLI status/stop 已通过双平台 CI，P01.03C2 CLI start 已通过双平台 CI，P01.04A 事件 codec/有界订阅核心已通过双平台 CI，P01.04B1 Linux 实际订阅输送已通过 CI，下一步 P01.04B2。尚未实现通信功能，性能目标待验证。
+> 当前状态：总体路线 V0.1 已确定；P00 工程基础建设已验收（Windows 10/11、Ubuntu Server x64）；P01.01 原生 IPC 选型与探针已通过；P01.02A 前台 Daemon 骨架已通过双平台 CI，P01.02B1 Linux 原生端点及真实进程验证通过 CI；B2 Windows 原生连接及实际进程验证通过 CI；B3 有界生命周期控制服务已通过双平台 CI，P01.03A 共享正式协议已通过双平台 CI，P01.03B1/B2 Linux/Windows 正式 IPC 客户端已通过双平台 CI，P01.03C1 CLI status/stop 已通过双平台 CI，P01.03C2 CLI start 已通过双平台 CI，P01.04A 事件 codec/有界订阅核心已通过双平台 CI，P01.04B1/B2 Linux/Windows 实际订阅输送已通过双平台 CI，下一步 P01.04C。尚未实现通信功能，性能目标待验证。
 
 ## 三个目标
 
