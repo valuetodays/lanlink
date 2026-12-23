@@ -5,6 +5,7 @@ on:
   pull_request:
     paths:
       - 'tools/p02-04/prepare-ubuntu-guest.sh'
+      - 'tools/p02-04/inspect-ubuntu-media.py'
       - 'tools/p02-04/probe-hyperv-ubuntu-boot.ps1'
       - 'tools/p02-04/probe-qemu-ubuntu-boot.py'
       - '.github/workflows/windows-ubuntu-guest-experiment.yml'
@@ -12,6 +13,7 @@ on:
     branches: [main]
     paths:
       - 'tools/p02-04/prepare-ubuntu-guest.sh'
+      - 'tools/p02-04/inspect-ubuntu-media.py'
       - 'tools/p02-04/probe-hyperv-ubuntu-boot.ps1'
       - 'tools/p02-04/probe-qemu-ubuntu-boot.py'
       - '.github/workflows/windows-ubuntu-guest-experiment.yml'
@@ -32,8 +34,10 @@ jobs:
       - name: Install distro-signed image tooling
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends qemu-utils genisoimage ubuntu-cloudimage-keyring
+          sudo apt-get install -y --no-install-recommends qemu-utils genisoimage ubuntu-cloudimage-keyring fdisk e2fsprogs initramfs-tools-core python3-yaml
       - name: Prepare verified offline guest boot media
+        env:
+          LANLINK_RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: bash tools/p02-04/prepare-ubuntu-guest.sh "$RUNNER_TEMP/guest-media"
       - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
         with:
