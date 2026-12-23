@@ -4,6 +4,7 @@ set -euo pipefail
 umask 077
 : "${GITHUB_RUN_ID:?}" "${GITHUB_RUN_ATTEMPT:?}"
 [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 out="$1"
 mkdir -p "$out"
 out="$(realpath "$out")"
@@ -25,6 +26,14 @@ echo "[PASS] dated Ubuntu Minimal image signature and SHA256"
 qemu-img info -f qcow2 --output=json "$image" | python3 -c 'import json,sys; v=json.load(sys.stdin); assert v["format"] == "qcow2" and 0 < v["virtual-size"] <= 16*1024**3 and not v.get("backing-filename")'
 qemu-img convert -f qcow2 -O vhdx -o subformat=dynamic "$image" "$out/guest.vhdx"
 test "$(stat -c %s "$out/guest.vhdx")" -lt 2147483648
+# compare ignores allocation differences, so independently require equal virtual lengths.
+qemu-img info -f qcow2 --output=json "$image" > source-info.json
+qemu-img info -f vhdx --output=json "$out/guest.vhdx" > target-info.json
+python3 -c 'import json; a=json.load(open("source-info.json")); b=json.load(open("target-info.json")); assert a["virtual-size"] == b["virtual-size"] and not b.get("backing-filename")'
+qemu-img compare -q -f qcow2 -F vhdx "$image" "$out/guest.vhdx"
+echo "[PASS] QCOW2/VHDX logical sectors and virtual lengths match"
+python3 "$script_dir/inspect-ubuntu-media.py" --self-test
+python3 "$script_dir/inspect-ubuntu-media.py" --vhdx "$out/guest.vhdx"
 
 nonce="$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
 printf 'instance-id: lanlink-%s\nlocal-hostname: lanlink-guest\n' "$nonce" > meta-data
@@ -39,6 +48,36 @@ runcmd:
   - [sh, -c, 'test "\$(uname -s)" = Linux && . /etc/os-release && test "\$VERSION_ID" = 24.04 && test "\$(ls -1 /sys/class/net | wc -l)" = 1 && test -e /sys/class/net/lo && printf "\\nLANLINK_GUEST_BOOT nonce=${nonce} os=ubuntu-24.04 kernel=Linux nic=loopback-only\\n" > /dev/ttyS0']
 EOF
 genisoimage -quiet -output "$out/seed.iso" -volid cidata -joliet -rock user-data meta-data network-config
+# Verify the actual ISO filesystem, not just the input YAML files.
+isoinfo -d -i "$out/seed.iso" | grep -Eiq '^Volume id: cidata[[:space:]]* guest.vhdx seed.iso > SHA256SUMS
+echo "[PASS] bounded dynamic VHDX and offline NoCloud seed prepared"
+
+isoinfo -R -i "$out/seed.iso" -f | sort > entries
+printf '/meta-data\n/network-config\n/user-data\n' | diff - entries
+for file in meta-data network-config user-data; do
+    isoinfo -R -i "$out/seed.iso" -x "/$file" > "$file.extracted"
+    cmp "$file" "$file.extracted"
+done
+/usr/bin/python3 - "$nonce" <<'PY'
+import subprocess
+import sys
+import yaml
+def read(name):
+    with open(name + ".extracted", encoding="utf-8") as source:
+        return yaml.safe_load(source)
+assert read("meta-data") == {"instance-id": "lanlink-" + sys.argv[1], "local-hostname": "lanlink-guest"}
+assert read("network-config") == {"version": 2, "ethernets": {}}
+user = read("user-data")
+assert set(user) == {"ssh_pwauth", "disable_root", "package_update", "package_upgrade", "runcmd"}
+assert user["ssh_pwauth"] is False and user["disable_root"] is True
+assert user["package_update"] is False and user["package_upgrade"] is False
+assert len(user["runcmd"]) == 1
+command = user["runcmd"][0]
+assert len(command) == 3 and command[:2] == ["sh", "-c"]
+assert "nonce=" + sys.argv[1] + " os=ubuntu-24.04 kernel=Linux nic=loopback-only" in command[2]
+subprocess.run(["sh", "-n", "-c", command[2]], check=True, timeout=5)
+PY
+echo "[PASS] CIDATA exact entries, byte equality, expected YAML shape and shell syntax"
 cd "$out"
 sha256sum guest.vhdx seed.iso > SHA256SUMS
 echo "[PASS] bounded dynamic VHDX and offline NoCloud seed prepared"
