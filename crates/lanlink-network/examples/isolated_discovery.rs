@@ -18,7 +18,8 @@ fn main() -> std::io::Result<()> {
         let expected = args.next().ok_or_else(invalid)?;
         let host = args.next().ok_or_else(invalid)?;
         let current = std::fs::read_link("/proc/self/ns/net")?;
-        if expected == host || current.to_str() != Some(expected.as_str()) || args.next().is_some() {
+        if expected == host || current.to_str() != Some(expected.as_str()) || args.next().is_some()
+        {
             return Err(invalid());
         }
     }
