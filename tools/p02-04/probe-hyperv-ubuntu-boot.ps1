@@ -65,36 +65,78 @@ try {
     Write-Output "[PASS] isolated Gen2 guest created without any NIC"
     $stage = "guest_start"
     Start-VM -Name $name
-    $stage = "serial_connect"
-    $pipe = New-Object System.IO.Pipes.NamedPipeClientStream(".", $name, [System.IO.Pipes.PipeDirection]::InOut, [System.IO.Pipes.PipeOptions]::Asynchronous)
-    $pipe.Connect(15000)
-    Write-Output "[PASS] COM1 pipe connected"
     $stage = "serial_read"
     $deadline = [DateTime]::UtcNow.AddSeconds(180)
     $expected = "LANLINK_GUEST_BOOT nonce=" + $env:GITHUB_RUN_ID + "-" + $env:GITHUB_RUN_ATTEMPT + " os=ubuntu-24.04 kernel=Linux nic=loopback-only"
     $buffer = New-Object byte[] 4096
     $tail = ""
     $total = 0
-    $sawLinux = $false
-    $sawCloudInit = $false
+    $connectAttempts = 0
+    $disconnects = 0
+    $signals = [ordered]@{
+        kernel = "Linux version"
+        panic = "Kernel panic"
+        root_wait = "Waiting for root device"
+        initramfs = "(initramfs)"
+        systemd = "systemd[1]"
+        cloud_init = "cloud-init"
+        nocloud = "DataSourceNoCloud"
+    }
+    $observed = @{}
+    foreach ($key in $signals.Keys) {
+        $observed[$key] = $false
+    }
     $readEnd = "budget"
     while ([DateTime]::UtcNow -lt $deadline -and $total -lt 4194304) {
-        $read = $pipe.ReadAsync($buffer, 0, $buffer.Length)
-        $remaining = [Math]::Max(1, [int]($deadline - [DateTime]::UtcNow).TotalMilliseconds)
-        if (-not $read.Wait($remaining)) {
-            $readEnd = "timeout"
-            break
+        if (-not $pipe) {
+            if ($connectAttempts -ge 12) {
+                $readEnd = "connect_limit"
+                break
+            }
+            $connectAttempts++
+            $tail = ""
+            $pipe = New-Object System.IO.Pipes.NamedPipeClientStream(".", $name, [System.IO.Pipes.PipeDirection]::InOut, [System.IO.Pipes.PipeOptions]::Asynchronous)
+            $remaining = [Math]::Max(1, [int]($deadline - [DateTime]::UtcNow).TotalMilliseconds)
+            try {
+                $pipe.Connect([Math]::Min(10000, $remaining))
+                if ($connectAttempts -eq 1) {
+                    Write-Output "[PASS] COM1 pipe connected"
+                }
+            } catch {
+                $pipe.Dispose()
+                $pipe = $null
+                Start-Sleep -Milliseconds 500
+                continue
+            }
         }
-        $count = $read.Result
+        try {
+            $read = $pipe.ReadAsync($buffer, 0, $buffer.Length)
+            $remaining = [Math]::Max(1, [int]($deadline - [DateTime]::UtcNow).TotalMilliseconds)
+            if (-not $read.Wait($remaining)) {
+                $readEnd = "timeout"
+                break
+            }
+            $count = $read.Result
+        } catch {
+            # Only known pipe I/O disconnection is retryable; unexpected errors fail.
+            if ($_.Exception.GetBaseException() -isnot [System.IO.IOException]) {
+                throw
+            }
+            $count = 0
+        }
         if ($count -eq 0) {
-            $readEnd = "eof"
-            break
+            $disconnects++
+            $pipe.Dispose()
+            $pipe = $null
+            Start-Sleep -Milliseconds 500
+            continue
         }
         $total += $count
         $tail += [Text.Encoding]::ASCII.GetString($buffer, 0, $count)
-        $sawLinux = $sawLinux -or ($tail -match "Linux version")
-        $sawCloudInit = $sawCloudInit -or ($tail -match "cloud-init")
-        if ($tail -match ("(?:^|[\r\n])" + [regex]::Escape($expected) + "(?:[\r\n]|$)")) {
+        foreach ($key in $signals.Keys) {
+            $observed[$key] = $observed[$key] -or $tail.Contains($signals[$key])
+        }
+        if ($tail -match ("(?:^|[\r\n])" + [regex]::Escape($expected) + "[\r\n]")) {
             $booted = $true
             $readEnd = "marker"
             break
@@ -105,7 +147,8 @@ try {
     }
     $state = (Get-VM -Name $name).State
     $heartbeat = (Get-VM -Name $name).Heartbeat
-    Write-Output ("serial_bytes=" + $total + " serial_end=" + $readEnd + " kernel_text=" + $sawLinux + " cloud_init_text=" + $sawCloudInit + " vm_state=" + $state + " heartbeat=" + $heartbeat)
+    $summary = @($signals.Keys | ForEach-Object { $_ + "_text=" + $observed[$_].ToString().ToLowerInvariant() }) -join " "
+    Write-Output ("serial_bytes=" + $total + " serial_end=" + $readEnd + " connect_attempts=" + $connectAttempts + " disconnects=" + $disconnects + " vm_state=" + $state + " heartbeat=" + $heartbeat + " " + $summary)
     Require $booted "Guest OS runtime marker not observed"
     Require (@(Get-VMNetworkAdapter -VMName $name).Count -eq 0) "Unexpected network adapter after boot"
     Write-Output "[PASS] Ubuntu 24.04 guest runtime marker via COM1; no guest NIC"
