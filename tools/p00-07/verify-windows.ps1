@@ -26,6 +26,10 @@ try {
     $root = (Resolve-Path -LiteralPath $ArtifactRoot).Path
     $bin = Join-Path $root 'release/lanlink.exe'
     $expectedPaths = @('BUILD-MANIFEST.txt','LICENSE','debug/build-info.txt','debug/lanlink.exe','release/build-info.txt','release/lanlink.exe')
+    $manifest = Get-Content -LiteralPath (Join-Path $root 'BUILD-MANIFEST.txt')
+    if ($manifest -ccontains 'artifact_schema=2') {
+        $expectedPaths += @('debug/daemon-build-info.txt','debug/lanlink-daemon.exe','release/daemon-build-info.txt','release/lanlink-daemon.exe')
+    }
     $seen = @()
     foreach ($line in (Get-Content -LiteralPath (Join-Path $root 'SHA256SUMS'))) {
         Assert-Check ($line -cmatch '^([0-9a-f]{64}) [ *]([A-Za-z0-9_./-]+)$') 'checksum line'
@@ -38,8 +42,7 @@ try {
         Assert-Check ($actual -ieq $digest) "SHA256 $path"
         Write-Output "SHA256 PASS: $path"
     }
-    Assert-Check ($seen.Count -eq 6) 'six checksum files'
-    $manifest = Get-Content -LiteralPath (Join-Path $root 'BUILD-MANIFEST.txt')
+    Assert-Check ($seen.Count -eq $expectedPaths.Count) 'exact checksum files'
     Assert-Check ($manifest -ccontains "git_commit=$ExpectedCommit") 'manifest commit'
     Assert-Check ($manifest -ccontains 'target=x86_64-pc-windows-msvc') 'manifest target'
     foreach ($name in @('LANLINK_LOG_MAX_FILE_BYTES','LANLINK_LOG_MAX_TOTAL_BYTES','LANLINK_LOG_RETENTION_DAYS')) {

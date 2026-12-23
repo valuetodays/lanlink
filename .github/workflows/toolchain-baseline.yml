@@ -122,9 +122,12 @@ jobs:
           if [[ "$RUNNER_OS" == Windows ]]; then
             bin_name=lanlink.exe
           fi
+          daemon_name="lanlink-daemon${bin_name#lanlink}"
           mkdir -p ci-artifacts/debug ci-artifacts/release
           cp "target/debug/$bin_name" ci-artifacts/debug/
           cp "target/release/$bin_name" ci-artifacts/release/
+          cp "target/debug/$daemon_name" ci-artifacts/debug/
+          cp "target/release/$daemon_name" ci-artifacts/release/
           cp LICENSE ci-artifacts/
           for profile in debug release; do
             "ci-artifacts/$profile/$bin_name" /buildinfo > "ci-artifacts/$profile/build-info.txt"
@@ -132,10 +135,14 @@ jobs:
             grep -Fx "git_tag=none" "ci-artifacts/$profile/build-info.txt"
             grep -Fx "target=$TARGET" "ci-artifacts/$profile/build-info.txt"
             grep -Fx "profile=$profile" "ci-artifacts/$profile/build-info.txt"
+            "ci-artifacts/$profile/$daemon_name" --build-info > "ci-artifacts/$profile/daemon-build-info.txt"
+            grep -Fx "product=lanlink-daemon" "ci-artifacts/$profile/daemon-build-info.txt"
+            sed 's/^product=lanlink$/product=lanlink-daemon/' "ci-artifacts/$profile/build-info.txt" | cmp - "ci-artifacts/$profile/daemon-build-info.txt"
           done
           (
             cd ci-artifacts
             {
+              echo "artifact_schema=2"
               echo "git_commit=$LANLINK_BUILD_COMMIT"
               echo "git_tag=none"
               echo "event=$GITHUB_EVENT_NAME"
@@ -148,11 +155,13 @@ jobs:
               echo "build_command_release=cargo build --workspace --all-features --release --locked"
               echo "debug_size_bytes=$(wc -c < "debug/$bin_name" | tr -d '[:space:]')"
               echo "release_size_bytes=$(wc -c < "release/$bin_name" | tr -d '[:space:]')"
+              echo "debug_daemon_size_bytes=$(wc -c < "debug/$daemon_name" | tr -d '[:space:]')"
+              echo "release_daemon_size_bytes=$(wc -c < "release/$daemon_name" | tr -d '[:space:]')"
               grep -Fx "version=$(sed -n 's/^version=//p' release/build-info.txt)" debug/build-info.txt
               rustc -Vv
               cargo -V
             } > BUILD-MANIFEST.txt
-            sha256sum "debug/$bin_name" "release/$bin_name" debug/build-info.txt release/build-info.txt BUILD-MANIFEST.txt LICENSE > SHA256SUMS
+            sha256sum "debug/$bin_name" "release/$bin_name" "debug/$daemon_name" "release/$daemon_name" debug/build-info.txt release/build-info.txt debug/daemon-build-info.txt release/daemon-build-info.txt BUILD-MANIFEST.txt LICENSE > SHA256SUMS
             sha256sum --check SHA256SUMS
             cat BUILD-MANIFEST.txt SHA256SUMS
           )
@@ -199,9 +208,19 @@ jobs:
           bin_name=lanlink
           if [[ "$RUNNER_OS" == Windows ]]; then
             bin_name=lanlink.exe
-          else
-            chmod +x "release/$bin_name" "debug/$bin_name"
           fi
+          daemon_name="lanlink-daemon${bin_name#lanlink}"
+          if [[ "$RUNNER_OS" != Windows ]]; then
+            chmod +x "release/$bin_name" "debug/$bin_name" "release/$daemon_name" "debug/$daemon_name"
+          fi
+          grep -Fx "artifact_schema=2" BUILD-MANIFEST.txt
+          for profile in debug release; do
+            "./$profile/$bin_name" /buildinfo | cmp - "$profile/build-info.txt"
+            "./$profile/$daemon_name" --build-info | cmp - "$profile/daemon-build-info.txt"
+            grep -Fx "git_commit=$GITHUB_SHA" "$profile/daemon-build-info.txt"
+            grep -Fx "target=$TARGET" "$profile/daemon-build-info.txt"
+            grep -Fx "profile=$profile" "$profile/daemon-build-info.txt"
+          done
           "./release/$bin_name" /help | grep -F 'Usage: lanlink'
           "./release/$bin_name" /version
           "./release/$bin_name" /buildinfo > verified-build-info.txt
@@ -220,6 +239,11 @@ jobs:
         run: |
           & .\tools\p00-07\verify-windows.ps1 -ArtifactRoot .\ci-download -ExpectedCommit $env:GITHUB_SHA
           exit $LASTEXITCODE
+
+      - name: P01.05A downloaded Release CLI and Daemon lifecycle
+        timeout-minutes: 2
+        shell: bash
+        run: python tools/p01-03/verify-cli-start.py ci-download/release
 
       - name: P01.01 Linux native IPC probe
         if: runner.os == 'Linux'

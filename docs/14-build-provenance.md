@@ -10,14 +10,14 @@ Workspace package version 仍为 0.1.0-dev，不代表正式发布。保留稳�
 
 PR / main native Windows MSVC x64 与 Ubuntu GNU x64 均运行 locked debug 和 release build，并测试实际 binary。沿用 P00.05 稳定必需 job 名及权限。PR checkout 的 GITHUB_SHA 是合成 merge commit，清单另记 PR head；只有 main push artifact 作为当前主线实机候选。名称 lanlink-<target>-<checkout SHA>-<run attempt>，保留 30 天（仓库上限约束），仅 Actions artifact，不是正式发行包。
 
-每个 native artifact 包含：
+P00.06 历史 native artifact（schema 1）包含：
 
 - debug/lanlink[.exe] 和 release/lanlink[.exe]，各自 build-info.txt。
 - BUILD-MANIFEST.txt：实际 commit、tag、PR head、版本、target、runner、run ID/attempt、构建命令、文件字节大小、rustc -Vv 和 cargo -V。
 - SHA256SUMS：两个 binary、两个 build-info、manifest、LICENSE 的 SHA-256。
 - LICENSE。
 
-CI 上传后通过 GitHub 官方 REST 按上传步骤返回的唯一 artifact ID 下载 ZIP（详见 [归档稳定性修复](13-ci-quality-gate.md#5-归档下载稳定性修复p0103a-后2026-12-22)）。先对照上传步骤的 ZIP SHA-256 摘要，严格限定 7 个归档文件，解压后将 BUILD-MANIFEST.txt 与 SHA256SUMS 和当次构建原件逐字节比较、核对 run ID/attempt，并执行 SHA256SUMS 校验，再执行下载的 Release /help、/version、/buildinfo，核对实际 commit、target、profile 和原 build-info 文件。upload v6 的 Node 24 实际 tag commit 已从官方仓库读取并固定；保留历史 download v7 验收证据，新方案不依赖自建发布服务或名称查询。官方 API：https://docs.github.com/en/rest/actions/artifacts#download-an-artifact 。
+P00.06 历史 CI 上传后通过 GitHub 官方 REST 按上传步骤返回的唯一 artifact ID 下载 ZIP（详见 [归档稳定性修复](13-ci-quality-gate.md#5-归档下载稳定性修复p0103a-后2026-12-22)）。先对照上传步骤的 ZIP SHA-256 摘要，严格限定 7 个归档文件，解压后将 BUILD-MANIFEST.txt 与 SHA256SUMS 和当次构建原件逐字节比较、核对 run ID/attempt，并执行 SHA256SUMS 校验，再执行下载的 Release /help、/version、/buildinfo，核对实际 commit、target、profile 和原 build-info 文件。upload v6 的 Node 24 实际 tag commit 已从官方仓库读取并固定；保留历史 download v7 验收证据，新方案不依赖自建发布服务或名称查询。官方 API：https://docs.github.com/en/rest/actions/artifacts#download-an-artifact 。
 
 ## 3. 开发者与实机验收
 
@@ -61,3 +61,14 @@ Actions ZIP 不保留 executable bit，Linux 需 chmod。测试机器不需要�
 | Ubuntu 22.04 | 5931552 | 524456 | 1827280 | 17537663936 | 10:44:51–10:45:01 / 10s |
 
 以上为 PR 产物，不是正式发布或 main 候选；最终 head CI 与 main 产物 ID、校验结果记录在 PR #10 合并评论。Windows/Linux 实机（含无 Rust 环境）留 P00.07，不提前进行网络研发。
+
+
+## 6. P01.05A 双 binary 归档（CI verified）
+
+当前工作流采用 schema 2，与历史 P00.06 文件集合明确区分：
+
+- debug/、release/ 各含 lanlink、lanlink-daemon（Windows .exe）和 build-info.txt、daemon-build-info.txt。
+- BUILD-MANIFEST.txt 增加 artifact_schema=2、debug_daemon_size_bytes、release_daemon_size_bytes；SHA256SUMS 覆盖十文件，ZIP 严格十一文件。
+- 原 artifact ID / ZIP digest / 证据校验保留，下载器不能接受缺少 Daemon 或 metadata 的旧归档。历史 P00.07 验收脚本仍可验证旧归档；新版额外校验完整文件集合。
+- 下载后运行两个 profile 的两个 binary，核对各自 metadata；Release 实际 CLI start/status/stop 在下载目录执行。详见 [P01.05](21-phase-01-integration-verification.md)。
+- Linux 实机对两个 binary chmod +x；Daemon `--build-info` 仅输出构建身份，不启动服务。
