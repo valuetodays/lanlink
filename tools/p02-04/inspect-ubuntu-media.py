@@ -11,7 +11,7 @@ import unittest
 
 MAX_SIZE = 16 * 1024**3
 CONFIG_KEYS = ("HYPERV", "HYPERV_STORAGE", "HYPERV_UTILS", "SCSI", "BLK_DEV_SD", "VIRTIO_BLK")
-MODULES = ("hv_vmbus", "hv_storvsc", "hv_utils", "sd_mod", "virtio_blk")
+MODULES = ("hv_vmbus", "hv_storvsc", "hv_utils", "sd_mod", "scsi_mod", "virtio_blk")
 VERSION = re.compile(r"[A-Za-z0-9][A-Za-z0-9.+_~-]{0,100}")
 
 
@@ -51,6 +51,14 @@ def module_flags(data):
             for name in MODULES}
 
 
+def storage_ready(flags, modules):
+    required = {"HYPERV": "hv_vmbus", "HYPERV_STORAGE": "hv_storvsc",
+                "SCSI": "scsi_mod", "BLK_DEV_SD": "sd_mod"}
+    return all(flags.get(key) == "y" or
+               (flags.get(key) == "m" and modules.get(module, False))
+               for key, module in required.items())
+
+
 def list_names(part, path):
     data = run(["debugfs", "-R", f"ls -p {path}", str(part)]).decode("utf-8", "replace")
     return {line.split("/")[5] for line in data.splitlines()
@@ -61,7 +69,7 @@ def exists(part, path):
     return b"Inode:" in run(["debugfs", "-R", f"stat {path}", str(part)])
 
 
-def inspect(vhdx):
+def inspect(vhdx, require_storage=False):
     with tempfile.TemporaryDirectory(prefix="lanlink-static-") as tmp:
         root = Path(tmp)
         raw = root / "media.raw"
@@ -78,6 +86,7 @@ def inspect(vhdx):
         roots = 0
         ext_count = 0
         kernels = set()
+        storage_qualified = set()
         for index, (start, length) in enumerate(layout):
             kind = run(["blkid", "-p", "-O", str(start), "-S", str(length), "-o", "value",
                         "-s", "TYPE", str(raw)], allow_missing=True).strip()
@@ -116,6 +125,10 @@ def inspect(vhdx):
                     print("kernel_version=" + version + " " + " ".join(f"config_{k.lower()}={v}" for k,v in flags.items()), flush=True)
                     if initrd_name not in names:
                         print("initrd_present=false", flush=True)
+                        qualified = storage_ready(flags, {})
+                        print(f"hyperv_storage_prerequisite={str(qualified).lower()}", flush=True)
+                        if qualified:
+                            storage_qualified.add(version)
                         continue
                     initrd = root / f"initrd-{index}-{len(kernels)}"
                     run(["debugfs", "-R", f"dump {prefix}/{initrd_name} {initrd}", str(part)], timeout=60)
@@ -123,11 +136,19 @@ def inspect(vhdx):
                         raise ValueError("initrd missing or outside bound")
                     modules = module_flags(run(["lsinitramfs", str(initrd)], timeout=60))
                     print("initrd_present=true " + " ".join(f"initrd_{k}={str(v).lower()}" for k,v in modules.items()), flush=True)
+                    qualified = storage_ready(flags, modules)
+                    print(f"hyperv_storage_prerequisite={str(qualified).lower()}", flush=True)
+                    if qualified:
+                        storage_qualified.add(version)
                     initrd.unlink()
             part.unlink()
         if roots != 1 or not kernels:
             raise ValueError("did not identify unique root and at least one boot kernel")
         print(f"[PASS] read-only image inspection roots={roots} ext_partitions={ext_count} kernels={len(kernels)}", flush=True)
+        if require_storage:
+            if storage_qualified != kernels:
+                raise ValueError("not all discovered kernels satisfy Hyper-V early storage prerequisites")
+            print("[PASS] all discovered kernels satisfy Hyper-V early storage prerequisites", flush=True)
 
 
 class StaticTests(unittest.TestCase):
@@ -147,10 +168,21 @@ class StaticTests(unittest.TestCase):
         self.assertFalse(mods["hv_utils"])
 
 
+    def test_storage_prerequisite(self):
+        flags = {"HYPERV": "m", "HYPERV_STORAGE": "m", "SCSI": "y", "BLK_DEV_SD": "y"}
+        self.assertFalse(storage_ready(flags, {}))
+        self.assertFalse(storage_ready(flags, {"hv_vmbus": True}))
+        self.assertTrue(storage_ready(flags, {"hv_vmbus": True, "hv_storvsc": True}))
+        self.assertTrue(storage_ready(dict.fromkeys(flags, "y"), {}))
+        self.assertFalse(storage_ready(dict.fromkeys(flags, "not_set"), {}))
+        self.assertFalse(storage_ready(dict(flags, SCSI="m"), {"hv_vmbus": True, "hv_storvsc": True}))
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--self-test", action="store_true")
     parser.add_argument("--vhdx", type=Path)
+    parser.add_argument("--require-hyperv-storage", action="store_true")
     args = parser.parse_args()
     if args.self_test:
         return 0 if unittest.TextTestRunner(verbosity=2).run(
@@ -159,7 +191,7 @@ def main():
             or os.environ.get("LANLINK_RUNNER_ENVIRONMENT") != "github-hosted" or args.vhdx is None):
         parser.error("requires explicitly authorized hosted Linux CI")
     try:
-        inspect(args.vhdx.resolve())
+        inspect(args.vhdx.resolve(), require_storage=args.require_hyperv_storage)
     except (OSError, ValueError, KeyError, RuntimeError, subprocess.TimeoutExpired) as error:
         print(f"[FAIL] static image inspection category={type(error).__name__}", flush=True)
         return 1
