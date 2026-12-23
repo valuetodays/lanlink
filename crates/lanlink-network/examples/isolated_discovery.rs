@@ -1,7 +1,10 @@
-//! Test-only subprocess for the isolated Linux veth fixture.
+//! Test-only subprocess for the isolated discovery fixture.
 //! Never shipped in the LanLink artifact and never run by cargo test.
 
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[cfg(any(
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(target_os = "windows", target_arch = "x86_64"),
+))]
 fn main() -> std::io::Result<()> {
     use lanlink_network::{discovery_session::DiscoverySession, snapshot};
     use std::io::{self, BufRead, Write};
@@ -10,10 +13,17 @@ fn main() -> std::io::Result<()> {
 
     let invalid = || io::Error::other("isolated fixture required");
     let mut args = std::env::args().skip(1);
-    let expected = args.next().ok_or_else(invalid)?;
-    let host = args.next().ok_or_else(invalid)?;
-    let current = std::fs::read_link("/proc/self/ns/net")?;
-    if expected == host || current.to_str() != Some(expected.as_str()) || args.next().is_some() {
+    #[cfg(target_os = "linux")]
+    {
+        let expected = args.next().ok_or_else(invalid)?;
+        let host = args.next().ok_or_else(invalid)?;
+        let current = std::fs::read_link("/proc/self/ns/net")?;
+        if expected == host || current.to_str() != Some(expected.as_str()) || args.next().is_some() {
+            return Err(invalid());
+        }
+    }
+    #[cfg(target_os = "windows")]
+    if args.next().as_deref() != Some("--private-windows-lab") || args.next().is_some() {
         return Err(invalid());
     }
     let rows = snapshot()?;
@@ -37,7 +47,13 @@ fn main() -> std::io::Result<()> {
         .ok_or_else(invalid)?
         .interface
         .selection;
-    if selection.prefix != 24 {
+    let excluded = rows
+        .iter()
+        .find(|row| row.interface.selection.address == Ipv4Addr::new(198, 51, 100, 1))
+        .ok_or_else(invalid)?
+        .interface
+        .selection;
+    if selection.prefix != 24 || excluded.prefix != 24 || selection.index == excluded.index {
         return Err(invalid());
     }
     let start = Instant::now();
@@ -66,6 +82,10 @@ fn main() -> std::io::Result<()> {
                 }
                 writeln!(out, "STOPPED")?;
             }
+            "abort" => {
+                session.abort();
+                writeln!(out, "ABORTED")?;
+            }
             "quit" => break,
             _ => return Err(invalid()),
         }
@@ -74,8 +94,11 @@ fn main() -> std::io::Result<()> {
     Ok(())
 }
 
-#[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+#[cfg(not(any(
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(target_os = "windows", target_arch = "x86_64"),
+)))]
 fn main() {
-    eprintln!("isolated Linux fixture only");
+    eprintln!("unsupported isolated fixture platform");
     std::process::exit(1);
 }
