@@ -92,7 +92,7 @@ const _: () = {
 
 unsafe extern "C" {
     fn socket(domain: c_int, kind: c_int, protocol: c_int) -> c_int;
-    fn bind(fd: c_int, address: *const SockAddrIn, len: c_uint) -> c_int;
+    fn bind(fd: c_int, address: *const c_void, len: c_uint) -> c_int;
     fn getsockopt(
         fd: c_int,
         level: c_int,
@@ -178,7 +178,7 @@ fn bind_device(address: SocketAddrV4, index: u32, broadcast: bool) -> io::Result
     if unsafe {
         bind(
             socket.as_raw_fd(),
-            &native,
+            (&native as *const SockAddrIn).cast(),
             size_of::<SockAddrIn>() as c_uint,
         )
     } != 0
