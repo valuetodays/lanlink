@@ -16,6 +16,8 @@ pub mod linux_udp;
 #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
 mod windows;
 #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+pub mod windows_route;
+#[cfg(all(target_os = "windows", target_arch = "x86_64"))]
 pub mod windows_udp;
 
 /// Native identity bytes are opaque, sensitive and not a durable hardware ID.

@@ -175,3 +175,17 @@ RTM_GETROUTE 传显式 /32 source/destination 和 RTA_OIF；读取实际目的�
 验证：4 个合成单测（IFA_LOCAL 与 peer、扩展 flags、寿命、坏地址、gateway/复杂路径、重复/缺失字段、截断/序号/interrupted dump/errno）；2 个真实本机内核集成测试（RTM_GETADDR 与 getifaddrs 的 localhost 三元组一致、preferred；RTM_GETROUTE 127.0.0.1 源和目的及显式 index、local 类型、无 gateway、非法 index）。不选真实 LAN 网卡、不发广播、不修改 Daemon/CLI/CI 矩阵或网络配置、不记录原始 IP/adapter 信息。Windows 只回归，B2c2b 尚未实施。本会话直接 GitHub 提交，未本地执行 Rust；以精确 PR head 和独立 main 双平台 CI 为准。
 
 依据：[Linux rtnetlink](https://man7.org/linux/man-pages/man7/rtnetlink.7.html)、[rt-addr](https://docs.kernel.org/netlink/specs/rt-addr.html)、[rt-route](https://docs.kernel.org/netlink/specs/rt-route.html)、[if_addr.h](https://github.com/torvalds/linux/blob/master/include/uapi/linux/if_addr.h)。
+
+### 8.11 P02.04B2c2a 验收与 B2c2b Windows 原生地址状态和路由查询
+
+[PR #42](https://github.com/valuetodays/lanlink/pull/42) 精确 head `f373ae8b6515083be0c290533fd52b60e1e10257`，[PR CI #135](https://github.com/valuetodays/lanlink/actions/runs/51295975538) 双端 success；squash main `a9e933633ed47746bf9cd46efa025ab293dff1df`，[独立 main CI #136](https://github.com/valuetodays/lanlink/actions/runs/51296519954) 双端 success，Linux 新增 4 单测 + 2 真实 loopback 内核查询测试通过，[最终验收](https://github.com/valuetodays/lanlink/pull/42#issuecomment-7987097255)。Windows 当时仅回归。
+
+B2c2b 新增 `lanlink-network::windows_route`（Windows x64 MSVC），通过 IP Helper `GetUnicastIpAddressEntry` 查询显式 snapshot selection 的 address/index，并校验返回 address/index/prefix 完整匹配、非零 LUID、合法 AF_INET/DAD/BOOLEAN/lifetime；不使用地址表指针、不以其他地址为回退。保留 DAD、SkipAsSource、ValidLifetime、PreferredLifetime，preferred() 只接受 Preferred、非 SkipAsSource 且两种 lifetime 非零、preferred <= valid。该状态不代替链路状态、NativeAuthorization 或实际路由。LUID 是不透明本机接口观测值，不持久化、不记录，后续需与同次 route 的 LUID/index 比较，不能独立证明身份。
+
+`GetBestRoute2` 传显式 source/destination/index（InterfaceLuid=NULL，AddressSortOptions=0），保留实际 best source、index/LUID、DestinationPrefix/prefix length、IPv4 NextHop、Loopback、valid/preferred lifetime、metric/protocol/origin。Windows 返回匹配路由前缀而非 Linux 的 RTN 类型；校验网络前缀合法且覆盖目标，拒绝缺失/非法 family、非法 index/LUID、非法最佳源、组播/全局广播 next hop、异常 lifetime/BOOLEAN。允许保留 0 lifetime 供后续拒绝，不将 NextHop=0 单独等同于 LAN on-link（loopback 也可能为 0）；不把 route 查询结果视作出站绑定，也不自动用返回的不同 source/index 替换授权。B2c3 必须组合授权、地址状态、best source/index/LUID、route prefix/下一跳/生命周期、实际出口约束与撤销；快照到发包之间的竞态及复杂策略仍需处理。
+
+最小 FFI、编译期 size/alignment/offset 断言（SOCKADDR_INET 28、IP_ADDRESS_PREFIX 32、MIB_UNICASTIPADDRESS_ROW 80、MIB_IPFORWARD_ROW2 104），原生 enum/BOOLEAN 用整数承载并校验。同步 IP Helper 调用只用固定大小初始化栈结构，无 caller-owned table 或 socket；不自行重试、保留原始 Win32 错误。API 没有此处可配置的单次 timeout，不声称与 Linux 2s 查询预算等价；B2c3 需考虑调度线程阻塞。无新第三方依赖，不改变现有网卡快照逻辑。
+
+验证：4 个合成单测（DAD/SkipAsSource/lifetime、地址身份/前缀变化及非法字段、真实前缀与 best source/next hop 分离、非法 route prefix/family/BOOLEAN/Win32 status）；2 个实际 Windows IP Helper loopback 集成测试（与 snapshot 三元组一致，DAD/有效期、错误 prefix/index；实际 route index/LUID/best source/next hop 及非法输入）。Linux 保持既有回归；不选真实 LAN 网卡、不发广播、不改网卡、路由、防火墙、Daemon/CLI/CI 矩阵，未本地执行 Rust；以精确 PR head 与独立 main 双平台 CI 为准。P02.04 仍 in-progress。
+
+依据：[GetUnicastIpAddressEntry](https://learn.microsoft.com/en-us/windows/win32/api/netioapi/nf-netioapi-getunicastipaddressentry)、[MIB_UNICASTIPADDRESS_ROW](https://learn.microsoft.com/en-us/windows/win32/api/netioapi/ns-netioapi-mib_unicastipaddress_row)、[GetBestRoute2](https://learn.microsoft.com/en-us/windows/win32/api/netioapi/nf-netioapi-getbestroute2)、[MIB_IPFORWARD_ROW2](https://learn.microsoft.com/en-us/windows/win32/api/netioapi/ns-netioapi-mib_ipforward_row2)、[IP_ADDRESS_PREFIX](https://learn.microsoft.com/en-us/windows/win32/api/netioapi/ns-netioapi-ip_address_prefix)。
