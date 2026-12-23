@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | P01.05A | 双 binary 归档、精确文件集合、下载校验及实际生命周期 | 双平台 CI verified |
 | P01.05B | 综合并发/资源恢复、权限反例、异常及日志隐私 | 双平台 CI verified |
-| P01.06 | 用户 Windows 10/11 + 无图形 Ubuntu 实机验收 | [验收工具与操作指南](22-phase-01-target-acceptance.md)，目标机待验收 |
+| P01.06 | 用户 Windows 11 / Ubuntu 实机验收；Win10 延期 | [验收证据](22-phase-01-target-acceptance.md)，当前范围 verified |
 
 ## A 归档 schema 2
 
@@ -76,6 +76,9 @@ Ubuntu
 
 最终 PR head 与 main push CI、主线产物 ID 记录于 PR #29 最终验收评论；不把 PR candidate 当主线产物。
 
-## 下一步 P01.06（用户集中验收）
+## P01.06 用户集中验收（历史计划及结论）
 
 使用最终 main push CI 的 Windows x64 / Linux x64 产物，核对 schema 2、commit、两 binary 与 SHA256SUMS；在 Windows 10/11 与无图形 Ubuntu 普通用户账户分别验证实际启动、重复启动、状态、停止、监听及接收（仅合成 fixture）、文本与 JSON/JSONL、超时、Ctrl+C 不停止 daemon、强退后的自有端点恢复、实际文件日志及隐私。准备独立验收命令、预期退出码、开始/结束时间、耗时及完整可提交证据，禁止覆盖或强杀用户已有实例。P01.06 验收完成前 P01 仍为 in-progress，P02 不提前执行。跨机器 remote rejection、长期稳定性、资源占用和生产消息传输均不视为已经实机验证。
+
+
+2026-12-23：维护者提供 Windows 11 / Ubuntu 24.04 实机 PASS，明确 Win10 延期、不扩展 CI；当前范围完成，P02 可开始。完整结果及遗留项见 [P01.06](22-phase-01-target-acceptance.md)。
