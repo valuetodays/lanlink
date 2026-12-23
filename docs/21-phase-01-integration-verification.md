@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | P01.05A | 双 binary 归档、精确文件集合、下载校验及实际生命周期 | 双平台 CI verified |
 | P01.05B | 综合并发/资源恢复、权限反例、异常及日志隐私 | 双平台 CI verified |
-| P01.06 | 用户 Windows 10/11 + 无图形 Ubuntu 实机验收 | 待实施 |
+| P01.06 | 用户 Windows 10/11 + 无图形 Ubuntu 实机验收 | [验收工具与操作指南](22-phase-01-target-acceptance.md)，目标机待验收 |
 
 ## A 归档 schema 2
 
