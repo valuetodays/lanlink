@@ -117,6 +117,18 @@ impl PeerTable {
         &self.peers
     }
 
+    /// Invalidate observations after an interface authorization change.
+    /// Forgetting is not evidence of a remote EXIT or an offline device.
+    pub fn forget_all(&mut self) -> Vec<PeerChange> {
+        std::mem::take(&mut self.peers)
+            .into_keys()
+            .map(|key| PeerChange {
+                key,
+                kind: ChangeKind::Forgotten,
+            })
+            .collect()
+    }
+
     /// A large clock jump can forget a candidate directly, without an
     /// intermediate stale event. Silence alone never yields Offline.
     pub fn advance(&mut self, now: Duration) -> Result<Vec<PeerChange>, TableError> {
