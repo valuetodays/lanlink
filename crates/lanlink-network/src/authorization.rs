@@ -89,6 +89,14 @@ impl NativeAuthorization {
         })
     }
 
+    #[cfg(any(
+        all(target_os = "linux", target_arch = "x86_64"),
+        all(target_os = "windows", target_arch = "x86_64"),
+    ))]
+    pub(crate) fn scheduler_scope(&self) -> AuthorizedInterfaces {
+        self.policy.clone()
+    }
+
     pub fn is_revoked(&self) -> bool {
         self.revoked
     }
