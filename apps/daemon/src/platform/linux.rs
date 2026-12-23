@@ -1,15 +1,16 @@
-use crate::{STOP, control};
+use crate::STOP;
+use crate::session::{Progress, Session};
+use lanlink_core::subscriptions::Hub;
 use lanlink_ipc::linux::{
     denied, effective_uid, private_dir, probe_connect, runtime_path, socket_metadata,
     validate_address, verify_peer,
 };
 use std::fs::{self, DirBuilder, File, OpenOptions, TryLockError};
-use std::io::{self, Read, Write};
+use std::io;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
-use std::thread;
 use std::time::{Duration, Instant};
 
 unsafe extern "C" {
@@ -90,9 +91,13 @@ impl Drop for SocketPath {
     }
 }
 
+const MAX_CONNECTIONS: usize = 32;
+
 pub struct Instance {
-    // Struct field drop order: close listener, remove its pathname, then
-    // release lock. Never unlink the lock inode.
+    // Close connections and listener before removing socket and releasing lock.
+    sessions: Vec<Session>,
+    hub: Hub,
+    fixture_tick: Option<Instant>,
     listener: UnixListener,
     _socket_path: SocketPath,
     _lock: File,
@@ -141,6 +146,11 @@ impl Instance {
         fs::set_permissions(&socket_path.path, fs::Permissions::from_mode(0o600))?;
         listener.set_nonblocking(true)?;
         Ok(Self {
+            sessions: Vec::new(),
+            hub: Hub::default(),
+            fixture_tick: (std::env::var_os("LANLINK_TEST_FIXTURE_EVENTS").as_deref()
+                == Some(std::ffi::OsStr::new("1")))
+            .then(Instant::now),
             listener,
             _socket_path: socket_path,
             _lock: lock,
@@ -161,46 +171,53 @@ impl Instance {
     }
 
     pub fn poll(&mut self) -> io::Result<()> {
-        match self.accept() {
-            Ok(Some(mut stream)) => {
-                let result = control::serve(|buffer, write, deadline| {
-                    loop {
-                        if STOP.load(Ordering::Relaxed) {
-                            return Err(io::Error::from(io::ErrorKind::Interrupted));
-                        }
-                        if Instant::now() >= deadline {
-                            return Err(io::Error::from(io::ErrorKind::TimedOut));
-                        }
-                        let result = if write {
-                            stream.write(buffer)
-                        } else {
-                            stream.read(buffer)
-                        };
-                        match result {
-                            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
-                                thread::sleep(Duration::from_millis(5));
-                            }
-                            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
-                            other => return other,
-                        }
-                    }
-                });
-                if matches!(result, Ok(true)) {
-                    STOP.store(true, Ordering::Relaxed);
-                }
-                Ok(())
+        // Bound accept work, including rejected peers, to one batch per tick.
+        for _ in 0..MAX_CONNECTIONS {
+            if self.sessions.len() >= MAX_CONNECTIONS {
+                break;
             }
-            Ok(None) => Ok(()),
-            Err(error) if error.kind() == io::ErrorKind::PermissionDenied => Ok(()),
-            Err(error) if error.kind() == io::ErrorKind::Interrupted => Ok(()),
-            Err(error) => Err(error),
+            match self.accept() {
+                Ok(Some(stream)) => self.sessions.push(Session::new(stream)),
+                Ok(None) => break,
+                Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {}
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+                Err(error) => return Err(error),
+            }
         }
+        if let Some(next) = self.fixture_tick
+            && Instant::now() >= next
+        {
+            // Explicitly enabled test source, fixed synthetic body, no catch-up
+            // burst after a delay. Never emit simulated messages by default.
+            self.hub
+                .publish_fixture(&"synthetic-fixture ".repeat(400))
+                .map_err(|_| io::Error::other("fixture event failed"))?;
+            self.fixture_tick = Some(Instant::now() + Duration::from_millis(50));
+        }
+        let mut index = 0;
+        while index < self.sessions.len() {
+            if STOP.load(Ordering::Relaxed) {
+                break;
+            }
+            match self.sessions[index].poll(&mut self.hub) {
+                Ok(Progress::Pending) => index += 1,
+                Ok(Progress::Stop) => {
+                    STOP.store(true, Ordering::Relaxed);
+                    break;
+                }
+                Ok(Progress::Close) | Err(_) => {
+                    self.sessions.swap_remove(index).unsubscribe(&mut self.hub);
+                }
+            }
+        }
+        Ok(())
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::{Read, Write};
     use std::os::unix::fs::symlink;
 
     fn namespace(case: &str) -> String {

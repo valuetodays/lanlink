@@ -1,21 +1,30 @@
 //! Bounded, authenticated v1 lifecycle service.
-use lanlink_core::ipc::{self, ErrorCode, Outcome, State};
+#[cfg(any(windows, test))]
+use lanlink_core::ipc;
+use lanlink_core::ipc::{ErrorCode, Outcome, State};
+#[cfg(any(windows, test))]
 use std::io;
+#[cfg(any(windows, test))]
 use std::time::Instant;
+
+pub fn outcome(method: &str) -> Outcome {
+    match method {
+        "status" => Outcome::Success(State::Running),
+        "stop" => Outcome::Success(State::Stopping),
+        _ => Outcome::Failure(ErrorCode::UnknownMethod),
+    }
+}
 
 // One authenticated connection, one request, one absolute frame deadline.
 // Only a successfully written stop reply allows the daemon to stop.
+#[cfg(any(windows, test))]
 pub fn serve(
     mut transfer: impl FnMut(&mut [u8], bool, Instant) -> io::Result<usize>,
 ) -> io::Result<bool> {
     let deadline = Instant::now() + ipc::FRAME_BUDGET;
     let payload = ipc::read_frame(&mut transfer, deadline)?;
     let request = ipc::decode_request(&payload)?;
-    let outcome = match request.method.as_str() {
-        "status" => Outcome::Success(State::Running),
-        "stop" => Outcome::Success(State::Stopping),
-        _ => Outcome::Failure(ErrorCode::UnknownMethod),
-    };
+    let outcome = outcome(&request.method);
     let response = ipc::encode_response(&request.request_id, outcome)?;
     ipc::write_frame(&mut transfer, &response, deadline)?;
 

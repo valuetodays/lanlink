@@ -1,13 +1,13 @@
 # 20 · P01.04 合成事件、订阅与接收
 
-状态：A Core 已通过双平台 CI；B1/B2/C 待实施；P01.03 已通过双平台 CI。基线 main `39776c999c5cd1fa38ccd174991f77587eeec45c` [CI #81](https://github.com/valuetodays/lanlink/actions/runs/51107694950)。
+状态：A Core 已通过双平台 CI；B1 Linux 订阅输送已通过实际进程 CI；B2/C 待实施；P01.03 已通过双平台 CI。基线 main `39776c999c5cd1fa38ccd174991f77587eeec45c` [CI #81](https://github.com/valuetodays/lanlink/actions/runs/51107694950)。
 
 ## 增量顺序
 
 | ID | 交付 | 验收 |
 | --- | --- | --- |
 | P01.04A（CI verified） | Core v1 订阅 ACK、合成事件 codec 与有界 fan-out | 正常、非法帧、独立 FIFO、订阅上限、字节/数量上限、溢出隔离、取消回收单测 |
-| P01.04B1 | Linux Daemon 多连接/订阅输送及取消 | 原生 IPC、控制连接可用、慢/断连、停止收敛 |
+| P01.04B1（Linux CI verified） | Linux Daemon 多连接/订阅输送及取消 | 原生 IPC、控制连接可用、慢/断连、停止收敛 |
 | P01.04B2 | Windows Daemon 对等能力 | 同一权限策略、首实例所有权、多实例、取消及真实进程回归 |
 | P01.04C | IPC client + CLI listen/receive | 双语法、JSONL/JSON、等待超时、Ctrl+C、独立订阅及日志隔离 |
 
@@ -48,3 +48,27 @@ A 不改变实际 Daemon/CLI 行为，仍不公开 listen/receive。B 具体拆�
 | Rustfmt、严格 Clippy、locked build/test、P00 与 P01.01–.03 实际进程及产物回归 | PASS | PASS |
 
 CI #82 因 rustfmt 差异失败，修正格式后 #83 两平台通过；不跳过门禁。Core 单测时间来自完整 suite，并非事件传输延迟或性能基准。仅 Core 已验证，未验证 IPC 多连接、实际事件接收、取消、CLI listen/receive 或真实 LAN。最终文档 head 与 main CI 见 PR #24 验收评论。下一步 B1 Linux Daemon 多连接与订阅输送。
+
+
+## B1 Linux 多连接与订阅输送（Linux CI verified）
+
+- 沿用 P01.02 的同 UID 原生 Unix socket 与所有权锁，不改变端点、权限、陈旧 socket 处理或客户端验证。Linux 使用单线程非阻塞连接状态机（apps/daemon/src/session.rs），每轮最多 32 个接入尝试、32 个活跃连接，单连接每轮最多 4 次状态推进、最多一个事件写出。不存在按连接无限创建线程、等待同步读写或一次清空整个队列；外层 50ms 轮询。Windows 仍保留既有生命周期处理，B2 再接入同等能力。
+- 每连接一个请求，头与 body 逐步接收，长度先校验再分配；接受连接时开始 5s 绝对期限，覆盖原始请求和 ACK/控制回复；部分读写不延长期限。事件独立 5s 写期限。出现坏帧、断连、额外订阅输入、IO 错误或超期只结束对应连接。Linux 完整写入 stop 回复后才请求 Daemon 停止；退出关闭全部连接及监听后释放所有权。保留 31 订阅容量，剩余 1 个活跃连接可用于控制（若同用户非订阅连接占满 32 个，新的连接仍受内核 backlog 与客户端超时约束，并非抗同 UID 恶意耗尽保证）。
+- 注册订阅先写 ACK，再每轮从 Hub pop 最多一个 payload；每连接仅持一个待写帧。慢连接无法推进时继续服务其他连接；队列溢出在当前在途帧发送完后发终止错误，若写超时则断开；退出或 EOF 回收对应订阅。订阅是单请求、后续接收专用连接，客户端不能提前 half-close 写端，额外输入或 EOF 意味着取消。没有历史回放。
+- 合成事件源仅在专用测试环境变量 LANLINK_TEST_FIXTURE_EVENTS=1 明确启用时产生固定 synthetic-fixture 正文（约 7 KiB），间隔至少 50ms，不追补错过的 tick；正常模式不会生成模拟消息。不开放外部 publish 接口、不写事件正文入文件日志。B2/C 可沿用同一测试源约定；该开关不是正式消息功能。
+- 新增专用 CI gate：隔离 Linux 用户，实际 Release daemon，Python 原生 AF_UNIX、严格分帧。验证默认无合成事件、31 订阅及第 32 个订阅拒绝、容量释放、部分帧/慢订阅与 status/stop 隔离、两个实际订阅者同事件 ID、快速订阅者连续序号、慢订阅者终止、重连与退出、文件日志隐私。完整双平台工作区 CI 与既有进程测试仍执行；Windows 订阅未实施。运行（仅授权隔离环境）：`cargo build --workspace --release --locked` 后 `python tools/p01-04/verify-linux-subscriptions.py`。
+
+
+### B1 验收证据（2026-12-23）
+
+[PR #25](https://github.com/valuetodays/lanlink/pull/25) 代码 head `a93b26e987f4a221122e2f33e12cc30a470e771c`，[CI #87](https://github.com/valuetodays/lanlink/actions/runs/51214859651) 两个必需 job success（Rust 1.100.1）。
+
+| 检查 | 实际结果 |
+| --- | --- |
+| Ubuntu 22.04 x64 实际 Release daemon 订阅专项 | PASS；UTC 01:06:47.634542–01:06:56.296492；8.662s；exit=0 |
+| Linux 容量与控制 | 无默认合成事件、31 订阅、资源上限拒绝、释放重用、部分请求不阻塞 status、活跃时 stop PASS |
+| Linux 真实流 | 双订阅同 event ID、快连接连续 120 条事件、慢连接终止、重连及活跃 stop PASS |
+| 文件日志 | 两次正常 stop、合成正文及完整日志路径不泄漏 PASS |
+| 双平台门禁 | Rustfmt、严格 Clippy、locked build/test、P00/P01.01–.03 进程及产物回归 PASS；Windows 尚无订阅输送 |
+
+#86 因 Rustfmt 差异失败，修正后 #87 通过。慢订阅专项断言接受显式 SUBSCRIPTION_OVERFLOW 或断开（未单独记录此次实际终止类型）；Core 单测继续证明队列溢出稳定错误码。8.662s 为整套 fixture 耗时，非延迟/吞吐基准。未验收 32 个恶意同 UID stalled 连接抗耗尽、Windows 事件、多订阅 CLI、目标用户机器或真实 LAN。最终文档 head、main CI 见 PR #25 验收评论。下一步 B2 Windows 多连接/订阅输送。

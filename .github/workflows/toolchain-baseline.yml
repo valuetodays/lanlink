@@ -273,3 +273,9 @@ jobs:
         timeout-minutes: 2
         shell: bash
         run: python tools/p01-03/verify-cli-start.py
+
+      - name: P01.04B1 actual Linux subscriptions
+        if: runner.os == 'Linux'
+        timeout-minutes: 2
+        shell: bash
+        run: python tools/p01-04/verify-linux-subscriptions.py
