@@ -8,6 +8,7 @@ on:
       - 'tools/p02-04/inspect-ubuntu-media.py'
       - 'tools/p02-04/probe-hyperv-ubuntu-boot.ps1'
       - 'tools/p02-04/probe-qemu-ubuntu-boot.py'
+      - 'tools/p02-04/ubuntu-boot-timing-patterns.json'
       - '.github/workflows/windows-ubuntu-guest-experiment.yml'
   push:
     branches: [main]
@@ -16,6 +17,7 @@ on:
       - 'tools/p02-04/inspect-ubuntu-media.py'
       - 'tools/p02-04/probe-hyperv-ubuntu-boot.ps1'
       - 'tools/p02-04/probe-qemu-ubuntu-boot.py'
+      - 'tools/p02-04/ubuntu-boot-timing-patterns.json'
       - '.github/workflows/windows-ubuntu-guest-experiment.yml'
   workflow_dispatch:
 
@@ -59,6 +61,11 @@ jobs:
         with:
           name: ubuntu-guest-media-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/guest-media
+      - name: Boot timing observer self-test
+        shell: powershell
+        run: |
+          & .\tools\p02-04\probe-hyperv-ubuntu-boot.ps1 -SelfTest
+          exit $LASTEXITCODE
       - name: Boot verified guest with no NIC and check serial marker
         shell: powershell
         env:
