@@ -1,6 +1,6 @@
 # 23 · P02 局域网设备发现及在线状态实施计划
 
-状态：in-progress（2026-12-23，P02.01 自动化验证完成；P02.02 设备表实现、CI 待验）；基线 main `d85f4c7b7ef50d76c08ecfca7429fc445d4e2b2b` [CI #107](https://github.com/valuetodays/lanlink/actions/runs/51257478389)，Windows Server 2022 / Ubuntu 22.04 均 success。[P01.06](22-phase-01-target-acceptance.md) Win11 / Ubuntu 实机已通过；P01.06-WIN10 延期，不扩展 CI 矩阵。P02 不提前开发文字/图片/文件或 GUI。
+状态：in-progress（2026-12-23，P02.01 / P02.02 自动化验证完成；P02.03 loopback UDP transport 实现、CI 待验）；基线 main `d85f4c7b7ef50d76c08ecfca7429fc445d4e2b2b` [CI #107](https://github.com/valuetodays/lanlink/actions/runs/51257478389)，Windows Server 2022 / Ubuntu 22.04 均 success。[P01.06](22-phase-01-target-acceptance.md) Win11 / Ubuntu 实机已通过；P01.06-WIN10 延期，不扩展 CI 矩阵。P02 不提前开发文字/图片/文件或 GUI。
 
 ## 1. 产品目标及完成口径
 
@@ -62,3 +62,21 @@
 ### 6.2 测试及验收
 
 新增 9 个纯逻辑单元测试覆盖新发现/刷新/选项变更、重复/迟到 EXIT、时间边界及回收、未知/已知 EXIT、重现及回绕、网卡/端点/同名冲突、容量与回收、无效输入及时间回拨、无效参数及大幅时间推进。使用合成 datagram 和显式 Duration，零 sleep、零 socket。验证命令：`cargo fmt --all --check`、`cargo clippy --workspace --all-targets --all-features --locked -- -D warnings`、`cargo test --workspace --all-targets --all-features --locked` 及既有 Release/实际 IPC 回归门禁；以精确 PR head 两平台 CI 和合并后独立 main CI 为准。本会话无本地 Rust 工具链，CI 未完成前不标 verified；不改 CI 矩阵、不开发 UDP transport、Daemon/CLI 网络命令或消息。
+
+### 6.3 P02.02 验证记录
+
+[PR #33](https://github.com/valuetodays/lanlink/pull/33) 精确 head `73494873f45aa0f44c0ff37737a71493ea1b375e`，[PR CI #112](https://github.com/valuetodays/lanlink/actions/runs/51271688400) Windows Server 2022 / Ubuntu 22.04 均 success，新增 peer_table 9/9 两端通过；squash main `488c178175ee69f0ed61faee6d2d7e4da0a09b04`，[main CI #113](https://github.com/valuetodays/lanlink/actions/runs/51272248079) 两端成功。详见 [最终验收](https://github.com/valuetodays/lanlink/pull/33#issuecomment-7983308152)。仅 V0/V1，真实网络、目标飞秋序号/失联推断未验证。
+
+## 7. P02.03 IPv4 UDP 传输层与本机验证
+
+### 7.1 设计与边界
+
+- `lanlink-core::udp_transport` 隔离实际 socket（std::net::UdpSocket，同步 IO，无新增依赖、unsafe 或 OS 专属代码）；与 envelope codec、peer_table 分离，后续需要时再拆 crate。当前仅允许显式 IPv4 loopback 绑定与目标地址（发送端口非 0）；测试使用 127.0.0.1:0 由 OS 分配端口。禁止 wildcard、IPv6、广播与外部目标，不设置 reuse，不安装防火墙规则，不启动后台线程或改变 CLI/Daemon；P02.04 才引入显式授权网卡与定向广播。
+- UDP 保留数据报边界；单次 send_to 成功不能证明对端接收或处理，零长度数据报合法（codec 会拒绝空 envelope）。发送上限 8192 bytes，写超时 1s，不重试；receive 至多返回一个封包或拒绝结果，携带 OS 提供的源 IPv4:port，不能将其当作已认证身份。
+- [RFC 8085 §1](https://datatracker.ietf.org/doc/html/rfc8085#section-1) 给出普通 IPv4 最大 UDP payload 65507 bytes；[Rust UdpSocket::recv_from](https://doc.rust-lang.org/std/net/struct.UdpSocket.html#method.recv_from) 指出缓冲区不足可能丢弃后缀，而 [Winsock recvfrom](https://learn.microsoft.com/en-us/windows/win32/api/winsock/nf-winsock-recvfrom) 对过长报文可能返回 WSAEMSGSIZE。故每 socket 复用 65535-byte heap buffer，先完整接收再检查协议上限；超过 8192 返回 Oversized（源地址和字节数，不返回任何 payload），不会将合法前缀交给 codec。正常 payload 拷贝至有界 Vec；不承诺大报文在真实 LAN 不分片或可达。未来调度应使用较小报文，并保持有界消费。
+- 接收 timeout 最大 30s，0 表示立即 Timeout（不读取，已取消优先）；使用 Instant.elapsed 和最多 50ms 的阻塞片（至少 1ms 避免 OS 毫秒取整为无限等待）；[Rust read timeout](https://doc.rust-lang.org/std/net/struct.UdpSocket.html#method.set_read_timeout) 明确 Unix/Windows 可能分别报告 WouldBlock/TimedOut，Interrupted 也在总预算内重试；其他 IO error 原样返回而不静默吞掉。AtomicBool 取消在每次等待前及成功接收后检查，可能丢弃同时到达的一包；取消/超时不关闭 socket，资源由所有者 Drop 释放。OS 调度可使最后一次等待略超出目标，50ms 是轮询预算而非硬实时承诺。
+- 无固定端口测试、无真实网卡广播、无端口扫描；接口 scope 由上层传入，当前只在测试中将真实来源及完整 datagram 送入 peer_table。未认证、明文、无 ACK；不实现消息、自动应答、发现调度、认证、日志或 IPC schema。
+
+### 7.2 实际 Socket 测试与验收
+
+`crates/lanlink-core/tests/udp_transport.rs` 新增 8 个真实 loopback 集成测试（V2）：双向字节/源地址；空包/边界/最大合法 8192；8193、32768、65507 的超长合法前缀拒绝并继续接收；无效绑定/地址/发送长度/接收预算；空闲/零/亚毫秒超时；协作取消与复用；占用端口冲突和 Drop 后重新绑定；真实接收的发现/退出 envelope 更新 peer_table。所有接收与写入有界，测试只用合成数据、动态端口；不声称 UDP 可靠性、真实 LAN 或飞秋互通已经验证。命令 `cargo test -p lanlink-core --test udp_transport --locked`，以及既有双平台 full workspace fmt/Clippy/test/Release 和 P01 实际进程回归。当前会话无本地 Rust 工具链；以 PR 精确 head 和 squash 后独立 main CI 为证据，结果未出前不标 verified。EXP-02/03 正式独立网络实验及抓包仍未执行，本机集成测试只覆盖其数据报边界部分。
