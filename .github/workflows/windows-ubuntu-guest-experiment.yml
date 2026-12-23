@@ -1,0 +1,91 @@
+name: Windows Ubuntu guest experiment
+
+# Independent, exploratory, not a required Toolchain check.
+on:
+  pull_request:
+    paths:
+      - 'tools/p02-04/prepare-ubuntu-guest.sh'
+      - 'tools/p02-04/inspect-ubuntu-media.py'
+      - 'tools/p02-04/probe-hyperv-ubuntu-boot.ps1'
+      - 'tools/p02-04/probe-qemu-ubuntu-boot.py'
+      - '.github/workflows/windows-ubuntu-guest-experiment.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'tools/p02-04/prepare-ubuntu-guest.sh'
+      - 'tools/p02-04/inspect-ubuntu-media.py'
+      - 'tools/p02-04/probe-hyperv-ubuntu-boot.ps1'
+      - 'tools/p02-04/probe-qemu-ubuntu-boot.py'
+      - '.github/workflows/windows-ubuntu-guest-experiment.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Install distro-signed image tooling
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-utils genisoimage ubuntu-cloudimage-keyring fdisk e2fsprogs initramfs-tools-core python3-yaml
+      - name: Prepare verified offline guest boot media
+        env:
+          LANLINK_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: bash tools/p02-04/prepare-ubuntu-guest.sh "$RUNNER_TEMP/guest-media"
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        with:
+          name: ubuntu-guest-media-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/guest-media/
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+  boot:
+    needs: prepare
+    name: Hyper-V Ubuntu offline guest (experimental)
+    runs-on: windows-2022
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+        with:
+          name: ubuntu-guest-media-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/guest-media
+      - name: Boot verified guest with no NIC and check serial marker
+        shell: powershell
+        env:
+          LANLINK_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          & .\tools\p02-04\probe-hyperv-ubuntu-boot.ps1 -HostedExperiment -Media "$env:RUNNER_TEMP\guest-media"
+          exit $LASTEXITCODE
+  reference:
+    needs: prepare
+    name: QEMU Ubuntu offline guest control (experimental)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Install distro-signed QEMU UEFI tooling
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils ovmf
+      - name: Control marker and media verifier self-tests
+        run: python3 tools/p02-04/probe-qemu-ubuntu-boot.py --self-test
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+        with:
+          name: ubuntu-guest-media-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/guest-media
+      - name: Boot same verified media using offline UEFI control
+        env:
+          LANLINK_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: python3 tools/p02-04/probe-qemu-ubuntu-boot.py --hosted-experiment --media "$RUNNER_TEMP/guest-media"
