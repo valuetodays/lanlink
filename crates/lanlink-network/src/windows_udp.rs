@@ -1,17 +1,30 @@
-//! Windows x86-64 Winsock IPv4 IP_PKTINFO transport. This increment is
-//! deliberately restricted to 127.0.0.1; no broadcast or LAN authority.
+//! Windows x86-64 Winsock IPv4 IP_PKTINFO transport.
+//! Explicit scoped discovery adapter; not wired into Daemon.
+use crate::authorization::NativeAuthorization;
 use crate::{invalid, snapshot};
-use lanlink_core::discovery_policy::Ingress;
-use lanlink_core::ipmsg_discovery::MAX_DATAGRAM_BYTES;
+use lanlink_core::discovery_policy::{
+    DISCOVERY_PORT, DiscoveryAction, Ingress, InterfaceSelection, Subnet,
+};
+use lanlink_core::ipmsg_discovery::{DiscoveryEnvelope, DiscoveryMode, MAX_DATAGRAM_BYTES};
 use std::ffi::{c_int, c_void};
 use std::io;
 use std::mem::{offset_of, size_of};
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, UdpSocket};
-use std::os::windows::io::AsRawSocket;
+use std::os::windows::io::{AsRawSocket, FromRawSocket};
 
 const AF_INET: u16 = 2;
 const IPPROTO_IP: c_int = 0;
 const IP_PKTINFO: c_int = 19;
+const IP_IFLIST: c_int = 28;
+const IP_ADD_IFLIST: c_int = 29;
+const IP_UNICAST_IF: c_int = 31;
+const IP_GET_IFLIST: c_int = 33;
+const IP_TTL: c_int = 4;
+const SOL_SOCKET: c_int = 0xffff;
+const SO_EXCLUSIVEADDRUSE: c_int = -5;
+const SOCK_DGRAM: c_int = 2;
+const IPPROTO_UDP: c_int = 17;
+const WSA_FLAG_NO_HANDLE_INHERIT: u32 = 0x80;
 const MSG_CTRUNC: u32 = 0x0200;
 const MSG_TRUNC: u32 = 0x0100;
 const RECEIVE_BUFFER_BYTES: usize = 65_535;
@@ -106,8 +119,44 @@ const _: () = {
     assert!(size_of::<Guid>() == 16);
 };
 
+// WSADATA layout on x64 MSVC. The returned vendor pointer is not dereferenced.
+#[repr(C)]
+struct WsaData {
+    version: u16,
+    high_version: u16,
+    max_sockets: u16,
+    max_udp: u16,
+    vendor: *mut c_void,
+    description: [u8; 257],
+    system_status: [u8; 129],
+}
+
+const _: () = {
+    assert!(size_of::<WsaData>() == 408);
+    assert!(offset_of!(WsaData, vendor) == 8);
+    assert!(offset_of!(WsaData, description) == 16);
+};
+
 #[link(name = "ws2_32")]
 unsafe extern "system" {
+    fn WSAStartup(version: u16, data: *mut WsaData) -> c_int;
+    fn WSACleanup() -> c_int;
+    fn WSASocketW(
+        family: c_int,
+        kind: c_int,
+        protocol: c_int,
+        info: *mut c_void,
+        group: u32,
+        flags: u32,
+    ) -> usize;
+    fn bind(socket: usize, address: *const c_void, len: c_int) -> c_int;
+    fn getsockopt(
+        socket: usize,
+        level: c_int,
+        name: c_int,
+        value: *mut c_void,
+        len: *mut c_int,
+    ) -> c_int;
     fn setsockopt(
         socket: usize,
         level: c_int,
@@ -200,12 +249,34 @@ fn message(name: &mut SockAddrIn, iov: &mut WsaBuf, control: &mut Control) -> Ms
     }
 }
 
+#[cfg(test)]
 fn decode_ingress(
     msg: &MsgHdr,
     name: &SockAddrIn,
     control: &Control,
     local: SocketAddrV4,
     index: u32,
+) -> io::Result<Ingress> {
+    let ingress = decode_metadata(msg, name, control, local.port())?;
+    check_loopback(ingress, local, index)
+}
+
+fn check_loopback(ingress: Ingress, local: SocketAddrV4, index: u32) -> io::Result<Ingress> {
+    if ingress.interface_index != index
+        || ingress.destination != local
+        || *ingress.source.ip() != Ipv4Addr::LOCALHOST
+        || ingress.source.port() == 0
+    {
+        return Err(invalid("UDP packet outside loopback scope"));
+    }
+    Ok(ingress)
+}
+
+fn decode_metadata(
+    msg: &MsgHdr,
+    name: &SockAddrIn,
+    control: &Control,
+    port: u16,
 ) -> io::Result<Ingress> {
     if msg.flags & (MSG_TRUNC | MSG_CTRUNC) != 0 {
         return Err(invalid("truncated UDP data or control"));
@@ -225,14 +296,7 @@ fn decode_ingress(
     }
     let source = SocketAddrV4::new(Ipv4Addr::from(name.address), u16::from_be(name.port));
     // On receive, IN_PKTINFO.ipi_addr is the packet destination.
-    let destination = SocketAddrV4::new(Ipv4Addr::from(control.addr), local.port());
-    if control.index != index
-        || destination != local
-        || *source.ip() != Ipv4Addr::LOCALHOST
-        || source.port() == 0
-    {
-        return Err(invalid("UDP packet outside loopback scope"));
-    }
+    let destination = SocketAddrV4::new(Ipv4Addr::from(control.addr), port);
     Ok(Ingress {
         interface_index: control.index,
         source,
@@ -323,92 +387,485 @@ impl WindowsLoopbackUdp {
         if loopback_identity(index)? != self.identity {
             return Err(input("loopback interface identity changed"));
         }
-        let mut name = SockAddrIn::from_v4(destination);
-        let mut iov = WsaBuf {
-            base: bytes.as_ptr().cast_mut().cast(),
-            len: bytes.len() as u32,
-        };
-        let mut control = Control {
-            len: CONTROL_LEN,
-            level: IPPROTO_IP,
-            kind: IP_PKTINFO,
+        send_packet(
+            &self.socket,
+            self.send_msg,
             index,
-            addr: self.local.ip().octets(),
-        };
-        let mut msg = message(&mut name, &mut iov, &mut control);
-        let mut sent = 0;
-        // SAFETY: live initialized buffers; synchronous WSASendMsg does
-        // not retain them. Payload is read-only for this call.
-        let status = unsafe {
-            (self.send_msg)(
-                self.socket.as_raw_socket() as usize,
-                &mut msg,
-                0,
-                &mut sent,
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-            )
-        };
-        if status != 0 {
-            return Err(last_error());
-        }
-        if sent as usize != bytes.len() {
-            return Err(io::Error::new(
-                io::ErrorKind::WriteZero,
-                "incomplete UDP send",
-            ));
-        }
-        Ok(())
+            *self.local.ip(),
+            bytes,
+            destination,
+        )
     }
 
     /// One nonblocking receive. None means no data; an invalid packet is
     /// consumed and rejected, never exposed as a partial datagram.
     pub fn try_receive(&mut self) -> io::Result<Option<ReceivedPacket>> {
-        let mut name = SockAddrIn::default();
-        let mut iov = WsaBuf {
-            base: self.buffer.as_mut_ptr().cast(),
-            len: self.buffer.len() as u32,
+        let Some(packet) = receive_packet(
+            &self.socket,
+            self.recv_msg,
+            &mut self.buffer,
+            self.local.port(),
+        )?
+        else {
+            return Ok(None);
         };
-        let mut control = Control::default();
-        let mut msg = message(&mut name, &mut iov, &mut control);
-        let mut size = 0;
-        // SAFETY: live, aligned, initialized buffers with declared capacity;
-        // synchronous WSARecvMsg on a nonblocking socket.
-        let status = unsafe {
-            (self.recv_msg)(
-                self.socket.as_raw_socket() as usize,
-                &mut msg,
-                &mut size,
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-            )
-        };
+        check_loopback(packet.ingress, self.local, self.index)?;
+        Ok(Some(packet))
+    }
+}
+
+fn send_packet(
+    socket: &UdpSocket,
+    send_msg: SendMsg,
+    index: u32,
+    source: Ipv4Addr,
+    bytes: &[u8],
+    destination: SocketAddrV4,
+) -> io::Result<()> {
+    let mut name = SockAddrIn::from_v4(destination);
+    let mut iov = WsaBuf {
+        base: bytes.as_ptr().cast_mut().cast(),
+        len: bytes.len() as u32,
+    };
+    let mut control = Control {
+        len: CONTROL_LEN,
+        level: IPPROTO_IP,
+        kind: IP_PKTINFO,
+        index,
+        addr: source.octets(),
+    };
+    let mut msg = message(&mut name, &mut iov, &mut control);
+    let mut sent = 0;
+    // SAFETY: live initialized buffers; synchronous WSASendMsg does
+    // not retain them. Payload is read-only for this call.
+    let status = unsafe {
+        (send_msg)(
+            socket.as_raw_socket() as usize,
+            &mut msg,
+            0,
+            &mut sent,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+    };
+    if status != 0 {
+        return Err(last_error());
+    }
+    if sent as usize != bytes.len() {
+        return Err(io::Error::new(
+            io::ErrorKind::WriteZero,
+            "incomplete UDP send",
+        ));
+    }
+    Ok(())
+}
+
+fn receive_packet(
+    socket: &UdpSocket,
+    recv_msg: RecvMsg,
+    buffer: &mut [u8],
+    port: u16,
+) -> io::Result<Option<ReceivedPacket>> {
+    let mut name = SockAddrIn::default();
+    let mut iov = WsaBuf {
+        base: buffer.as_mut_ptr().cast(),
+        len: buffer.len() as u32,
+    };
+    let mut control = Control::default();
+    let mut msg = message(&mut name, &mut iov, &mut control);
+    let mut size = 0;
+    // SAFETY: live, aligned, initialized buffers with declared capacity;
+    // synchronous WSARecvMsg on a nonblocking socket.
+    let status = unsafe {
+        (recv_msg)(
+            socket.as_raw_socket() as usize,
+            &mut msg,
+            &mut size,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+    };
+    if status != 0 {
+        let error = last_error();
+        if error.kind() == io::ErrorKind::WouldBlock {
+            return Ok(None);
+        }
+        if error.raw_os_error() == Some(WSAEMSGSIZE) {
+            return Err(invalid("truncated UDP data or control"));
+        }
+        return Err(error);
+    }
+    let ingress = decode_metadata(&msg, &name, &control, port)?;
+    if size as usize > MAX_DATAGRAM_BYTES {
+        return Err(invalid("UDP datagram exceeds protocol limit"));
+    }
+    let bytes = buffer
+        .get(..size as usize)
+        .ok_or_else(|| invalid("UDP datagram outside buffer"))?
+        .to_vec();
+    Ok(Some(ReceivedPacket { ingress, bytes }))
+}
+
+// Keep a separate Winsock reference until after the owned socket is closed.
+struct Winsock;
+
+impl Winsock {
+    fn start() -> io::Result<Self> {
+        let mut data = std::mem::MaybeUninit::<WsaData>::zeroed();
+        // SAFETY: writable x64 WSADATA; WSAStartup returns its error directly.
+        let status = unsafe { WSAStartup(0x0202, data.as_mut_ptr()) };
         if status != 0 {
-            let error = last_error();
-            if error.kind() == io::ErrorKind::WouldBlock {
-                return Ok(None);
-            }
-            if error.raw_os_error() == Some(WSAEMSGSIZE) {
-                return Err(invalid("truncated UDP data or control"));
+            return Err(io::Error::from_raw_os_error(status));
+        }
+        let guard = Self;
+        // SAFETY: successful startup initializes the WSADATA version.
+        if unsafe { (*data.as_ptr()).version } != 0x0202 {
+            return Err(invalid("Winsock 2.2 unavailable"));
+        }
+        Ok(guard)
+    }
+}
+
+impl Drop for Winsock {
+    fn drop(&mut self) {
+        // SAFETY: balances exactly one successful WSAStartup.
+        unsafe { WSACleanup() };
+    }
+}
+
+fn set_dword(socket: &UdpSocket, level: c_int, name: c_int, value: u32) -> io::Result<()> {
+    // SAFETY: live socket and initialized four-byte option value.
+    if unsafe {
+        setsockopt(
+            socket.as_raw_socket() as usize,
+            level,
+            name,
+            (&value as *const u32).cast(),
+            size_of::<u32>() as c_int,
+        )
+    } != 0
+    {
+        return Err(last_error());
+    }
+    Ok(())
+}
+
+fn get_dword(socket: &UdpSocket, level: c_int, name: c_int) -> io::Result<u32> {
+    let mut value = 0u32;
+    let mut len = size_of::<u32>() as c_int;
+    // SAFETY: live socket, writable four-byte buffer and length.
+    if unsafe {
+        getsockopt(
+            socket.as_raw_socket() as usize,
+            level,
+            name,
+            (&mut value as *mut u32).cast(),
+            &mut len,
+        )
+    } != 0
+    {
+        return Err(last_error());
+    }
+    if len as usize != size_of::<u32>() {
+        return Err(invalid("unexpected Winsock option length"));
+    }
+    Ok(value)
+}
+
+fn verify_scope(socket: &UdpSocket, index: u32) -> io::Result<()> {
+    if index == 0
+        || get_dword(socket, IPPROTO_IP, IP_IFLIST)? == 0
+        || get_dword(socket, IPPROTO_IP, IP_GET_IFLIST)? != index
+        || get_dword(socket, IPPROTO_IP, IP_UNICAST_IF)? != index
+        || get_dword(socket, IPPROTO_IP, IP_PKTINFO)? == 0
+        || get_dword(socket, IPPROTO_IP, IP_TTL)? != 1
+        || get_dword(socket, SOL_SOCKET, SO_EXCLUSIVEADDRUSE)? == 0
+    {
+        return Err(invalid("Winsock interface restriction mismatch"));
+    }
+    Ok(())
+}
+
+struct ScopedSocket {
+    socket: UdpSocket,
+    _winsock: Winsock,
+    recv_msg: RecvMsg,
+    send_msg: SendMsg,
+}
+
+fn bind_scoped(address: SocketAddrV4, index: u32, broadcast: bool) -> io::Result<ScopedSocket> {
+    if !(1..=0x00ff_ffff).contains(&index) {
+        return Err(input("invalid IPv4 interface index"));
+    }
+    let winsock = Winsock::start()?;
+    // SAFETY: valid Winsock IPv4 UDP parameters, no provider-info pointer.
+    let handle = unsafe {
+        WSASocketW(
+            c_int::from(AF_INET),
+            SOCK_DGRAM,
+            IPPROTO_UDP,
+            std::ptr::null_mut(),
+            0,
+            WSA_FLAG_NO_HANDLE_INHERIT,
+        )
+    };
+    if handle == usize::MAX {
+        return Err(last_error());
+    }
+    // SAFETY: newly created socket has exactly one owner.
+    let socket = unsafe { UdpSocket::from_raw_socket(handle as _) };
+    set_dword(&socket, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, 1)?;
+    set_dword(&socket, IPPROTO_IP, IP_IFLIST, 1)?;
+    set_dword(&socket, IPPROTO_IP, IP_ADD_IFLIST, index)?;
+    // IP_UNICAST_IF sets the network-order index; getsockopt returns host order.
+    set_dword(&socket, IPPROTO_IP, IP_UNICAST_IF, index.to_be())?;
+    set_dword(&socket, IPPROTO_IP, IP_TTL, 1)?;
+    set_dword(&socket, IPPROTO_IP, IP_PKTINFO, 1)?;
+    socket.set_broadcast(broadcast)?;
+    socket.set_nonblocking(true)?;
+    verify_scope(&socket, index)?;
+    let native = SockAddrIn::from_v4(address);
+    // SAFETY: initialized sockaddr_in and exact native ABI size.
+    if unsafe {
+        bind(
+            handle,
+            (&native as *const SockAddrIn).cast(),
+            size_of::<SockAddrIn>() as c_int,
+        )
+    } != 0
+    {
+        return Err(last_error());
+    }
+    verify_scope(&socket, index)?;
+    // SAFETY: SDK extension pointers matched to this socket provider.
+    let recv_msg = unsafe {
+        std::mem::transmute::<*mut c_void, RecvMsg>(query_extension(&socket, RECV_MSG_ID)?)
+    };
+    let send_msg = unsafe {
+        std::mem::transmute::<*mut c_void, SendMsg>(query_extension(&socket, SEND_MSG_ID)?)
+    };
+    Ok(ScopedSocket {
+        socket,
+        _winsock: winsock,
+        recv_msg,
+        send_msg,
+    })
+}
+
+/// Single-interface candidate. No automatically selected interface or raw
+/// socket exposure; not yet wired into production CLI/Daemon.
+pub struct WindowsScopedUdp {
+    socket: Option<ScopedSocket>,
+    selection: InterfaceSelection,
+    authorization: NativeAuthorization,
+    buffer: Vec<u8>,
+}
+
+impl WindowsScopedUdp {
+    /// An exclusive wildcard bind is required to receive directed broadcast.
+    /// Only one such socket per port; multi-interface orchestration is later.
+    pub fn bind(selection: InterfaceSelection) -> io::Result<Self> {
+        let mut authorization = NativeAuthorization::authorize(&[selection])?;
+        let subnet = Subnet::new(selection.address, selection.prefix)
+            .map_err(|_| input("invalid discovery subnet"))?;
+        let entry = DiscoveryAction {
+            interface: selection,
+            destination: SocketAddrV4::new(subnet.broadcast(), DISCOVERY_PORT),
+            mode: DiscoveryMode::Entry,
+        };
+        authorization.preflight_action(entry)?;
+        let socket = bind_scoped(
+            SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, DISCOVERY_PORT),
+            selection.index,
+            true,
+        )?;
+        authorization.preflight_action(entry)?;
+        Ok(Self {
+            socket: Some(socket),
+            selection,
+            authorization,
+            buffer: vec![0; RECEIVE_BUFFER_BYTES],
+        })
+    }
+
+    pub fn is_revoked(&self) -> bool {
+        self.authorization.is_revoked()
+    }
+
+    pub fn revoke(&mut self) {
+        self.authorization.revoke();
+        self.socket = None;
+    }
+
+    fn socket(&self) -> io::Result<&ScopedSocket> {
+        self.socket.as_ref().ok_or_else(|| {
+            io::Error::new(io::ErrorKind::PermissionDenied, "discovery socket closed")
+        })
+    }
+
+    fn check_scope(&mut self) -> io::Result<()> {
+        let result = self
+            .socket()
+            .and_then(|socket| verify_scope(&socket.socket, self.selection.index));
+        if result.is_err() {
+            self.revoke();
+        }
+        result
+    }
+
+    /// One immediate discovery datagram, without fallback or retry.
+    /// Kernel options and route preflight do not prove physical isolation.
+    pub fn send(&mut self, action: DiscoveryAction, bytes: &[u8]) -> io::Result<()> {
+        if action.interface != self.selection
+            || DiscoveryEnvelope::parse(bytes)
+                .and_then(|packet| packet.mode())
+                .ok()
+                != Some(action.mode)
+        {
+            return Err(input("invalid scoped discovery datagram or interface"));
+        }
+        self.check_scope()?;
+        if let Err(error) = self.authorization.preflight_action(action) {
+            if self.authorization.is_revoked() {
+                self.revoke();
             }
             return Err(error);
         }
-        let ingress = decode_ingress(&msg, &name, &control, self.local, self.index)?;
-        if size as usize > MAX_DATAGRAM_BYTES {
-            return Err(invalid("UDP datagram exceeds protocol limit"));
+        let socket = self.socket()?;
+        let result = send_packet(
+            &socket.socket,
+            socket.send_msg,
+            self.selection.index,
+            self.selection.address,
+            bytes,
+            action.destination,
+        );
+        if result.is_err() {
+            self.revoke();
         }
-        let bytes = self
-            .buffer
-            .get(..size as usize)
-            .ok_or_else(|| invalid("UDP datagram outside buffer"))?
-            .to_vec();
-        Ok(Some(ReceivedPacket { ingress, bytes }))
+        result
+    }
+
+    pub fn try_receive(&mut self) -> io::Result<Option<ReceivedPacket>> {
+        self.check_scope()?;
+        if let Err(error) = self.authorization.refresh() {
+            self.revoke();
+            return Err(error);
+        }
+        let Some(socket) = self.socket.as_ref() else {
+            return Err(input("discovery socket closed"));
+        };
+        let packet = match receive_packet(
+            &socket.socket,
+            socket.recv_msg,
+            &mut self.buffer,
+            DISCOVERY_PORT,
+        ) {
+            Ok(Some(packet)) => packet,
+            Ok(None) => return Ok(None),
+            Err(error) if error.kind() == io::ErrorKind::InvalidData => return Err(error),
+            Err(error) => {
+                self.revoke();
+                return Err(error);
+            }
+        };
+        match self.authorization.check_ingress(packet.ingress) {
+            Ok(Some(selection)) if selection == self.selection => Ok(Some(packet)),
+            Ok(_) => Ok(None),
+            Err(error) => {
+                self.revoke();
+                Err(error)
+            }
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn localhost_selection() -> InterfaceSelection {
+        snapshot()
+            .unwrap()
+            .into_iter()
+            .find(|row| row.interface.selection.address == Ipv4Addr::LOCALHOST)
+            .unwrap()
+            .interface
+            .selection
+    }
+
+    #[test]
+    fn scoped_socket_options_and_packet_metadata_on_loopback_only() {
+        let index = localhost_selection().index;
+        let receiver =
+            bind_scoped(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 0), index, true).unwrap();
+        let port = receiver.socket.local_addr().unwrap().port();
+        let sender =
+            bind_scoped(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0), index, false).unwrap();
+        verify_scope(&receiver.socket, index).unwrap();
+        assert!(verify_scope(&receiver.socket, 0).is_err());
+        assert!(bind_scoped(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, port), index, true).is_err());
+        send_packet(
+            &sender.socket,
+            sender.send_msg,
+            index,
+            Ipv4Addr::LOCALHOST,
+            b"synthetic",
+            SocketAddrV4::new(Ipv4Addr::LOCALHOST, port),
+        )
+        .unwrap();
+        let start = std::time::Instant::now();
+        let mut buffer = vec![0; RECEIVE_BUFFER_BYTES];
+        let packet = loop {
+            if let Some(packet) =
+                receive_packet(&receiver.socket, receiver.recv_msg, &mut buffer, port).unwrap()
+            {
+                break packet;
+            }
+            assert!(start.elapsed() < std::time::Duration::from_secs(2));
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        };
+        assert_eq!(packet.bytes, b"synthetic");
+        assert_eq!(packet.ingress.interface_index, index);
+        assert_eq!(
+            packet.ingress.source.port(),
+            sender.socket.local_addr().unwrap().port()
+        );
+        assert_eq!(
+            packet.ingress.destination,
+            SocketAddrV4::new(Ipv4Addr::LOCALHOST, port)
+        );
+    }
+
+    #[test]
+    fn scoped_revocation_closes_socket() {
+        let selection = localhost_selection();
+        assert!(WindowsScopedUdp::bind(selection).is_err());
+        let socket = bind_scoped(
+            SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0),
+            selection.index,
+            false,
+        )
+        .unwrap();
+        let port = socket.socket.local_addr().unwrap().port();
+        let mut scoped = WindowsScopedUdp {
+            socket: Some(socket),
+            selection,
+            authorization: NativeAuthorization::authorize(&[]).unwrap(),
+            buffer: vec![0; RECEIVE_BUFFER_BYTES],
+        };
+        scoped.revoke();
+        assert!(scoped.is_revoked());
+        assert!(scoped.try_receive().is_err());
+        assert!(
+            bind_scoped(
+                SocketAddrV4::new(Ipv4Addr::LOCALHOST, port),
+                selection.index,
+                false,
+            )
+            .is_ok()
+        );
+    }
 
     #[test]
     fn rejects_missing_truncated_and_wrong_metadata() {
