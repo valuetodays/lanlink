@@ -1,10 +1,10 @@
 //! Bounded, authenticated v1 lifecycle service.
-#[cfg(any(windows, test))]
+#[cfg(test)]
 use lanlink_core::ipc;
 use lanlink_core::ipc::{ErrorCode, Outcome, State};
-#[cfg(any(windows, test))]
+#[cfg(test)]
 use std::io;
-#[cfg(any(windows, test))]
+#[cfg(test)]
 use std::time::Instant;
 
 pub fn outcome(method: &str) -> Outcome {
@@ -17,7 +17,7 @@ pub fn outcome(method: &str) -> Outcome {
 
 // One authenticated connection, one request, one absolute frame deadline.
 // Only a successfully written stop reply allows the daemon to stop.
-#[cfg(any(windows, test))]
+#[cfg(test)]
 pub fn serve(
     mut transfer: impl FnMut(&mut [u8], bool, Instant) -> io::Result<usize>,
 ) -> io::Result<bool> {

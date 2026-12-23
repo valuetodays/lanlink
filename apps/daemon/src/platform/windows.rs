@@ -1,7 +1,10 @@
-use crate::{STOP, control};
+use crate::STOP;
+use crate::session::{Progress, Session, Transport};
+use lanlink_core::subscriptions::Hub;
 use lanlink_ipc::windows::PipeServer;
 use std::io;
 use std::sync::atomic::Ordering;
+use std::time::{Duration, Instant};
 
 #[link(name = "kernel32")]
 unsafe extern "system" {
@@ -30,22 +33,87 @@ pub fn prepare(background: bool) -> io::Result<()> {
     Ok(())
 }
 
-pub struct Instance(PipeServer);
+const MAX_CONNECTIONS: usize = 32;
+
+impl Transport for PipeServer {
+    const DRAIN: bool = true;
+
+    fn poll_read(&mut self, buffer: &mut [u8]) -> io::Result<Option<usize>> {
+        PipeServer::poll_read(self, buffer)
+    }
+
+    fn poll_write(&mut self, buffer: &[u8]) -> io::Result<Option<usize>> {
+        PipeServer::poll_write(self, buffer)
+    }
+}
+
+enum Slot {
+    Accept(PipeServer),
+    Connected(Session<PipeServer>),
+}
+
+pub struct Instance {
+    // Every handle remains owned until shutdown, including the first instance.
+    // A connected slot owns its pending operations and session.
+    slots: Vec<Option<Slot>>,
+    hub: Hub,
+    fixture_tick: Option<Instant>,
+}
 
 impl Instance {
     pub fn acquire(namespace: &str) -> io::Result<Self> {
-        PipeServer::acquire(namespace).map(Self)
+        let first = PipeServer::acquire(namespace)?;
+        let mut slots = Vec::with_capacity(MAX_CONNECTIONS);
+        for _ in 1..MAX_CONNECTIONS {
+            slots.push(Some(Slot::Accept(first.additional()?)));
+        }
+        slots.push(Some(Slot::Accept(first)));
+        Ok(Self {
+            slots,
+            hub: Hub::default(),
+            fixture_tick: (std::env::var_os("LANLINK_TEST_FIXTURE_EVENTS").as_deref()
+                == Some(std::ffi::OsStr::new("1")))
+            .then(Instant::now),
+        })
     }
 
     pub fn poll(&mut self) -> io::Result<()> {
-        if self.0.accept()? {
-            let result = control::serve(|buffer, write, deadline| {
-                self.0.transfer(buffer, write, &STOP, deadline)
-            });
-            self.0.disconnect()?;
-            if matches!(result, Ok(true)) {
-                STOP.store(true, Ordering::Relaxed);
+        if let Some(next) = self.fixture_tick
+            && Instant::now() >= next
+        {
+            self.hub
+                .publish_fixture(&"synthetic-fixture ".repeat(400))
+                .map_err(|_| io::Error::other("fixture event failed"))?;
+            self.fixture_tick = Some(Instant::now() + Duration::from_millis(50));
+        }
+        for slot in &mut self.slots {
+            if STOP.load(Ordering::Relaxed) {
+                break;
             }
+            let current = slot
+                .take()
+                .ok_or_else(|| io::Error::other("missing pipe slot"))?;
+            *slot = Some(match current {
+                Slot::Accept(mut pipe) => {
+                    if pipe.accept()? {
+                        Slot::Connected(Session::new(pipe))
+                    } else {
+                        Slot::Accept(pipe)
+                    }
+                }
+                Slot::Connected(mut session) => match session.poll(&mut self.hub) {
+                    Ok(Progress::Pending) => Slot::Connected(session),
+                    Ok(Progress::Stop) => {
+                        STOP.store(true, Ordering::Relaxed);
+                        Slot::Connected(session)
+                    }
+                    Ok(Progress::Close) | Err(_) => {
+                        let mut pipe = session.unsubscribe(&mut self.hub);
+                        pipe.reset()?;
+                        Slot::Accept(pipe)
+                    }
+                },
+            });
         }
         Ok(())
     }

@@ -1,12 +1,12 @@
 use crate::STOP;
-use crate::session::{Progress, Session};
+use crate::session::{Progress, Session, Transport};
 use lanlink_core::subscriptions::Hub;
 use lanlink_ipc::linux::{
     denied, effective_uid, private_dir, probe_connect, runtime_path, socket_metadata,
     validate_address, verify_peer,
 };
 use std::fs::{self, DirBuilder, File, OpenOptions, TryLockError};
-use std::io;
+use std::io::{self, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
@@ -91,11 +91,38 @@ impl Drop for SocketPath {
     }
 }
 
+fn nonblocking(result: io::Result<usize>) -> io::Result<Option<usize>> {
+    match result {
+        Ok(count) => Ok(Some(count)),
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
+            ) =>
+        {
+            Ok(None)
+        }
+        Err(error) => Err(error),
+    }
+}
+
+impl Transport for UnixStream {
+    const DRAIN: bool = false;
+
+    fn poll_read(&mut self, buffer: &mut [u8]) -> io::Result<Option<usize>> {
+        nonblocking(self.read(buffer))
+    }
+
+    fn poll_write(&mut self, buffer: &[u8]) -> io::Result<Option<usize>> {
+        nonblocking(self.write(buffer))
+    }
+}
+
 const MAX_CONNECTIONS: usize = 32;
 
 pub struct Instance {
     // Close connections and listener before removing socket and releasing lock.
-    sessions: Vec<Session>,
+    sessions: Vec<Session<UnixStream>>,
     hub: Hub,
     fixture_tick: Option<Instant>,
     listener: UnixListener,
@@ -217,7 +244,6 @@ impl Instance {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::{Read, Write};
     use std::os::unix::fs::symlink;
 
     fn namespace(case: &str) -> String {

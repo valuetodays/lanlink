@@ -8,7 +8,6 @@ use std::time::{Duration, Instant};
 
 mod control;
 mod platform;
-#[cfg(target_os = "linux")]
 mod session;
 
 static STOP: AtomicBool = AtomicBool::new(false);
@@ -16,7 +15,8 @@ static STOP: AtomicBool = AtomicBool::new(false);
 fn run_until(stop: &AtomicBool, mut poll: impl FnMut() -> io::Result<()>) -> io::Result<()> {
     while !stop.load(Ordering::Relaxed) {
         poll()?;
-        thread::sleep(Duration::from_millis(50));
+        let interval = if cfg!(windows) { 10 } else { 50 };
+        thread::sleep(Duration::from_millis(interval));
     }
     Ok(())
 }

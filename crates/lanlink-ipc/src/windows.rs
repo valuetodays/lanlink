@@ -324,16 +324,72 @@ fn transfer(
     }
 }
 
+// Pending kernel I/O owns its backing buffer. The operation is dropped
+// (cancelled and reaped) before the buffer, and before the pipe handle.
+struct BufferedOperation {
+    operation: Operation,
+    bytes: Vec<u8>,
+}
+
+impl BufferedOperation {
+    fn start(pipe: Handle, mut bytes: Vec<u8>, write: bool) -> io::Result<Self> {
+        let count = u32::try_from(bytes.len()).map_err(io::Error::other)?;
+        let mut operation = Operation::new(pipe)?;
+        // SAFETY: the Vec allocation is not accessed/reallocated until the
+        // operation completes; field drop order drains I/O before freeing it.
+        let result = unsafe {
+            if write {
+                WriteFile(
+                    pipe,
+                    bytes.as_ptr(),
+                    count,
+                    null_mut(),
+                    operation.data.get(),
+                )
+            } else {
+                ReadFile(
+                    pipe,
+                    bytes.as_mut_ptr(),
+                    count,
+                    null_mut(),
+                    operation.data.get(),
+                )
+            }
+        };
+        if result == 0 {
+            let error = io::Error::last_os_error();
+            if error.raw_os_error() != Some(ERROR_IO_PENDING) {
+                return Err(error);
+            }
+            operation.pending = true;
+        }
+        Ok(Self { operation, bytes })
+    }
+}
+
 pub struct PipeServer {
     // Drop order matters: drain pending accept before closing the pipe handle.
     pending: Option<Operation>,
+    read: Option<BufferedOperation>,
+    write: Option<BufferedOperation>,
     pipe: OwnedHandle,
+    name: Vec<u16>,
+    sid: String,
 }
 
 impl PipeServer {
     pub fn acquire(namespace: &str) -> io::Result<Self> {
         let sid = current_sid()?;
         let name = pipe_name(namespace, &sid);
+        Self::create(name, sid, true)
+    }
+
+    /// Create another instance of exactly the endpoint already owned by self.
+    pub fn additional(&self) -> io::Result<Self> {
+        Self::create(self.name.clone(), self.sid.clone(), false)
+    }
+
+    fn create(name: Vec<u16>, sid: String, first: bool) -> io::Result<Self> {
         let sddl = wide(&format!("O:{sid}D:P(D;;GA;;;NU)(A;;GA;;;{sid})"));
         let mut descriptor = null_mut();
         // SAFETY: terminated SDDL is valid during call; output is LocalFree-owned.
@@ -356,13 +412,13 @@ impl PipeServer {
         };
         // SAFETY: terminated local name and fully initialized security descriptor
         // remain alive; duplex | FIRST_PIPE_INSTANCE | OVERLAPPED, byte mode | REJECT_REMOTE.
-        // Two allowed instances isolate first-instance exclusivity from capacity.
+        // All instances use the same maximum; first instance alone requests exclusivity.
         let pipe = unsafe {
             CreateNamedPipeW(
                 name.as_ptr(),
-                0x4008_0003,
+                if first { 0x4008_0003 } else { 0x4000_0003 },
                 8,
-                2,
+                32,
                 4096,
                 4096,
                 1000,
@@ -373,7 +429,7 @@ impl PipeServer {
             let error = io::Error::last_os_error();
             // Access denied can also mean a hostile/pre-existing endpoint.
             // Do not assert a live daemon; refuse ownership in either case.
-            if matches!(error.raw_os_error(), Some(5 | 231)) {
+            if first && matches!(error.raw_os_error(), Some(5 | 231)) {
                 return Err(io::Error::from(io::ErrorKind::AddrInUse));
             }
             return Err(error);
@@ -381,7 +437,11 @@ impl PipeServer {
         // SAFETY: successful CreateNamedPipeW returns a uniquely owned handle.
         Ok(Self {
             pending: None,
+            read: None,
+            write: None,
             pipe: unsafe { OwnedHandle::from_raw_handle(pipe) },
+            name,
+            sid,
         })
     }
 
@@ -426,9 +486,65 @@ impl PipeServer {
         }
     }
 
+    /// Poll one read without blocking; the pending buffer is internally owned.
+    pub fn poll_read(&mut self, buffer: &mut [u8]) -> io::Result<Option<usize>> {
+        if self.read.is_none() {
+            self.read = Some(BufferedOperation::start(
+                self.pipe.as_raw_handle(),
+                vec![0; buffer.len()],
+                false,
+            )?);
+        }
+        let operation = self
+            .read
+            .as_mut()
+            .ok_or_else(|| io::Error::other("missing read"))?;
+        let Some(count) = operation.operation.result(false)? else {
+            return Ok(None);
+        };
+        let count = count as usize;
+        if count > buffer.len() || count > operation.bytes.len() {
+            return Err(io::Error::other("invalid read completion"));
+        }
+        buffer[..count].copy_from_slice(&operation.bytes[..count]);
+        self.read = None;
+        Ok(Some(count))
+    }
+
+    /// Poll one write; callers retain the same logical fragment until completion.
+    pub fn poll_write(&mut self, buffer: &[u8]) -> io::Result<Option<usize>> {
+        if self.write.is_none() {
+            self.write = Some(BufferedOperation::start(
+                self.pipe.as_raw_handle(),
+                buffer.to_vec(),
+                true,
+            )?);
+        }
+        let operation = self
+            .write
+            .as_mut()
+            .ok_or_else(|| io::Error::other("missing write"))?;
+        let Some(count) = operation.operation.result(false)? else {
+            return Ok(None);
+        };
+        let count = count as usize;
+        if count > buffer.len() || count > operation.bytes.len() {
+            return Err(io::Error::other("invalid write completion"));
+        }
+        self.write = None;
+        Ok(Some(count))
+    }
+
+    /// Drain pending operations before disconnecting and reusing an instance.
+    pub fn reset(&mut self) -> io::Result<()> {
+        self.read = None;
+        self.write = None;
+        self.disconnect()
+    }
+
     pub fn disconnect(&self) -> io::Result<()> {
-        if self.pending.is_some() {
-            return Err(io::Error::other("pending accept"));
+        if self.pending.is_some() || self.read.is_some() || self.write.is_some() {
+            return Err(io::Error::other("pending pipe operation"));
         }
         // SAFETY: no pending accept; the handle is live.
         if unsafe { DisconnectNamedPipe(self.pipe.as_raw_handle()) } == 0 {
