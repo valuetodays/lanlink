@@ -40,6 +40,7 @@ A lightweight, decentralized LAN messenger and file transfer application built w
 | [P01.03 正式 IPC 与 CLI](docs/19-ipc-cli-lifecycle.md) | 共享 codec、客户端与命令验收 |
 | [P01.04 事件订阅](docs/20-event-subscriptions.md) | 合成事件、协议、订阅与有界队列 |
 | [P01.05 综合验证](docs/21-phase-01-integration-verification.md) | 双 binary 产物、并发、权限、异常恢复 |
+| [P01.06 目标机验收](docs/22-phase-01-target-acceptance.md) | 固定候选、集中验收脚本和报告 |
 | [实验总目录](experiments/README.md) | 实验编号、依赖、输出、验收 |
 | [第一个 TCP 实验](experiments/01-tcp-basic/README.md) | 从 Socket 到完整抓包分析 |
 | [实验记录模板](experiments/TEMPLATE.md) | 可复用报告格式 |

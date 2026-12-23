@@ -319,3 +319,12 @@ jobs:
         timeout-minutes: 3
         shell: bash
         run: python tools/p01-05/verify-integrated-ipc.py ci-download/release
+
+      - name: P01.06 acceptance tool unit tests
+        shell: bash
+        run: python -m unittest discover -s tools/p01-06 -p 'test_*.py' -v
+
+      - name: P01.06 target acceptance tool self-test
+        timeout-minutes: 3
+        shell: bash
+        run: python tools/p01-06/verify.py ci-download --ci-extracted --commit "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID" --isolated-account
