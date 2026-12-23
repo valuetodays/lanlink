@@ -800,8 +800,7 @@ mod tests {
         let receiver =
             bind_scoped(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 0), index, true).unwrap();
         let port = receiver.socket.local_addr().unwrap().port();
-        let sender =
-            bind_scoped(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0), index, false).unwrap();
+        let sender = bind_scoped(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0), index, false).unwrap();
         verify_scope(&receiver.socket, index).unwrap();
         assert!(verify_scope(&receiver.socket, 0).is_err());
         assert!(bind_scoped(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, port), index, true).is_err());
