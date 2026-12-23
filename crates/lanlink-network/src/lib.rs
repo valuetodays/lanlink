@@ -10,6 +10,8 @@ pub mod authorization;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 mod linux;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+pub mod linux_route;
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 pub mod linux_udp;
 #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
 mod windows;
