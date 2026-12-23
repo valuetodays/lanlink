@@ -230,3 +230,14 @@ B2c3c Windows x64 MSVC 单接口 candidate：使用显式 NativeAuthorization，
 验证计划：2 个实际 Winsock loopback 动态端口单测（options 读回、独占冲突、实际 metadata 收发、撤销后端口释放），1 个 public API 负例集成测试，既有 loopback/全 workspace/CLI/Daemon/IPC 双平台回归；不选择非 loopback 网卡，不发 LAN 广播，不更改 CI 矩阵。实际证据以 PR 和独立 main CI 为准；本会话不本地跑 Rust。
 
 依据：[IPPROTO_IP](https://learn.microsoft.com/en-us/windows/win32/winsock/ipproto-ip-socket-options)、[IN_PKTINFO](https://learn.microsoft.com/en-us/windows/win32/api/ws2ipdef/ns-ws2ipdef-in_pktinfo)、[WSASendMsg](https://learn.microsoft.com/en-us/windows/win32/api/winsock2/nf-winsock2-wsasendmsg)、[SO_EXCLUSIVEADDRUSE](https://learn.microsoft.com/en-us/windows/win32/winsock/so-exclusiveaddruse)、[WSADATA](https://learn.microsoft.com/en-us/windows/win32/api/winsock/ns-winsock-wsadata)。
+
+
+### 8.15 P02.04B2c3c 验收与 B2c3d1 单接口发现调度会话
+
+[PR #46](https://github.com/valuetodays/lanlink/pull/46) 精确 head `089e42bfcdb0bd04f4f988da2c3a73a076650144`，[PR CI #147](https://github.com/valuetodays/lanlink/actions/runs/51312105424) 双平台 success；squash main `6806ddc27267becc9deab6534f05a4f476bfebb4`，[main CI #148](https://github.com/valuetodays/lanlink/actions/runs/51312620693) 双平台 success，[最终验收](https://github.com/valuetodays/lanlink/pull/46#issuecomment-7989604314)。#146 rustfmt 失败已修复；Windows 实际 loopback socket 证据不等于 LAN 证据。
+
+D 分为 d1 调度会话与 d2 隔离验证。d1 新增同步 caller-driven DiscoverySession，将 Core DiscoveryScheduler 和同一原生授权实例的 scope 连接到现有 Linux/WindowsScopedUdp。两端统一仅支持一个显式 interface，空/多选、无效 identity/耗尽序列先于 bind 拒绝；不自动选网卡、重新授权或开启端口复用。Windows 单所有者端口限制尚未解决。调用方提供 elapsed monotonic time 和 packet seed；身份仅为受限字节头、无扩展、不声明 UTF8 等可选能力，不保证跨重启序列唯一。仅由 Scheduler 产生 ENTRY/ANSENTRY/EXIT，逐包递增序列、无缓存重试和溢出回绕；真实 scope 与预检仍由 adapter 执行。
+
+每次 poll 先推进过期/ENTRY（30s，晚到不补发），再最多 32 次 native receive；坏 metadata 未撤销时继续，scope 丢弃或无数据均结束本轮，下一轮再处理；Core 丢弃 malformed／duplicate／未授权内容并限制 ANSENTRY。预算限制调用次数而非真实耗时；同步系统查询仍可能阻塞，尚不具备 Daemon 的取消时限。返回本轮 peer changes，peers() 为当前有界、未认证观察；任何 terminal error（包括 native 撤销、发送错误、时钟回退、序列耗尽）立即 revoke/关闭并丢弃整张表，不发 EXIT，丢弃部分 changes；调用方必须清除旧缓存。显式 stop 尝试一次 EXIT 后关闭（无论结果），abort/Drop 只关闭不发送；无自动恢复。无额外日志（不记录身份、IP 或报文），产品日志/稳定 IPC 错误及取消由后续集成定义。
+
+验证计划：6 个会话单测（合成 transport：ENTRY/ANSENTRY/重复/过期/EXIT、32 次预算/坏 metadata、接收异常、发送异常/时间回退/stop 失败、abort/序列耗尽、无效构造）及 1 个公开 API 实际 native loopback selection 拒绝集成测试；两平台既有真实 Socket/CLI IPC/Daemon 测试回归。未本地运行 Rust，不发送 LAN 广播、不修改 runner 网卡/路由/防火墙、不启用 Daemon/CLI LAN 入口。d2 需独立隔离环境证明真实单接口正向发现、跨接口负例、撤销和端口释放；真实 Windows 10 验收仍延期。保持 P02.04 in-progress，能力矩阵不升级。
