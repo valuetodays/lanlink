@@ -1,0 +1,12 @@
+[package]
+name = "lanlink-network"
+description = "Native read-only network interface snapshot"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+lanlink-core.workspace = true
