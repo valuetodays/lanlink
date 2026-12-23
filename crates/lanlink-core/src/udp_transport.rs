@@ -117,8 +117,10 @@ impl UdpTransport {
             if remaining.is_zero() {
                 return Ok(ReceiveOutcome::Timeout);
             }
-            self.socket
-                .set_read_timeout(Some(remaining.min(CANCEL_POLL)))?;
+            // Some OS timeout APIs have millisecond resolution. Never
+            // pass a positive sub-millisecond duration that can round to zero.
+            let slice = remaining.min(CANCEL_POLL).max(Duration::from_millis(1));
+            self.socket.set_read_timeout(Some(slice))?;
             match self.socket.recv_from(&mut self.buffer) {
                 Ok((size, source)) => {
                     if cancelled.load(Ordering::Acquire) {
