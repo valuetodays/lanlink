@@ -12,8 +12,9 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 cd "$work"
 
-base=https://cloud-images.ubuntu.com/minimal/releases/noble/release-20261211
-image=ubuntu-24.04-minimal-cloudimg-amd64.img
+base=https://cloud-images.ubuntu.com/releases/noble/release-20261213
+image=ubuntu-24.04-server-cloudimg-amd64.img
+printf 'candidate=ubuntu-server release=20261213 source=%s/%s\n' "$base" "$image"
 for name in SHA256SUMS SHA256SUMS.gpg "$image"; do
     curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-time 180 --retry 2 "$base/$name" -o "$name"
 done
@@ -22,7 +23,7 @@ gpgv --keyring /usr/share/keyrings/ubuntu-cloudimage-keyring.gpg SHA256SUMS.gpg 
 awk -v name="$image" '$2 == name || $2 == "*" name {print}' SHA256SUMS > image.sha256
 test "$(wc -l < image.sha256)" -eq 1
 sha256sum --check image.sha256
-echo "[PASS] dated Ubuntu Minimal image signature and SHA256"
+echo "[PASS] dated Ubuntu Server image signature and SHA256"
 qemu-img info -f qcow2 --output=json "$image" | python3 -c 'import json,sys; v=json.load(sys.stdin); assert v["format"] == "qcow2" and 0 < v["virtual-size"] <= 16*1024**3 and not v.get("backing-filename")'
 qemu-img convert -f qcow2 -O vhdx -o subformat=dynamic "$image" "$out/guest.vhdx"
 test "$(stat -c %s "$out/guest.vhdx")" -lt 2147483648
@@ -33,7 +34,7 @@ python3 -c 'import json; a=json.load(open("source-info.json")); b=json.load(open
 qemu-img compare -q -f qcow2 -F vhdx "$image" "$out/guest.vhdx"
 echo "[PASS] QCOW2/VHDX logical sectors and virtual lengths match"
 python3 "$script_dir/inspect-ubuntu-media.py" --self-test
-python3 "$script_dir/inspect-ubuntu-media.py" --vhdx "$out/guest.vhdx"
+python3 "$script_dir/inspect-ubuntu-media.py" --vhdx "$out/guest.vhdx" --require-hyperv-storage
 
 nonce="$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
 printf 'instance-id: lanlink-%s\nlocal-hostname: lanlink-guest\n' "$nonce" > meta-data
