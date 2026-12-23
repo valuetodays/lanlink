@@ -5,7 +5,7 @@
 | 增量 | 内容 | 状态 |
 | --- | --- | --- |
 | P01.05A | 双 binary 归档、精确文件集合、下载校验及实际生命周期 | 双平台 CI verified |
-| P01.05B | 综合并发/资源恢复、权限反例、异常及日志隐私 | 待实施 |
+| P01.05B | 综合并发/资源恢复、权限反例、异常及日志隐私 | 已实现，待 CI |
 | P01.06 | 用户 Windows 10/11 + 无图形 Ubuntu 实机验收 | 待实施 |
 
 ## A 归档 schema 2
@@ -47,3 +47,14 @@ Ubuntu
 ```
 
 以上是 PR 产物，最终 main ID 与 CI 证据在 PR #28 验收评论。测试耗时包括故意失败的子进程检查，不是启动性能基准。下一步 P01.05B。
+
+
+## B 综合 native IPC 自动化验收（待 CI）
+
+基线 main `cd7a1824d3e720a66bcdeddad4c8ae68419ee550` [CI #100](https://github.com/valuetodays/lanlink/actions/runs/51238852991)。新增 `tools/p01-05/verify-integrated-ipc.py ci-download/release`，仅一次性 GitHub-hosted CI runner 允许执行；实际使用当次已验证下载的 Release CLI 及 Daemon，不依赖之前的 target/release。
+
+- 权限：Linux 实际不同 UID nobody 尝试连接生产 socket，验证 0700/0600 和 kernel 拒绝。Windows 创建随机临时普通本地账号，真实 LogonUserW interactive token（不是 restricted owner token、network logon 或 new credentials），核对不同 SID、非管理员和 interactive group，在 impersonation 范围尝试打开当前生产 pipe，要求 ACCESS_DENIED；退出 scope 后 owner status 仍成功。finally 按新建 SID 删除账号并确认不存在；不改 DACL、不写凭据/SID、不在用户机创建账户。依据：[LogonUserW](https://learn.microsoft.com/windows/win32/api/winbase/nf-winbase-logonuserw)、[New-LocalUser](https://learn.microsoft.com/powershell/module/microsoft.powershell.localaccounts/new-localuser)。
+- 混合并发：4 个持续 listen，3 轮同时 8 receive + 8 status（共 24+24），检查订阅 ID 独立、同一流 ID 连续、共同事件、内容一致；取消 2 CLI 不停止 daemon，另 2 在实际 stop 后断连。
+- 容量：两次 31 订阅满载、拒绝额外订阅、保留控制连接，回收后再次达上限；截断/超长/部分帧、等待超时仍可继续 status/stop。
+- 故障恢复：强制结束本测试持有的 Daemon 进程（不查找未知 PID），活跃 listener 确认断连；新 daemon 恢复端点、实际 receive、正常停止；日志区分强制退出与正常 stop，不写合成正文或临时根路径。
+- 既有 P01.04 慢订阅者终止、协议错误与日志门禁保持。新增 gate 为有界功能并发回归，不保证任意负载下性能、RSS/长期稳定或同 UID/SID 恶意资源耗尽防御；跨机器 remote reject 实测、真实 Windows 10/11 与 Ubuntu 用户机验收仍需后续授权环境验证。未引入 GUI、第三方依赖、实际局域网通信。

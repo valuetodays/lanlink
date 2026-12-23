@@ -45,6 +45,52 @@ public static class LanLinkPipeProbe {
         uint deleteCount, IntPtr deleted, uint restrictCount,
         [In] SidAndAttributes[] restricted, out IntPtr result);
 
+    [DllImport("advapi32.dll", EntryPoint="LogonUserW", CharSet=CharSet.Unicode, SetLastError=true)]
+    private static extern bool LogonUser(
+        string user, string domain, IntPtr password, int logonType, int provider, out IntPtr token);
+
+    // P01.05B: use a real different local account, not just a restricted owner token.
+    // Called only by the disposable CI runner fixture; never change the pipe DACL.
+    public static void CheckOtherLocalUser(string user, string expectedSid, System.Security.SecureString password) {
+        using (WindowsIdentity owner = WindowsIdentity.GetCurrent()) {
+            string name = @"\\.\pipe\lanlink-v1-" + owner.User.Value;
+            Require(expectedSid != owner.User.Value, "fixture must have a different SID");
+            IntPtr valid = ProductionClient(name, owner.User.Value);
+            Require(CloseHandle(valid), "owner connection close failed");
+            IntPtr token = IntPtr.Zero;
+            IntPtr secret = Marshal.SecureStringToGlobalAllocUnicode(password);
+            try {
+                // LOGON32_LOGON_INTERACTIVE, LOGON32_PROVIDER_DEFAULT.
+                if (!LogonUser(user, Environment.MachineName, secret, 2, 0, out token)) {
+                    throw new Win32Exception(Marshal.GetLastWin32Error());
+                }
+            } finally {
+                Marshal.ZeroFreeGlobalAllocUnicode(secret);
+            }
+            try {
+                using (WindowsImpersonationContext context = WindowsIdentity.Impersonate(token))
+                using (WindowsIdentity clientIdentity = WindowsIdentity.GetCurrent()) {
+                    Require(clientIdentity.User.Value == expectedSid, "wrong fixture identity");
+                    var principal = new WindowsPrincipal(clientIdentity);
+                    Require(!principal.IsInRole(WindowsBuiltInRole.Administrator), "fixture is administrator");
+                    Require(principal.IsInRole(new SecurityIdentifier("S-1-5-4")), "not interactive logon");
+                    Require(!principal.IsInRole(new SecurityIdentifier("S-1-5-2")), "network logon not accepted as evidence");
+                    IntPtr client = Open(name);
+                    int error = Marshal.GetLastWin32Error();
+                    if (client != Invalid) {
+                        CloseHandle(client);
+                        throw new InvalidOperationException("other local user connected");
+                    }
+                    Require(error == 5, "expected ACCESS_DENIED, actual=" + error);
+                }
+                Console.WriteLine("[PASS] independent non-admin interactive SID denied by production pipe DACL");
+            } finally {
+                CloseHandle(token);
+            }
+            Request(name, owner.User.Value, "status", "\"ok\":true,\"result\":{\"state\":\"running\"}");
+        }
+    }
+
     private static readonly IntPtr Invalid = new IntPtr(-1);
     private static void Require(bool condition, string message) {
         if (!condition) {
