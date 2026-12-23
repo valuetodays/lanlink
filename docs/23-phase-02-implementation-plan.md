@@ -138,3 +138,14 @@ B2a 新增 `lanlink-network::linux_udp::LinuxLoopbackUdp`（Linux x64 glibc）�
 验证：1 个合成 control header/flags/目的地址/接口/源端口负例单测，3 个真实集成测试（双向原生 sendmsg/recvmsg、空/最大 datagram 边界与实际 metadata、无数据、越界/广播/未选 index/超限发送拒绝、重复绑定与释放、超限接收丢弃后仍可接收）。只在本机 127.0.0.1 的 OS 分配端口测试，不动系统路由/网卡、防火墙或权限；有界等待 2s；按精确 PR head 双平台 workspace fmt、严格 Clippy/test/check、Release 和既有 P01 真实进程验证，main 独立 CI 通过后才标记 B2a 完成。Windows 本次只运行既有全套回归，不声称 Windows pktinfo 实现。P02.04 整体仍 in-progress。
 
 依据：[IP_PKTINFO](https://man7.org/linux/man-pages/man2/IP_PKTINFO.2const.html)、[in_pktinfo](https://man7.org/linux/man-pages/man2/in_pktinfo.2type.html)、[recvmsg](https://man7.org/linux/man-pages/man2/recvmsg.2.html)、[cmsg](https://man7.org/linux/man-pages/man3/cmsg.3.html)。此会话直接通过 GitHub 提交、未在本机执行 Rust；证据使用 GitHub Actions。
+
+
+### 8.8 P02.04B2a 验收与 B2b Windows 原生 Socket metadata
+
+[PR #39](https://github.com/valuetodays/lanlink/pull/39) 已合并至 `d6edaa2a23ca095e9d5a3ec0ed257b84f1e7b44a`，[main CI #127](https://github.com/valuetodays/lanlink/actions/runs/51289353829) 双平台成功，[最终验收](https://github.com/valuetodays/lanlink/pull/39#issuecomment-7985982807)。Linux 原生 loopback 通过，真实 LAN 未验证。
+
+B2b 新增 `lanlink-network::windows_udp::WindowsLoopbackUdp`（Windows x64 MSVC），与 Linux 对等但独立 ABI。std UdpSocket 持有 socket、关闭 broadcast，启用 IP_PKTINFO，通过 WSAIoctl/SIO_GET_EXTENSION_FUNCTION_POINTER 查询与 socket provider 对应的 WSARecvMsg、WSASendMsg 指针，校验返回长度和非空；同步非阻塞调用，编译期校验 WSABUF、WSAMSG、WSACMSGHDR/IN_PKTINFO 对齐和大小，无第三方依赖，不退回普通 send_to。入站使用 IN_PKTINFO.ipi_addr（真实目的 IPv4）与 ipi_ifindex（实际入站 index），结合本机端口及真实源 sockaddr；拒绝缺失、额外、截断或错误 metadata、越界源/目的/index，WSAEMSGSIZE 不交付部分数据。发送通过 IN_PKTINFO 指定本地地址及接口，发送点重新检查唯一、up、非广播 loopback 行及 opaque identity；仅允许 127.0.0.1，动态端口，单次调用，不重试。完整接收缓冲及协议字节数限制与 Linux 一致，资源由 Drop 释放。
+
+新增 1 个合成 cmsg 负例单测、3 个真实 loopback 集成测试（双向原生收发、实际 metadata、零/最大合法 datagram、无数据、越界/广播/index/超限发送拒绝、重复绑定及释放、超限接收后恢复）。现有 Linux native 测试及全 workspace fmt/严格 Clippy/check/test/Release/P01 进程回归不变。直接通过 GitHub 提交，未本地运行 Rust；实际验收以精确 PR head 与合并后独立 main CI 为准。B2c 仍需单独处理真实授权、地址状态、路由与拓扑变化；不打开真实 LAN、广播、Daemon/CLI 网络入口，不声明 Windows 10/11 实机已验证。
+
+依据：[WSARecvMsg](https://learn.microsoft.com/en-us/windows/win32/api/mswsock/nc-mswsock-lpfn_wsarecvmsg)、[WSASendMsg](https://learn.microsoft.com/en-us/windows/win32/api/winsock2/nf-winsock2-wsasendmsg)、[WSAMSG](https://learn.microsoft.com/en-us/windows/win32/api/ws2def/ns-ws2def-wsamsg)、[IN_PKTINFO](https://learn.microsoft.com/en-us/windows/win32/api/ws2ipdef/ns-ws2ipdef-in_pktinfo)。
