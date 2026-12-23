@@ -46,7 +46,10 @@ pub fn snapshot() -> io::Result<Vec<AdapterAddress>> {
         all(target_os = "linux", target_arch = "x86_64"),
         all(target_os = "windows", target_arch = "x86_64")
     )))]
-    return Err(io::Error::new(io::ErrorKind::Unsupported, "unsupported native interface platform"));
+    return Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "unsupported native interface platform",
+    ));
 
     #[cfg(any(
         all(target_os = "linux", target_arch = "x86_64"),
@@ -56,8 +59,12 @@ pub fn snapshot() -> io::Result<Vec<AdapterAddress>> {
         rows.sort_by(|a, b| {
             let x = a.interface.selection;
             let y = b.interface.selection;
-            (x.index, x.address, x.prefix, &a.adapter_id)
-                .cmp(&(y.index, y.address, y.prefix, &b.adapter_id))
+            (x.index, x.address, x.prefix, &a.adapter_id).cmp(&(
+                y.index,
+                y.address,
+                y.prefix,
+                &b.adapter_id,
+            ))
         });
         Ok(rows)
     }
