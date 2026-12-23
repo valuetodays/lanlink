@@ -359,3 +359,16 @@ Hyper-V 同时在原 180 秒/4MiB 界限内对 EOF/pipe IO 断连尝试重连（
 两种虚拟硬件均在 local 完成后约 120 秒观察到 wait-online 失败，再进入 cloud-init network，和 systemd 默认等待时长相符；具体 wait-online 启动行未被观察器捕获，间隔不是精确服务执行时长，但独立双端一致证据支持其为主要瓶颈。QEMU 仍通过而 Hyper-V 未通过，不能仅凭一次绿灯判定稳定。
 
 **第二轮针对性修复（待验证）**：只对明确无 NIC 的一次性离线 guest，先保留 Canonical 原始签名检查、QCOW2/VHDX 逻辑一致及内核存储门禁，再从已验证 VHDX 派生单独实验盘。新增 `derive-offline-guest.py`：使用既有 GPT/分区界限定位唯一 ext root，验证 vendor unit 存在、拒绝覆盖既有 override；仅用 debugfs 在目标 root 创建 `/etc/systemd/system/systemd-networkd-wait-online.service -> /dev/null`，核对 symlink 类型和目的、e2fsck 只读检查、写回精确分区并比较派生 raw/VHDX 逻辑数据、大小界限和原 VHDX SHA256 不变；不 mount、不执行 guest 文件、不修改宿主服务或网络。合成 ext4 fixture 验证 mask、vendor unit 不变与已有 override 拒绝。该 mask 的语义见 [systemd.unit](https://www.freedesktop.org/software/systemd/man/latest/systemd.unit)。派生与原始摘要明确区分；artifact 名包含 offline-no-nic，禁止用于未来带 NIC 的 LAN 实验。其余 guest 配置、NoCloud seed、完整 nonce runtime marker（Ubuntu 24.04/Linux/仅 lo）及 180s/240s 预算不变。后续要求两端实际 marker、清理、无 NIC 与时间线对比，至少连续两轮精确同一修复 head 实验通过，必需双平台 CI 通过才合并，再确认 main 实验和必需 CI。当前尚未验收。
+
+**修复实际验收（首两轮）**：[实验 #22](https://github.com/valuetodays/lanlink/actions/runs/51466161565) head `5b883c700508932f8630d79fdd5dbe1f76784d6d` 与 [实验 #23](https://github.com/valuetodays/lanlink/actions/runs/51466258086) head `ef7156e0d9f71ddef942fa1af47c60c3ed317375` 均 prepare/QEMU/Hyper-V success。后者 commit 仅修改本实施计划，实验实现和 workflow 内容完全一致。#23 对应 [必需双端 CI #180](https://github.com/valuetodays/lanlink/actions/runs/51466258075) success。
+
+| 实验 | 虚拟机 | local 完成 (s) | network 开始 (s) | 两者观测间隔 (s) | 完整 runtime marker (s) | 原读取预算 (s) |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| #22 | Hyper-V | 27.436 | 27.509 | 0.073 | 68.563 | 180 |
+| #22 | QEMU | 58.435 | 58.435 | 0（同次轮询） | 120.807 | 240 |
+| #23 | Hyper-V | 23.020 | 23.078 | 0.058 | 62.761 | 180 |
+| #23 | QEMU | 69.748 | 69.748 | 0（同次轮询） | 134.305 | 240 |
+
+以上均为宿主首次观测时间而非来宾精确服务耗时。四次实际启动均无 wait-online failure 标签、systemd_failed_text=false、serial_end=marker，严格 nonce/OS/loopback-only 证据通过，资源清理通过；镜像派生单测、原盘不变及派生逻辑扇区核验成功。与 #20 的约 120 秒阻塞对照支持 wait-online 为主要原因，改善来自离线专用服务 mask，而非放宽超时或跳过 cloud-init。QEMU 使用 TCG，启动其他阶段仍受 runner 性能波动影响，不承诺固定耗时。
+
+已请求 #23 从 prepare 重跑（同一 head、重新生成介质并运行两个依赖 job），作为精确 head 重复验证；最终状态以该 run 的 attempt 2 实际记录和 PR #52 验收为准。合并前仍须检查最终文档提交的两端必需 CI；合并后检查 main 独立实验和必需 CI。Windows 来宾、带 NIC 私有拓扑 UDP、Windows 11 实机、真实 LAN、Win10 仍未由本实验验证，不改变能力矩阵和产品范围。
