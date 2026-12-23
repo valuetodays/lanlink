@@ -29,7 +29,10 @@ fn wait_packet(socket: &mut LinuxLoopbackUdp) -> io::Result<ReceivedPacket> {
             return Ok(packet);
         }
         if start.elapsed() >= Duration::from_secs(2) {
-            return Err(io::Error::new(io::ErrorKind::TimedOut, "loopback test timeout"));
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "loopback test timeout",
+            ));
         }
         thread::sleep(Duration::from_millis(2));
     }
@@ -73,7 +76,11 @@ fn rejects_outside_scope_without_sending_and_releases_port() {
         assert!(sender.send_to(index, b"reject", destination).is_err());
     }
     assert!(sender.send_to(0, b"reject", target).is_err());
-    assert!(sender.send_to(index, &vec![0; MAX_DATAGRAM_BYTES + 1], target).is_err());
+    assert!(
+        sender
+            .send_to(index, &vec![0; MAX_DATAGRAM_BYTES + 1], target)
+            .is_err()
+    );
     assert!(receiver.try_receive().unwrap().is_none());
     assert_eq!(
         LinuxLoopbackUdp::bind(target, index).err().unwrap().kind(),
@@ -89,8 +96,12 @@ fn oversized_native_receive_is_consumed_without_partial_delivery() {
     let index = index();
     let mut receiver = LinuxLoopbackUdp::bind(local(0), index).unwrap();
     let raw = UdpSocket::bind(local(0)).unwrap();
-    raw.send_to(&vec![17; MAX_DATAGRAM_BYTES + 1], receiver.local_addr()).unwrap();
-    assert_eq!(wait_packet(&mut receiver).err().unwrap().kind(), io::ErrorKind::InvalidData);
+    raw.send_to(&vec![17; MAX_DATAGRAM_BYTES + 1], receiver.local_addr())
+        .unwrap();
+    assert_eq!(
+        wait_packet(&mut receiver).err().unwrap().kind(),
+        io::ErrorKind::InvalidData
+    );
     raw.send_to(b"next", receiver.local_addr()).unwrap();
     let packet = wait_packet(&mut receiver).unwrap();
     assert_eq!(packet.ingress.interface_index, index);
