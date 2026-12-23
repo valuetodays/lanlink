@@ -217,3 +217,16 @@ B2c3b：Linux x64 新增 LinuxScopedUdp，显式单个 InterfaceSelection、Nati
 依据：[Linux socket(7)](https://man7.org/linux/man-pages/man7/socket.7.html)、[Linux UAPI](https://github.com/torvalds/linux/blob/master/include/uapi/asm-generic/socket.h)、[kernel sock.c](https://github.com/torvalds/linux/blob/master/net/core/sock.c)、[in_pktinfo](https://man7.org/linux/man-pages/man2/in_pktinfo.2type.html)、[send(2)](https://man7.org/linux/man-pages/man2/send.2.html)、[kernel route.c](https://github.com/torvalds/linux/blob/master/net/ipv4/route.c)。
 
 验证：新增 2 个实际 kernel socket 单测，仅用 loopback index、动态端口（设备绑定/读回、无效 index 拒绝、重复绑定、MSG_DONTROUTE 实际收发及 metadata；生产构造拒绝 localhost、撤销后端口释放）；新增 1 公开 API 集成测试（拒绝 localhost 与零 index）；原有 1 metadata 单测与 3 实际 loopback 集成回归；不发送 LAN 报文、不选 runner 非 loopback 接口、不更改系统配置/CI 矩阵；Windows 仅回归。Linux adapter 未接入 Daemon 或 CLI；正式 LAN 正向与跨网卡隔离、固定端口多接口同绑尚未验证，后续 d/P02.07 必须测试后才开启产品通信。未在此会话本地执行 Rust，实际证据以精确 PR head 及独立 main CI 为准。
+
+
+### 8.14 P02.04B2c3b 验收与 B2c3c Windows scoped UDP
+
+[PR #45](https://github.com/valuetodays/lanlink/pull/45) 精确 head `beea0d7fa0100b3debaf3b5165c1ac490d9c4920`，[PR CI #144](https://github.com/valuetodays/lanlink/actions/runs/51305952983) 双平台 success；squash main `0d2cd62f6e335b7cf153b76b7a3abb390928f5fd`，[main CI #145](https://github.com/valuetodays/lanlink/actions/runs/51306478223) 双平台 success，Linux 2 新实际 kernel socket 单测 + 1 public API 集成测试及既有回归通过；#142 rustfmt、#143 FFI ABI 声明不一致已修复，[最终验收](https://github.com/valuetodays/lanlink/pull/45#issuecomment-7988642990)。
+
+B2c3c Windows x64 MSVC 单接口 candidate：使用显式 NativeAuthorization，构造前后预检 ENTRY，Winsock 2.2 startup 引用由 RAII 配对 cleanup，WSASocketW 非继承 IPv4 UDP handle 交给 UdpSocket 所有。先设置 SO_EXCLUSIVEADDRUSE、IP_IFLIST + IP_ADD_IFLIST（host IF_INDEX）、IP_UNICAST_IF（set network order、get host order，限制 24-bit index）、IP_TTL=1、IP_PKTINFO、SO_BROADCAST、非阻塞，再 bind wildcard UDP/2425 并读回选项，缺失或不匹配/权限/端口冲突直接失败。IP_GET_IFLIST 必须恰好一个 index；不接受其他接口。Windows IP_IFLIST 限制接收而非发送，IP_UNICAST_IF 指定默认出站而非独立广播证明；WSASendMsg 仍为每个 datagram 设置明确 IN_PKTINFO 源和 index，并结合前序路由/地址预检。TTL=1 仅减少经路由器转发范围，不证明链路或物理出口。无普通 send_to 回退，无权限提升、重试或系统配置修改。
+
+接收使用完整 WSARecvMsg metadata 与 Core scope，坏包拒绝且不撤销；native 查询/option/IO 失败永久 revoke 并立即关闭 socket；显式 revoke 一样。沿用现有 loopback 层 ABI/完整 datagram 检查，公共 LAN adapter 拒绝 localhost 和未知选择。Windows 的 exclusive wildcard bind 禁止第二个同端口 socket，即使网卡不同，因此不复制 Linux 按设备分别绑定方案；d 阶段必须采用 Windows 单所有者 socket 与显式集合方案或保守拒绝多选，不能开启端口复用来绕过。IFLIST Windows 10 1803 起支持（早于指定最低版本时 fail closed）；真实 LAN 正向、IP_PKTINFO directed broadcast 是否严格按指定接口、物理出口与变更竞态、多网卡及权限待隔离/维护者验收。当前不接入 Daemon/CLI、不自动发包，保持关闭。
+
+验证计划：2 个实际 Winsock loopback 动态端口单测（options 读回、独占冲突、实际 metadata 收发、撤销后端口释放），1 个 public API 负例集成测试，既有 loopback/全 workspace/CLI/Daemon/IPC 双平台回归；不选择非 loopback 网卡，不发 LAN 广播，不更改 CI 矩阵。实际证据以 PR 和独立 main CI 为准；本会话不本地跑 Rust。
+
+依据：[IPPROTO_IP](https://learn.microsoft.com/en-us/windows/win32/winsock/ipproto-ip-socket-options)、[IN_PKTINFO](https://learn.microsoft.com/en-us/windows/win32/api/ws2ipdef/ns-ws2ipdef-in_pktinfo)、[WSASendMsg](https://learn.microsoft.com/en-us/windows/win32/api/winsock2/nf-winsock2-wsasendmsg)、[SO_EXCLUSIVEADDRUSE](https://learn.microsoft.com/en-us/windows/win32/winsock/so-exclusiveaddruse)、[WSADATA](https://learn.microsoft.com/en-us/windows/win32/api/winsock/ns-winsock-wsadata)。
