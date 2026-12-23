@@ -29,7 +29,7 @@
 | --- | --- | --- | --- | --- |
 | C19 | 跨平台工程基线 | Windows/Linux CI、版本、格式/Clippy/测试/构建与产物检查 | P00 | verified（CI + Windows 10/11、Ubuntu 实机） |
 | C20 | Daemon 与本机 IPC 生命周期 | 启停、重复启动、权限边界、异常、退出与资源释放 | P01 | in-progress（P01.03 生命周期 CI verified；.05/.06 综合权限与实机待验证） |
-| C21 | CLI 正式接口 | help/version/status、文本及 JSON/JSONL 输出、退出码、事件订阅与超时；发送命令随 F01–F03 开发 | P01–P05 | in-progress（P01.03C1/C2 启动/状态/停止、P01.04A Core 订阅机制 CI verified；实际事件接收及网络待后续） |
+| C21 | CLI 正式接口 | help/version/status、文本及 JSON/JSONL 输出、退出码、事件订阅与超时；发送命令随 F01–F03 开发 | P01–P05 | in-progress（P01.03C1/C2 启动/状态/停止、P01.04A Core 订阅机制、P01.04B1 Linux 实际 IPC 订阅输送 CI verified；Windows 事件、CLI 接收及网络待后续） |
 | C22 | Windows ↔ Linux 文本/图片/文件 | 两端版本、双向正常/失败用例、实际内容和完整性证据 | P03–P05 | planned |
 | C23 | CLI ↔ GUI 共用常驻服务 | GUI 与 CLI 同时接入、不抢占端口、关闭客户端不停止服务 | P06 | planned |
 | C24 | 统一文件日志 | 实际日志、等级过滤、滚动/保留上限、异常、隐私、CLI stdout 隔离 | P00.03/P01/P06 | in-progress（CLI 与核心 CI 及实机 smoke 通过；Daemon/Desktop 待接入） |
