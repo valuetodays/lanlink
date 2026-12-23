@@ -84,3 +84,11 @@ CI #45 两平台 rustfmt 函数声明换行失败后修复；CI #46 attempt 1 Wi
 | Windows Release 实际进程 | 脚本 elapsed=11.973s，exit=0；重复启动拒绝、restricted token 拒绝、status、超界/停滞半帧、unknown、重连、强杀恢复、IPC stop 与重启后再 stop 全部 PASS |
 
 两平台既有 P00/P01.01 回归、rustfmt、Clippy -D warnings、编译、锁定依赖、归档完整性均通过。初次 [CI #50](https://github.com/valuetodays/lanlink/actions/runs/51074469228) 因 Linux 闭包布局不符 rustfmt 在双平台失败，已修复后重新执行，未跳过检查。最终文档 head 与合并后 main CI 见 PR 验收评论；尚未验证用户实机、完整 JSON、生产客户端、32 并发或真实 LAN。下一步 P01.03。
+
+## 维护：Issue #37 Linux ownership lock 显式释放（2026-12-23）
+
+- [Issue #37](https://github.com/valuetodays/lanlink/issues/37)：[CI #120 attempt 1 Ubuntu](https://github.com/valuetodays/lanlink/actions/runs/51279187845/job/158402374605) 原有路径类型测试第二次 acquire 返回 AddrInUse 而非 PermissionDenied；同 head 重试与 main CI #121 成功。源码未改变，不能因重试给出已修复结论。
+- [flock(2)](https://man7.org/linux/man-pages/man2/flock.2.html) 和 [Rust File::unlock](https://doc.rust-lang.org/std/fs/struct.File.html#method.unlock)：Linux 锁与 open file description 关联，fork/dup 类描述符共享锁。即使 CLOEXEC，fork 至 exec 的窗口仍可能持有副本，只关闭原描述符不足以释放锁。不能确定历史 CI 是否恰由该窗口造成。
+- 先独立提交回归测试，精确 head `ac8db16d29ee40792a2c2a8ea4206e1f9cc473db` [CI #122 Ubuntu job](https://github.com/valuetodays/lanlink/actions/runs/51281490428/job/158410030998)，实际旧实现 `ownership_released_even_with_duplicate_descriptor` FAILED，AddrInUse（8 passed / 1 failed）。真实 File::try_clone 固定保持共享 open file description，确定性复现锁保留机制，不依赖 fork 调度或 sleep，也未复现历史事件的确切时序。
+- 修复：仅成功 try_lock 后创建 OwnershipLock，Drop 通过 File::unlock 显式解锁（失败时尽力关闭描述符）。锁仍位于 Instance 的 socket/connection 字段之后，先关闭会话/listener、清理旧 inode 再释放；启动失败同样由 guard 清理。失败获取锁的不拥有者不会 unlock。保留路径类型/owner/mode/inode/link 校验、拒绝重复启动、锁文件不 unlink、不允许同 UID 攻击保证、不新增依赖或 unsafe。强杀依然依赖内核关闭所有引用，不保证异常遗留描述符或内核故障时立即恢复。
+- 两个新增 Linux 真实锁测试：正常退出时重复描述符存活仍可重获所有权；启动失败时副本存活仍返回 PermissionDenied 且普通文件保持原样；两者均验证新所有者不被旧副本关闭所影响。原有路径负例、进程竞争/SIGKILL 恢复及权限门禁不变；不使用串行化或重试掩盖错误。验证命令：`cargo test -p lanlink-daemon --locked`，完整 workspace 和 Release 实际进程由双平台 CI 执行，最终证据见 [PR #38](https://github.com/valuetodays/lanlink/pull/38)。无本地 Rust 工具链，不声称用户实机验证。
