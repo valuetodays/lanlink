@@ -1,5 +1,5 @@
 //! Native IPv4 snapshot, authorization and UDP packet metadata transport.
-//! Linux explicit scoped adapter; no Daemon LAN entry point.
+//! Explicit scoped adapters; no Daemon LAN entry point.
 #![deny(unsafe_op_in_unsafe_fn)]
 
 use lanlink_core::discovery_policy::{InterfaceAddress, MAX_SNAPSHOT_ADDRESSES};
