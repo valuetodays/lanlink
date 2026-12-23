@@ -87,7 +87,10 @@ impl Hub {
         if text.len() > MAX_FIXTURE_TEXT_BYTES {
             return Err(ErrorCode::InvalidFrame);
         }
-        let next = self.last_event.checked_add(1).ok_or(ErrorCode::ResourceLimit)?;
+        let next = self
+            .last_event
+            .checked_add(1)
+            .ok_or(ErrorCode::ResourceLimit)?;
         let event_id = format!("e-{next}");
         // Stage at most MAX_SUBSCRIPTIONS frames before changing any queue:
         // invalid input cannot partially publish to only some subscribers.

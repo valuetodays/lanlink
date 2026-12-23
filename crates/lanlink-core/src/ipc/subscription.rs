@@ -32,10 +32,7 @@ struct SubscribeResponse<'a> {
     error: Option<ErrorBody>,
 }
 
-pub fn encode_ack(
-    request_id: &str,
-    outcome: SubscribeOutcome,
-) -> Result<Vec<u8>, ProtocolError> {
+pub fn encode_ack(request_id: &str, outcome: SubscribeOutcome) -> Result<Vec<u8>, ProtocolError> {
     if !identifier(request_id) {
         return Err(ProtocolError::InvalidFrame);
     }
@@ -132,9 +129,7 @@ pub fn encode_event(
     event_id: &str,
     text: &str,
 ) -> Result<Vec<u8>, ProtocolError> {
-    if !identifier(subscription_id)
-        || !identifier(event_id)
-        || text.len() > MAX_FIXTURE_TEXT_BYTES
+    if !identifier(subscription_id) || !identifier(event_id) || text.len() > MAX_FIXTURE_TEXT_BYTES
     {
         return Err(ProtocolError::InvalidFrame);
     }
@@ -188,9 +183,15 @@ mod tests {
             decode_ack(&accepted, "r-1"),
             Ok(SubscribeOutcome::Accepted("s-1".into()))
         );
-        assert_eq!(decode_ack(&accepted, "r-2"), Err(ProtocolError::InvalidFrame));
-        let overflow =
-            encode_ack("r-1", SubscribeOutcome::Failure(ErrorCode::SubscriptionOverflow)).unwrap();
+        assert_eq!(
+            decode_ack(&accepted, "r-2"),
+            Err(ProtocolError::InvalidFrame)
+        );
+        let overflow = encode_ack(
+            "r-1",
+            SubscribeOutcome::Failure(ErrorCode::SubscriptionOverflow),
+        )
+        .unwrap();
         assert_eq!(
             decode_ack(&overflow, "r-1"),
             Ok(SubscribeOutcome::Failure(ErrorCode::SubscriptionOverflow))
@@ -208,7 +209,10 @@ mod tests {
             r#"{"v":1,"kind":"response","request_id":"r","ok":true,"result":{"subscription_id":"s","subscription_id":"t"}}"#,
             r#"{"v":1,"kind":"response","request_id":"r","ok":true,"result":{"state":"running"}}"#,
         ] {
-            assert_eq!(decode_ack(payload.as_bytes(), "r"), Err(ProtocolError::InvalidFrame));
+            assert_eq!(
+                decode_ack(payload.as_bytes(), "r"),
+                Err(ProtocolError::InvalidFrame)
+            );
         }
     }
 
@@ -240,10 +244,16 @@ mod tests {
             r#"{"v":1,"kind":"event","subscription_id":"s","event_id":"e","type":"message","data":{"text":"a"}}"#,
             r#"{"v":1,"kind":"event","subscription_id":"s","event_id":"e","type":"fixture.message","data":{"text":"a","path":"b"}}"#,
         ] {
-            assert_eq!(decode_event(payload.as_bytes(), "s"), Err(ProtocolError::InvalidFrame));
+            assert_eq!(
+                decode_event(payload.as_bytes(), "s"),
+                Err(ProtocolError::InvalidFrame)
+            );
         }
         let payload = br#"{"v":2,"kind":"event","subscription_id":"s","event_id":"e","type":"fixture.message","data":{"text":"a"}}"#;
-        assert_eq!(decode_event(payload, "s"), Err(ProtocolError::UnsupportedVersion));
+        assert_eq!(
+            decode_event(payload, "s"),
+            Err(ProtocolError::UnsupportedVersion)
+        );
         assert!(decode_event(b"\xff", "s").is_err());
     }
 }
