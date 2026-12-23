@@ -304,6 +304,30 @@ mod tests {
     }
 
     #[test]
+    fn ownership_released_even_with_duplicate_descriptor() {
+        let name = namespace("duplicate-fd");
+        let instance = Instance::acquire(&name).unwrap();
+        // Like a descriptor inherited across fork before exec, this duplicate
+        // shares the same open file description, including its flock.
+        let duplicate = instance._lock.try_clone().unwrap();
+        assert_eq!(
+            Instance::acquire(&name).err().unwrap().kind(),
+            io::ErrorKind::AddrInUse
+        );
+        drop(instance);
+        assert!(!endpoint(&name).exists());
+        let recovered = Instance::acquire(&name).expect("ownership must be explicitly released");
+        // Closing the old duplicate must not release the new instance's lock.
+        drop(duplicate);
+        assert_eq!(
+            Instance::acquire(&name).err().unwrap().kind(),
+            io::ErrorKind::AddrInUse
+        );
+        drop(recovered);
+        assert!(!endpoint(&name).exists());
+    }
+
+    #[test]
     fn unexpected_path_types_are_not_removed() {
         let name = namespace("malicious");
         let path = endpoint(&name);
