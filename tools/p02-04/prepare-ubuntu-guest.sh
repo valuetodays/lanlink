@@ -49,9 +49,7 @@ runcmd:
 EOF
 genisoimage -quiet -output "$out/seed.iso" -volid cidata -joliet -rock user-data meta-data network-config
 # Verify the actual ISO filesystem, not just the input YAML files.
-isoinfo -d -i "$out/seed.iso" | grep -Eiq '^Volume id: cidata[[:space:]]* guest.vhdx seed.iso > SHA256SUMS
-echo "[PASS] bounded dynamic VHDX and offline NoCloud seed prepared"
-
+isoinfo -d -i "$out/seed.iso" | grep -Eiq '^Volume id: cidata[[:space:]]*$'
 isoinfo -R -i "$out/seed.iso" -f | sort > entries
 printf '/meta-data\n/network-config\n/user-data\n' | diff - entries
 for file in meta-data network-config user-data; do
