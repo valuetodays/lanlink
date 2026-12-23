@@ -6,6 +6,7 @@ pub mod ipmsg_discovery;
 pub mod logging;
 pub mod peer_table;
 pub mod subscriptions;
+pub mod udp_transport;
 
 /// Product command name shared by applications.
 pub const PRODUCT_NAME: &str = "lanlink";
