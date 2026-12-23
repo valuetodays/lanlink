@@ -10,6 +10,7 @@ use std::time::Instant;
 
 mod lifecycle;
 mod start;
+mod subscription;
 
 const HELP: &str = "\
 Usage: lanlink [COMMAND]
@@ -21,6 +22,9 @@ Commands:
   start, /start [--json]        Start the local daemon
   status, /status [--json]      Query the local daemon
   stop, /stop [--json]          Stop the local daemon
+  listen, /listen [--jsonl]     Listen for new local events
+  receive, /receive [--timeout SECONDS] [--json]  Receive one new event
+  /receive /timeout:SECONDS     Windows-style timeout
 
 Network communication is not implemented yet.
 ";
@@ -31,9 +35,13 @@ enum Command {
     Version,
     BuildInfo,
     Lifecycle(lifecycle::Action, bool),
+    Subscription(subscription::Options),
 }
 
 fn parse(args: &[OsString]) -> Option<Command> {
+    if let Some(options) = subscription::parse(args) {
+        return Some(Command::Subscription(options));
+    }
     match args {
         [] => Some(Command::Help),
         [arg] => match arg.to_str() {
@@ -75,6 +83,7 @@ fn run(args: &[OsString], out: &mut impl Write, err: &mut impl Write) -> io::Res
             Ok(0)
         }
         Some(Command::Lifecycle(action, json)) => lifecycle::run(action, json, out, err),
+        Some(Command::Subscription(options)) => subscription::run(options, out, err),
         None => {
             // Do not echo user input: arguments may contain private messages or paths.
             writeln!(

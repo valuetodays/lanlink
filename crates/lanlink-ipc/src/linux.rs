@@ -8,6 +8,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{FileTypeExt, MetadataExt};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -165,6 +166,43 @@ fn connect_endpoint(directory: &Path, uid: u32, deadline: Instant) -> io::Result
                 pause(deadline);
             }
             Err(error) => return Err(error),
+        }
+    }
+}
+
+pub(crate) type Connection = UnixStream;
+
+pub(crate) fn subscription_connect(deadline: Instant) -> Result<Connection, ErrorCode> {
+    let uid = effective_uid();
+    let directory = runtime_path(uid).map_err(connect_error)?;
+    connect_endpoint(&directory, uid, deadline).map_err(connect_error)
+}
+
+pub(crate) fn subscription_transfer(
+    stream: &mut Connection,
+    buffer: &mut [u8],
+    write: bool,
+    stop: &AtomicBool,
+    deadline: Option<Instant>,
+) -> io::Result<usize> {
+    loop {
+        if stop.load(Ordering::Relaxed) {
+            return Err(io::ErrorKind::Interrupted.into());
+        }
+        if deadline.is_some_and(|end| Instant::now() >= end) {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        let result = if write {
+            stream.write(buffer)
+        } else {
+            stream.read(buffer)
+        };
+        match result {
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                pause(deadline.unwrap_or_else(|| Instant::now() + Duration::from_millis(5)));
+            }
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            other => return other,
         }
     }
 }

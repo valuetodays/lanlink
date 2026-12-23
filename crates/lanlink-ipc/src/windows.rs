@@ -274,10 +274,20 @@ fn transfer(
     stop: &AtomicBool,
     deadline: Instant,
 ) -> io::Result<usize> {
+    transfer_until(handle, buffer, write, stop, Some(deadline))
+}
+
+fn transfer_until(
+    handle: &OwnedHandle,
+    buffer: &mut [u8],
+    write: bool,
+    stop: &AtomicBool,
+    deadline: Option<Instant>,
+) -> io::Result<usize> {
     if stop.load(Ordering::Relaxed) {
         return Err(io::Error::from(io::ErrorKind::Interrupted));
     }
-    if Instant::now() >= deadline {
+    if deadline.is_some_and(|end| Instant::now() >= end) {
         return Err(io::Error::from(io::ErrorKind::TimedOut));
     }
     let count = u32::try_from(buffer.len()).map_err(io::Error::other)?;
@@ -317,7 +327,7 @@ fn transfer(
         if stop.load(Ordering::Relaxed) {
             return Err(io::Error::from(io::ErrorKind::Interrupted));
         }
-        if Instant::now() >= deadline {
+        if deadline.is_some_and(|end| Instant::now() >= end) {
             return Err(io::Error::from(io::ErrorKind::TimedOut));
         }
         thread::sleep(Duration::from_millis(5));
@@ -657,6 +667,29 @@ fn connect_error(error: io::Error) -> ErrorCode {
         io::ErrorKind::TimedOut => ErrorCode::Timeout,
         _ => ErrorCode::Internal,
     }
+}
+
+pub(crate) type Connection = OwnedHandle;
+
+pub(crate) fn subscription_connect(deadline: Instant) -> Result<Connection, ErrorCode> {
+    let sid = current_sid().map_err(|_| ErrorCode::AccessDenied)?;
+    connect_endpoint(&pipe_name("v1", &sid), &sid, deadline).map_err(connect_error)
+}
+
+pub(crate) fn subscription_transfer(
+    handle: &mut Connection,
+    buffer: &mut [u8],
+    write: bool,
+    stop: &AtomicBool,
+    deadline: Option<Instant>,
+) -> io::Result<usize> {
+    transfer_until(handle, buffer, write, stop, deadline).map_err(|error| {
+        match error.raw_os_error() {
+            Some(109 | 232 | 233) => io::ErrorKind::BrokenPipe.into(),
+            Some(234) => io::ErrorKind::InvalidData.into(),
+            _ => error,
+        }
+    })
 }
 
 fn exchange_client(

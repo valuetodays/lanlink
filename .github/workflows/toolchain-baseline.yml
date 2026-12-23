@@ -285,3 +285,8 @@ jobs:
         timeout-minutes: 2
         shell: bash
         run: python tools/p01-04/verify-windows-subscriptions.py
+
+      - name: P01.04C actual CLI subscriptions
+        timeout-minutes: 2
+        shell: bash
+        run: python tools/p01-04/verify-cli-subscriptions.py

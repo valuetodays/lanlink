@@ -1,6 +1,6 @@
 # 20 · P01.04 合成事件、订阅与接收
 
-状态：A Core 已通过双平台 CI；B1/B2 Linux/Windows 订阅输送已通过实际进程 CI；C 待实施；P01.03 已通过双平台 CI。基线 main `39776c999c5cd1fa38ccd174991f77587eeec45c` [CI #81](https://github.com/valuetodays/lanlink/actions/runs/51107694950)。
+状态：A Core 已通过双平台 CI；B1/B2 Linux/Windows 订阅输送已通过实际进程 CI；C 已通过双平台 CI；P01.03 已通过双平台 CI。基线 main `39776c999c5cd1fa38ccd174991f77587eeec45c` [CI #81](https://github.com/valuetodays/lanlink/actions/runs/51107694950)。
 
 ## 增量顺序
 
@@ -9,14 +9,14 @@
 | P01.04A（CI verified） | Core v1 订阅 ACK、合成事件 codec 与有界 fan-out | 正常、非法帧、独立 FIFO、订阅上限、字节/数量上限、溢出隔离、取消回收单测 |
 | P01.04B1（Linux CI verified） | Linux Daemon 多连接/订阅输送及取消 | 原生 IPC、控制连接可用、慢/断连、停止收敛 |
 | P01.04B2（Windows CI verified） | Windows Daemon 对等能力 | 同一权限策略、首实例所有权、多实例、取消及真实进程回归 |
-| P01.04C | IPC client + CLI listen/receive | 双语法、JSONL/JSON、等待超时、Ctrl+C、独立订阅及日志隔离 |
+| P01.04C（CI verified） | IPC client + CLI listen/receive | 双语法、JSONL/JSON、等待超时、Ctrl+C、独立订阅及日志隔离 |
 
 A 不改变实际 Daemon/CLI 行为，仍不公开 listen/receive。B 具体拆分以代码验证调整；不引入新运行时或第三方依赖。P01.05 仍保留综合并发/权限、分发；P01.06 实机验收。
 
 ## 事件语义及协议
 
 - 复用 [本机 IPC v1](17-local-ipc-contract.md) 4 字节大端长度前缀、65536 payload 上限、严格版本与对象规则，不改变 status/stop。
-- 连接完成 OS 身份校验后发送一个 `subscribe` 请求，params 为空对象。服务端注册订阅，先写 ACK，再写事件。订阅的起始点为服务端注册时；ACK 之前已入该订阅队列的新事件在 ACK 后可见，不发送历史。未来 listen/receive 使用同一 subscribe，receive 在第一个事件后退出、等待超时由 client 实施。CLI 具体选项/输出在 C 实施并测试，尚不可运行。
+- 连接完成 OS 身份校验后发送一个 `subscribe` 请求，params 为空对象。服务端注册订阅，先写 ACK，再写事件。订阅的起始点为服务端注册时；ACK 之前已入该订阅队列的新事件在 ACK 后可见，不发送历史。未来 listen/receive 使用同一 subscribe，receive 在第一个事件后退出、等待超时由 client 实施。CLI 具体选项/输出见末尾 C 实现。
 - 各订阅广播同一个事件的 event_id，subscription_id 每个订阅独立，单订阅 FIFO；ID 为 daemon 实例内单调编号（s-1、e-1），不承诺跨重启唯一、持久化、离线补发、游标、网络 ACK 或 exactly-once。P01 不提供 inbox；真实消息、持久化、重连补发留后续产品阶段。
 - 仅支持合成 `fixture.message` 类型，data.text UTF-8 最多 8192 字节（不是字符数，允许 JSON 转义；最坏扩展仍小于帧上限）；后续产品事件用显式 schema，不接收任意 JSON 对象。只使用合成数据；不默认将 event 正文写入日志。
 - 成功 ACK 与生命周期 result 区分；失败沿用固定 error.code。已 ACK 的订阅发生溢出时使用同一 request_id 的失败 response 作为终止帧（不允许第二次成功 ACK），然后关闭；若终止帧无法有界送达则明确断连，不能静默漏掉事件继续订阅。B/C 实现输送/处理；A 只返回队列终态。无法解码、未知版本、关联 ID 不匹配均拒绝。
@@ -94,3 +94,46 @@ CI #82 因 rustfmt 差异失败，修正格式后 #83 两平台通过；不跳�
 | 两平台日志、工作区格式/Clippy/locked build/test、P00/P01.01–.03 进程及产物门禁 | PASS |
 
 耗时为整套专项，不是吞吐/延迟指标；Windows 只观察到 disconnect，不推断实际触发原因为 overflow 或写超时，队列稳定错误码由 Core 单测覆盖。未验证真实目标机、不同 Windows 账户或远端负例、硬实时取消/压力资源上限、正式订阅 client、CLI listen/receive 或真实 LAN。最终文档 head 和独立 main CI 见 PR #26 验收评论。下一步 P01.04C。
+
+
+## C 正式订阅客户端与 CLI（CI verified）
+
+- 在 lanlink-ipc 中复用现有连接认证及 v1 codec，专用连接一次 subscribe、严格关联 ACK / event / terminal response。不会自动启动、重连、补发或发送 stop。
+- `lanlink /listen` / `lanlink listen` 持续等待；`--jsonl`、`--json` 或 `/json` 每事件输出一个紧凑 JSON 对象及换行，无 ACK 或日志混入 stdout。
+- `lanlink /receive /timeout:30` / `lanlink receive --timeout 30`：默认 30 秒，允许 1–86400 整数秒，等待从订阅 ACK 后开始；返回首个新事件后关闭连接。可附 `--json` 或 `/json`。默认文本每行一事件，控制字符按 Rust escape_debug 转义。无历史。
+- 建连 3s、ACK 交换 5s；listen 空闲等待不限时，收到首字节后整帧 5s 绝对期限，receive 同时受剩余等待预算约束。只保留一帧，不设额外无界缓存。关闭连接由 daemon 回收订阅。
+- 退出码沿用 P01.03：0 成功接收（receive），2 参数错误，5 TIMEOUT，11 SUBSCRIPTION_OVERFLOW；新增 12 DISCONNECTED（EOF/连接中断）、130 CANCELLED（Ctrl+C），不改变 IPC wire error 集合。错误输出 stderr；机器格式使用固定 JSON error，复用文件日志记录命令结果/耗时，不记录正文。
+- CLI 专用 Ctrl+C handler 只设置原子标记；Linux 非阻塞读写、Windows overlapped 取消并等待完成；不终止 daemon。建连仍受 3s 期限约束。若 stdout 消费者阻塞，CLI 写入本身可能等待；不宣称任意 stdout 下有硬实时取消。
+- 验证：严格格式/Clippy、工作区单元及集成、双平台 Release 真实进程 gate（tools/p01-04/verify-cli-subscriptions.py），覆盖参数、空闲超时、断连、并行 fan-out、格式、Ctrl+C、容量恢复及日志隐私；终止帧关联及 overflow 退出码另有单测，服务端慢消费者测试继续保留。目标机验收及进一步权限/并发在 P01.05/.06；不提前实现真实 LAN 或 GUI。
+
+
+### C 验收证据（2026-12-23）
+
+[PR #27](https://github.com/valuetodays/lanlink/pull/27)，代码 head `906ce497d5efe892c1cfb00b82bac26441265724`，[CI #95](https://github.com/valuetodays/lanlink/actions/runs/51236224848) Windows Server 2022 x64、Ubuntu 22.04 x64 两个必需 job success（Rust 1.100.1）。
+
+| 验证 | Ubuntu | Windows |
+| --- | --- | --- |
+| rustfmt、严格 Clippy、locked check/build/test、历史 P00/P01 回归 | PASS | PASS |
+| CLI 订阅解析、输出与终止码单测；IPC codec 关联、断连及取消单测 | PASS | PASS |
+| Release CLI + Daemon 实际进程 gate | PASS（4.495s） | PASS（4.031s） |
+
+实际进程 gate 输出（UTC）：
+
+```text
+Windows
+2026-12-23T03:19:36.6868098Z [START] 2026-12-23T03:19:36.672647+00:00
+2026-12-23T03:19:40.7112530Z [PASS] no daemon, invalid arguments, idle timeout, disconnect
+2026-12-23T03:19:40.7112938Z [PASS] concurrent CLI fan-out, JSON/JSONL/text, Ctrl+C, capacity recovery
+2026-12-23T03:19:40.7113234Z [PASS] file logs and body privacy
+2026-12-23T03:19:40.7113483Z [END] 2026-12-23T03:19:40.705640+00:00 elapsed=4.031s exit=0
+Ubuntu
+2026-12-23T03:18:57.8006799Z [START] 2026-12-23T03:18:57.800554+00:00
+2026-12-23T03:19:02.2955850Z [PASS] no daemon, invalid arguments, idle timeout, disconnect
+2026-12-23T03:19:02.2956941Z [PASS] concurrent CLI fan-out, JSON/JSONL/text, Ctrl+C, capacity recovery
+2026-12-23T03:19:02.2957595Z [PASS] file logs and body privacy
+2026-12-23T03:19:02.2958125Z [END] 2026-12-23T03:19:02.295431+00:00 elapsed=4.495s exit=0
+```
+
+CI #93 rustfmt 模块顺序失败，修正后 #94 Ubuntu 全绿但 Windows 私有控制台 Ctrl+C 空闲监听超时。CLI 显式清除继承的忽略 Ctrl+C 属性（[SetConsoleCtrlHandler](https://learn.microsoft.com/en-us/windows/console/setconsolectrlhandler)），保留真正的 CTRL_C_EVENT 测试，#95 双平台通过；没有降级为 kill 测试或跳过失败。测试耗时为 suite 耗时，不代表事件传输性能。溢出终止在客户端单测和既有真实 daemon 慢消费者 gate 有证据，未强制真实 CLI 产生 overflow。接收等待期间可取消，stdout 阻塞下的硬实时取消不作保证。当前仍是本机合成事件，不代表真实 LAN、用户机验收或综合权限压力通过。
+
+下一步 P01.05 综合并发、权限、异常恢复、CLI/Daemon 双 binary 产物追溯及下载验证；P01.06 用户集中 Windows/Linux 实机验收；P02 才进入真实局域网发现。最终 PR head 及独立 main CI 在 PR #27 验收评论记录。
