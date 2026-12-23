@@ -67,7 +67,9 @@ fn decimal(field: &[u8], max_digits: usize) -> Option<u64> {
         if !digit.is_ascii_digit() {
             return None;
         }
-        number.checked_mul(10)?.checked_add(u64::from(*digit - b'0'))
+        number
+            .checked_mul(10)?
+            .checked_add(u64::from(*digit - b'0'))
     })
 }
 
