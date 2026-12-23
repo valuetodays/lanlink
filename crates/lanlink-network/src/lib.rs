@@ -1,9 +1,11 @@
 //! Native IPv4 snapshot and loopback-only packet metadata transport.
-//! No production LAN selection or broadcast in this increment.
+//! Native authorization scope checks; no production LAN socket or broadcast.
 #![deny(unsafe_op_in_unsafe_fn)]
 
 use lanlink_core::discovery_policy::{InterfaceAddress, MAX_SNAPSHOT_ADDRESSES};
 use std::io;
+
+pub mod authorization;
 
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 mod linux;
@@ -17,6 +19,7 @@ pub mod windows_udp;
 /// Native identity bytes are opaque, sensitive and not a durable hardware ID.
 /// Keep all IPv4 rows (including down and loopback) for local-address filtering.
 /// Do not log these values.
+#[derive(PartialEq, Eq)]
 pub struct AdapterAddress {
     pub interface: InterfaceAddress,
     pub adapter_id: Vec<u8>,
