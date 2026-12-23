@@ -257,7 +257,10 @@ fn query<T>(
     let mut rows = Vec::new();
     for _ in 0..MAX_DATAGRAMS {
         if start.elapsed() >= Duration::from_secs(2) {
-            return Err(io::Error::new(io::ErrorKind::TimedOut, "rtnetlink deadline"));
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "rtnetlink deadline",
+            ));
         }
         let mut sender = SockAddrNl::kernel();
         let mut sender_len = 12u32;
@@ -276,7 +279,10 @@ fn query<T>(
             return Err(io::Error::last_os_error());
         }
         if start.elapsed() >= Duration::from_secs(2) {
-            return Err(io::Error::new(io::ErrorKind::TimedOut, "rtnetlink deadline"));
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "rtnetlink deadline",
+            ));
         }
         if received == 0
             || received as usize > buffer.len()
@@ -425,14 +431,17 @@ fn decode_route(body: &[u8]) -> io::Result<RouteObservation> {
     let mut gateway = None;
     let mut complex_nexthop = false;
     for (kind, value) in attributes(&body[12..])? {
+        // Attribute flag bits may be set on nested encapsulation values.
+        if matches!(kind & 0x3fff, 9 | 18 | 19 | 21 | 22 | 30) {
+            complex_nexthop = true;
+            continue;
+        }
         match kind {
             1 => unique(&mut destination, ip(value)?)?,
             2 => unique(&mut source, ip(value)?)?,
             4 => unique(&mut index, exact_word(value)?)?,
             5 => unique(&mut gateway, ip(value)?)?,
             7 => unique(&mut preferred_source, ip(value)?)?,
-            // Multipath, VIA, NEWDST, encapsulation and nexthop object.
-            9 | 18 | 19 | 21 | 22 | 30 => complex_nexthop = true,
             _ => {}
         }
     }
@@ -457,11 +466,7 @@ fn decode_route(body: &[u8]) -> io::Result<RouteObservation> {
 /// Read the kernel's route for an explicit source, destination and output index.
 /// No UDP packet is sent, and no routing entry is modified. This lookup does
 /// not include every socket option or flow selector used by future transport.
-pub fn route(
-    source: Ipv4Addr,
-    destination: Ipv4Addr,
-    index: u32,
-) -> io::Result<RouteObservation> {
+pub fn route(source: Ipv4Addr, destination: Ipv4Addr, index: u32) -> io::Result<RouteObservation> {
     if index == 0 || source.is_unspecified() || destination.is_unspecified() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -553,6 +558,7 @@ mod tests {
         assert!(row.gateway.is_none() && !row.complex_nexthop);
         attribute(&mut body, 5, &[192, 0, 2, 1]);
         attribute(&mut body, 30, &5u32.to_ne_bytes());
+        attribute(&mut body, 0x8000 | 22, &[]);
         let row = decode_route(&body).unwrap();
         assert_eq!(row.gateway, Some(Ipv4Addr::new(192, 0, 2, 1)));
         assert!(row.complex_nexthop);
