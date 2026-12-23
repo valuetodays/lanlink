@@ -342,3 +342,20 @@ Hyper-V 同时在原 180 秒/4MiB 界限内对 EOF/pipe IO 断连尝试重连（
 假设：无 NIC 的 Ubuntu 在 boot 过程中等待网络或其他服务，且 cloud-init 最终运行时标记受阶段依赖约束。参考 [systemd-networkd-wait-online 默认 120 秒](https://www.freedesktop.org/software/systemd/man/256/systemd-networkd-wait-online.service.html)。该文档仅说明机制，尚未证明本镜像具体延迟。
 
 第一轮仅增加宿主观测，不修改 guest、镜像、seed、启动参数、超时、原有完整 nonce 验收或清理。两个探针共享固定 JSON stage 正则白名单（kernel/systemd、network-online、wait-online 开始/完成/失败/超时、cloud-init local/network/config/final）；去除 ANSI CSI 后记录各标签首次被宿主观测的单调毫秒数与未观测标签，不打印原始串口、内容或身份，不将观察时间视为来宾精确时间。QEMU 轮询/Hyper-V 管道读取及分段有观测误差。合成单测覆盖 ANSI、重复事件和非白名单文本。待实际 CI 获取时间线，若没有足够证据继续细化诊断，不盲目增大超时。仅针对明确证实的等待因素进行隔离实验修复；同一修复 head 多轮独立实验及必需双平台 CI 成功后方可合并，再核对 main。不可把离线实验修复应用于实际网络测试或产品生产配置。
+
+**第一轮实际诊断**：[PR #52](https://github.com/valuetodays/lanlink/pull/52) head `1b4874a7cbfce4db83324c9e9b174f22016eb94f`，[必需 CI #177](https://github.com/valuetodays/lanlink/actions/runs/51465063111) 两端 success；[实验 #20](https://github.com/valuetodays/lanlink/actions/runs/51465063079) prepare success、Hyper-V failure、QEMU success。两端新增观察器自测通过。实测宿主首次观测（秒）：
+
+| 阶段 | Hyper-V | QEMU |
+| --- | ---: | ---: |
+| kernel | 0.899 | 3.002 |
+| cloud-init local 完成 | 31.460 | 52.882 |
+| wait-online 失败 | 151.917 | 173.826 |
+| local 完成至 wait-online 失败间隔 | 120.457 | 120.944 |
+| cloud-init network 开始 | 151.984 | 173.826 |
+| cloud-init network 完成 | 153.793 | 182.505 |
+| cloud-init config 开始 | 156.448 | 182.505 |
+| runtime marker | 未观测，180s timeout | 232.867 |
+
+两种虚拟硬件均在 local 完成后约 120 秒观察到 wait-online 失败，再进入 cloud-init network，和 systemd 默认等待时长相符；具体 wait-online 启动行未被观察器捕获，间隔不是精确服务执行时长，但独立双端一致证据支持其为主要瓶颈。QEMU 仍通过而 Hyper-V 未通过，不能仅凭一次绿灯判定稳定。
+
+**第二轮针对性修复（待验证）**：只对明确无 NIC 的一次性离线 guest，先保留 Canonical 原始签名检查、QCOW2/VHDX 逻辑一致及内核存储门禁，再从已验证 VHDX 派生单独实验盘。新增 `derive-offline-guest.py`：使用既有 GPT/分区界限定位唯一 ext root，验证 vendor unit 存在、拒绝覆盖既有 override；仅用 debugfs 在目标 root 创建 `/etc/systemd/system/systemd-networkd-wait-online.service -> /dev/null`，核对 symlink 类型和目的、e2fsck 只读检查、写回精确分区并比较派生 raw/VHDX 逻辑数据、大小界限和原 VHDX SHA256 不变；不 mount、不执行 guest 文件、不修改宿主服务或网络。合成 ext4 fixture 验证 mask、vendor unit 不变与已有 override 拒绝。该 mask 的语义见 [systemd.unit](https://www.freedesktop.org/software/systemd/man/latest/systemd.unit)。派生与原始摘要明确区分；artifact 名包含 offline-no-nic，禁止用于未来带 NIC 的 LAN 实验。其余 guest 配置、NoCloud seed、完整 nonce runtime marker（Ubuntu 24.04/Linux/仅 lo）及 180s/240s 预算不变。后续要求两端实际 marker、清理、无 NIC 与时间线对比，至少连续两轮精确同一修复 head 实验通过，必需双平台 CI 通过才合并，再确认 main 实验和必需 CI。当前尚未验收。
