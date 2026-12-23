@@ -128,3 +128,13 @@
 [PR #36](https://github.com/valuetodays/lanlink/pull/36) 精确 head `9c8f1bdbe323b1c6e6418d1132c10f96bfcb4eec`，[PR CI #120](https://github.com/valuetodays/lanlink/actions/runs/51279187845) 双平台最终 success（Ubuntu 重试）；squash main `64f465aedea7058f4bf376bd1b7948e6c5c86cbf`，[main CI #121](https://github.com/valuetodays/lanlink/actions/runs/51280053326) 首次双平台 success，[最终验收](https://github.com/valuetodays/lanlink/pull/36#issuecomment-7984527787)。两平台各 1 原生模块单测 + 1 真实 loopback 枚举集成测试通过。未验证网卡隔离、广播、真实 LAN 或飞秋。
 
 CI #120 首次 Ubuntu 的旧 IPC 权限测试偶发失败，独立登记 [Issue #37](https://github.com/valuetodays/lanlink/issues/37)。[PR #38](https://github.com/valuetodays/lanlink/pull/38) 处理 Linux ownership lock 的 RAII 释放，见 [生命周期文档](18-daemon-lifecycle.md)。在此 PR 双平台及 main CI 通过后恢复 P02.04B2；不将修复 IPC 视为网络功能进展。
+
+### 8.7 P02.04B2 拆分与 B2a Linux 原生 Socket metadata
+
+Issue #37 已通过 [PR #38](https://github.com/valuetodays/lanlink/pull/38)，main `e77c9bd1bced0563b6d72c17ed331c8e7a59043c` [CI #124](https://github.com/valuetodays/lanlink/actions/runs/51282410798) 两端 success，[最终验收](https://github.com/valuetodays/lanlink/pull/38#issuecomment-7984898664)。恢复 P02.04B2，拆为 B2a Linux 原生 metadata 收发、B2b Windows 原生 metadata 收发、B2c 生产授权接口约束/拓扑刷新和受控验证。B2a/B2b 仅 loopback 验证 OS 原语，不自动选择网卡，不允许 LAN 或广播；不将其宣称为真实 LAN 隔离。B2c 需单独审查 Linux 地址状态、出口选择/路由、Windows 适配条件及授权失效处理。
+
+B2a 新增 `lanlink-network::linux_udp::LinuxLoopbackUdp`（Linux x64 glibc），std UdpSocket 持有 FD（RAII），非阻塞，限定 127.0.0.1，明确给出实际 loopback index；允许端口 0、禁止 wildcard、广播和地址越界，无端口复用。绑定时校验快照唯一、up、非广播能力，发送前重新查 identity/index/address，失败拒绝；目前不证明完整 Linux 地址状态或动态路由安全。使用 `setsockopt(IP_PKTINFO)`、`recvmsg`、`sendmsg`，最小 FFI，无依赖；固定 glibc x64 msghdr/iovec/control 对齐及编译期布局断言。`recvmsg` 的 ipi_ifindex 为实际入站接口，ipi_addr 为 IP 头目的地址，不使用 ipi_spec_dst 代替目的（后者可不同）；结合 OS 实际 bind 端口构造 Ingress。检查 sockaddr、单一完整 cmsg 类型/长度/index，缺失/截断/错误范围拒绝，不以来源 IP 猜网卡；完整大小 buffer，超协议上限不交付前缀。每次非阻塞收发最多一个 datagram，无重试；发送控制信息指定 ifindex 及本地源地址，不调用普通 send_to 作为回退。只对 loopback 有证据，Linux 路由表选路语义、多地址接口及定向广播仍需 B2c 实测/约束，不能因成功 sendmsg 就声明出站 LAN 隔离。
+
+验证：1 个合成 control header/flags/目的地址/接口/源端口负例单测，3 个真实集成测试（双向原生 sendmsg/recvmsg、空/最大 datagram 边界与实际 metadata、无数据、越界/广播/未选 index/超限发送拒绝、重复绑定与释放、超限接收丢弃后仍可接收）。只在本机 127.0.0.1 的 OS 分配端口测试，不动系统路由/网卡、防火墙或权限；有界等待 2s；按精确 PR head 双平台 workspace fmt、严格 Clippy/test/check、Release 和既有 P01 真实进程验证，main 独立 CI 通过后才标记 B2a 完成。Windows 本次只运行既有全套回归，不声称 Windows pktinfo 实现。P02.04 整体仍 in-progress。
+
+依据：[IP_PKTINFO](https://man7.org/linux/man-pages/man2/IP_PKTINFO.2const.html)、[in_pktinfo](https://man7.org/linux/man-pages/man2/in_pktinfo.2type.html)、[recvmsg](https://man7.org/linux/man-pages/man2/recvmsg.2.html)、[cmsg](https://man7.org/linux/man-pages/man3/cmsg.3.html)。此会话直接通过 GitHub 提交、未在本机执行 Rust；证据使用 GitHub Actions。
