@@ -241,3 +241,21 @@ D 分为 d1 调度会话与 d2 隔离验证。d1 新增同步 caller-driven Disc
 每次 poll 先推进过期/ENTRY（30s，晚到不补发），再最多 32 次 native receive；坏 metadata 未撤销时继续，scope 丢弃或无数据均结束本轮，下一轮再处理；Core 丢弃 malformed／duplicate／未授权内容并限制 ANSENTRY。预算限制调用次数而非真实耗时；同步系统查询仍可能阻塞，尚不具备 Daemon 的取消时限。返回本轮 peer changes，peers() 为当前有界、未认证观察；任何 terminal error（包括 native 撤销、发送错误、时钟回退、序列耗尽）立即 revoke/关闭并丢弃整张表，不发 EXIT，丢弃部分 changes；调用方必须清除旧缓存。显式 stop 尝试一次 EXIT 后关闭（无论结果），abort/Drop 只关闭不发送；无自动恢复。无额外日志（不记录身份、IP 或报文），产品日志/稳定 IPC 错误及取消由后续集成定义。
 
 验证计划：6 个会话单测（合成 transport：ENTRY/ANSENTRY/重复/过期/EXIT、32 次预算/坏 metadata、接收异常、发送异常/时间回退/stop 失败、abort/序列耗尽、无效构造）及 1 个公开 API 实际 native loopback selection 拒绝集成测试；两平台既有真实 Socket/CLI IPC/Daemon 测试回归。未本地运行 Rust，不发送 LAN 广播、不修改 runner 网卡/路由/防火墙、不启用 Daemon/CLI LAN 入口。d2 需独立隔离环境证明真实单接口正向发现、跨接口负例、撤销和端口释放；真实 Windows 10 验收仍延期。保持 P02.04 in-progress，能力矩阵不升级。
+
+
+### 8.16 P02.04B2c3d1 验收与 B2c3d2a Linux 虚拟链路隔离验证
+
+[PR #47](https://github.com/valuetodays/lanlink/pull/47) 精确 head `2607b9defd4f19de54e177def605cdd421263a77`，[PR CI #149](https://github.com/valuetodays/lanlink/actions/runs/51314121825) 双端 success；squash main `81f9e8f663334026b195dc95bbd5a207cc4f7b8d`，[独立 main CI #150](https://github.com/valuetodays/lanlink/actions/runs/51314717914) 双端 success，每端 6 个新增会话单测 + 1 个实际原生 loopback 拒绝用例通过，[最终验收](https://github.com/valuetodays/lanlink/pull/47#issuecomment-7989930649)。
+
+d2 分 Linux d2a、Windows d2b。d2a 假设：在隔离的 Linux 内核虚拟链路上，正式单接口 DiscoverySession 应真实发出定向 ENTRY/EXIT、观察合法 peer 并发送 ANSENTRY，不应接受第二条链路的报文或向它发送；拓扑变化须清空观察、关闭端口、禁止隐式恢复。不同于合成 transport 或 loopback；不等同物理设备、Windows 或飞秋互通。
+
+测试拓扑：新建 user + network namespace，无默认路由、仅 loopback 与两对 veth；每对对端在各自独立 netns（进程生命周期管理），仅使用文档专用合成地址 192.0.2.1/24 ↔ 192.0.2.2/24、198.51.100.1/24 ↔ 198.51.100.2/24。选前者，拒后者；UDP/2425 只在隔离 namespace，固定端口不影响宿主。Rust example 调用正式 DiscoverySession，worker 通过 stdin/stdout 握手，Python stdlib UDP 对端校验实际 IP、端口与 envelope；第二链路 AF_PACKET 仅匹配合成刺激，不保存帧。观察到负例刺激后检验设备表及未授权对端在有限观察窗口无收到报文。stop 验证 EXIT 与原进程仍存活时新会话重绑；新会话先发现 peer，再将 selected veth down，检查 peer 表失效；恢复 link 后旧实例仍拒绝 poll，检查无继续发包，新的显式 bind 成功。无生产代码、Daemon/CLI、真实网卡、系统防火墙修改。
+
+执行（Linux x64，需要 unshare、iproute2、Python 3、内核支持 user/network namespace、veth、AF_PACKET；不使用 sudo/不放宽宿主设置）：
+
+```bash
+cargo build -p lanlink-network --example isolated_discovery --locked
+python3 tools/p02-04/verify-linux-isolation.py target/debug/examples/isolated_discovery
+```
+
+必需 Ubuntu job 增加隔离验证步骤（现有 job 名、runner、权限、Ruleset 不变）；Windows 仍执行原有完整回归，不执行 Linux fixture。新 user/net namespace 初始接口/路由检查、拒绝宿主 namespace、只创建虚拟接口；各命令及等待有界、40s 总预算、私有进程组清理，不连接公网、不记录原始包；若环境不支持则失败而非跳过或回退到宿主。测试 example 不进入正式产品归档。实际执行证据以精确 PR head 与独立 main CI 为准，未本地运行。d2b 需设计 Windows 隔离拓扑；物理出站、复杂路由/NAT/竞态等仍需后续实机；P02.04 保持 in-progress，不提升产品能力矩阵。
