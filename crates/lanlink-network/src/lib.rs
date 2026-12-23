@@ -6,6 +6,7 @@ use lanlink_core::discovery_policy::{InterfaceAddress, MAX_SNAPSHOT_ADDRESSES};
 use std::io;
 
 pub mod authorization;
+mod preflight;
 
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 mod linux;

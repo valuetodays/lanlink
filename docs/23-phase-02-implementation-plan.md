@@ -189,3 +189,16 @@ B2c2b 新增 `lanlink-network::windows_route`（Windows x64 MSVC），通过 IP 
 验证：4 个合成单测（DAD/SkipAsSource/lifetime、地址身份/前缀变化及非法字段、真实前缀与 best source/next hop 分离、非法 route prefix/family/BOOLEAN/Win32 status）；2 个实际 Windows IP Helper loopback 集成测试（与 snapshot 三元组一致，DAD/有效期、错误 prefix/index；实际 route index/LUID/best source/next hop 及非法输入）。Linux 保持既有回归；不选真实 LAN 网卡、不发广播、不改网卡、路由、防火墙、Daemon/CLI/CI 矩阵，未本地执行 Rust；以精确 PR head 与独立 main 双平台 CI 为准。P02.04 仍 in-progress。
 
 依据：[GetUnicastIpAddressEntry](https://learn.microsoft.com/en-us/windows/win32/api/netioapi/nf-netioapi-getunicastipaddressentry)、[MIB_UNICASTIPADDRESS_ROW](https://learn.microsoft.com/en-us/windows/win32/api/netioapi/ns-netioapi-mib_unicastipaddress_row)、[GetBestRoute2](https://learn.microsoft.com/en-us/windows/win32/api/netioapi/nf-netioapi-getbestroute2)、[MIB_IPFORWARD_ROW2](https://learn.microsoft.com/en-us/windows/win32/api/netioapi/ns-netioapi-mib_ipforward_row2)、[IP_ADDRESS_PREFIX](https://learn.microsoft.com/en-us/windows/win32/api/netioapi/ns-netioapi-ip_address_prefix)。
+
+
+### 8.12 P02.04B2c2b 验收与 B2c3a 原生出站预检
+
+[PR #43](https://github.com/valuetodays/lanlink/pull/43) 精确 head `5fb7f5c9a536bed67ab0b2e1d2b9cbe349fcfc5e`，[PR CI #138](https://github.com/valuetodays/lanlink/actions/runs/51297922370) 双端成功；squash main `fa710e36600e083df1a0a7a7835747942d125d88`，[独立 main CI #139](https://github.com/valuetodays/lanlink/actions/runs/51298441237) 双端成功，Windows 4 新单测 + 2 实际 IP Helper loopback 集成测试均通过，[最终验收](https://github.com/valuetodays/lanlink/pull/43#issuecomment-7987386971)。
+
+B2c3 分为 a 只读预检、b Linux scoped UDP、c Windows scoped UDP、d 调度/隔离集成。a 暂不开放 LAN socket：NativeAuthorization::preflight_action 先刷新完整 snapshot 并检查显式 scope，随后查询 OS 地址/路由、再次检查地址，最后刷新完整 snapshot。任何 native 查询失败或不满足保守条件永久撤销本次授权；scope 不合法则拒绝（沿用原有策略，若 snapshot 变化也撤销）。返回 Ok 仅表示本次连续观测符合条件，不能保存为长期发送许可。无新依赖、无重试、无地址/路由/防火墙修改。
+
+- Linux：selected index 必须恰好一条 IPv4 地址状态且三元组完全匹配、preferred；ENTRY/EXIT 仅 RTN_BROADCAST，ANSENTRY 仅 RTN_UNICAST；目标/index 完全匹配，无 gateway、无复杂下一跳；RTA_SRC 与 RTA_PREFSRC 至少一个存在，所有存在的值均须等于显式源。若某内核缺少证据则拒绝，不猜测、不放宽。
+- Windows：显式 address/index/prefix/Preferred、有效 lifetime；route 返回 index/LUID 与当前地址观测一致、best source 精确匹配、IPv4 next hop=0、非 loopback、route lifetime 有效；匹配前缀覆盖目标且不宽于已选子网（可为 /32）。第二次地址查询 LUID 仍须一致。Windows 没有 Linux RTN 类型，前缀检查不证明广播出口；LUID 只在此次观测中比较，不保证跨调用身份持续性。
+- 两端均保留时序竞态：只读 route 查询不是实际 socket 出口绑定/flow lookup；不能保证物理 egress，查询间短暂变化可能未观察到，Windows 同步 API 无单次可配置 timeout。b/c 必须明确受 OS 约束的发送路径、源端口与实际 metadata、不允许失败后退回普通 send_to；d 才接入调度、撤销后清理与受控测试。若平台无法满足隔离要求，保持关闭，不以预检替代隔离。
+
+测试：每平台 2 个合成 preflight 单测（地址/路由匹配与拒绝）、1 个共用授权撤销单测、1 个实际 native snapshot 空授权集成测试；既有 native loopback 查询、元数据 Socket、Daemon/CLI 全工作区回归。合成正例仅证明判断逻辑；没有真实 LAN 正例或发送、没有修改 CI 矩阵。实际执行以 PR 和 main CI 为准，未本地运行 Rust。P02.04 / P02 整体依然 in-progress，产品能力矩阵不升级。

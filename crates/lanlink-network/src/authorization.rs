@@ -149,6 +149,24 @@ impl NativeAuthorization {
         Ok(())
     }
 
+    /// Read-only preflight for one immediate action, not a send permit.
+    /// A failed native address/route check permanently revokes this instance.
+    /// The caller still needs an OS-enforced egress constraint and must not
+    /// cache success or infer that the actual socket will use this route.
+    pub fn preflight_action(&mut self, action: DiscoveryAction) -> io::Result<()> {
+        self.check_action(action)?;
+        self.require_observation(crate::preflight::check(action))?;
+        self.refresh()
+    }
+
+    fn require_observation(&mut self, observation: io::Result<()>) -> io::Result<()> {
+        self.require_active()?;
+        if observation.is_err() {
+            self.revoke();
+        }
+        observation
+    }
+
     fn action_allowed(&self, action: DiscoveryAction) -> bool {
         if self.revoked || !self.selections.contains(&action.interface) {
             return false;
@@ -302,6 +320,20 @@ mod tests {
             assert!(guard.refresh_rows(Ok(topology())).is_err());
             assert!(!guard.action_allowed(action(DiscoveryMode::Entry, 255, DISCOVERY_PORT)));
         }
+    }
+
+    #[test]
+    fn native_observation_failure_revokes_even_if_later_evidence_is_good() {
+        let mut guard = NativeAuthorization::from_rows(topology(), &[selected()]).unwrap();
+        guard.require_observation(Ok(())).unwrap();
+        assert!(!guard.is_revoked());
+        let error = guard
+            .require_observation(Err(io::Error::other("synthetic route failure")))
+            .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::Other);
+        assert!(guard.is_revoked());
+        assert!(guard.require_observation(Ok(())).is_err());
+        assert!(guard.refresh_rows(Ok(topology())).is_err());
     }
 
     #[test]
