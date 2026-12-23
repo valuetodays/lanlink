@@ -8,6 +8,8 @@ use std::time::{Duration, Instant};
 
 mod control;
 mod platform;
+#[cfg(target_os = "linux")]
+mod session;
 
 static STOP: AtomicBool = AtomicBool::new(false);
 
