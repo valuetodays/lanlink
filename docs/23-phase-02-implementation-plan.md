@@ -202,3 +202,18 @@ B2c3 分为 a 只读预检、b Linux scoped UDP、c Windows scoped UDP、d 调�
 - 两端均保留时序竞态：只读 route 查询不是实际 socket 出口绑定/flow lookup；不能保证物理 egress，查询间短暂变化可能未观察到，Windows 同步 API 无单次可配置 timeout。b/c 必须明确受 OS 约束的发送路径、源端口与实际 metadata、不允许失败后退回普通 send_to；d 才接入调度、撤销后清理与受控测试。若平台无法满足隔离要求，保持关闭，不以预检替代隔离。
 
 测试：每平台 2 个合成 preflight 单测（地址/路由匹配与拒绝）、1 个共用授权撤销单测、1 个实际 native snapshot 空授权集成测试；既有 native loopback 查询、元数据 Socket、Daemon/CLI 全工作区回归。合成正例仅证明判断逻辑；没有真实 LAN 正例或发送、没有修改 CI 矩阵。实际执行以 PR 和 main CI 为准，未本地运行 Rust。P02.04 / P02 整体依然 in-progress，产品能力矩阵不升级。
+
+
+### 8.13 P02.04B2c3a 验收与 B2c3b Linux scoped UDP
+
+[PR #44](https://github.com/valuetodays/lanlink/pull/44) 精确 head `8c0b9cddcce16f43dd39a246441781a76b8ddf9c`，[PR CI #140](https://github.com/valuetodays/lanlink/actions/runs/51303132962) 双平台 success；squash main `7c15dfcc5edb0190ffc796537b2725f8b5525c62`，[main CI #141](https://github.com/valuetodays/lanlink/actions/runs/51303685580) 双平台 success，每平台 3 单测 + 1 native 空授权集成测试通过，[最终验收](https://github.com/valuetodays/lanlink/pull/44#issuecomment-7988201185)。
+
+B2c3b：Linux x64 新增 LinuxScopedUdp，显式单个 InterfaceSelection、NativeAuthorization（不允许 loopback 或未知/歧义网卡），构造前后预检该子网 ENTRY 路由。私有原生 socket(AF_INET, SOCK_DGRAM|SOCK_NONBLOCK|SOCK_CLOEXEC)，OwnedFd 转 UdpSocket 保证每次失败释放。在 bind 端口之前设置 SOL_SOCKET/SO_BINDTOIFINDEX（Linux x86-64 UAPI 62），getsockopt 读回必须为同一非零 index；不使用名称解析，不回退到无设备限制的 socket。IP_PKTINFO 与 SO_BROADCAST 显式设置；为接收 directed broadcast，设备绑定完成后才 wildcard bind UDP/2425，无 REUSEADDR/REUSEPORT，端口冲突直接失败。LinuxLoopbackUdp 也复用这套私有创建及数据报 FFI，保留 localhost-only、动态端口、禁止广播条件。
+
+发送：检查 action 属于本 socket selection 且完整 envelope 的 mode 匹配；每次验证 kernel 设备绑定、NativeAuthorization::preflight_action，再 sendmsg（IP_PKTINFO index 和显式 source，MSG_DONTROUTE 指定直接链路发送），源端口由上述唯一 socket 绑定决定；不允许任意 UDP/普通 send_to 回退。Linux ipi_ifindex 非零时接口 primary 地址可参与路由选择，因此前序只接受该接口唯一、preferred 地址。MSG_DONTROUTE 不等于重新验证地址或 FIB；在指定 oif 时内核可能直接按 on-link 处理，故保留预检与失败关闭。物理出口、桥/VLAN/VRF、策略及 NAT、接口 index 重用和变更竞态仍须在隔离环境确认；不能将 socket option 的成功读回等同于全部物理路径隔离。系统不支持选项、权限不足时返回 OS 错误，不自动提升权限/重新绑定/重试。
+
+接收：单次非阻塞 recvmsg，校验完整 packet/control，并保留真实 ingress index、IP 头目的地址、来源地址与端口；NativeAuthorization 根据完整快照和 Core admit 拒绝未授权/self/off-subnet/非本地或定向广播目的。坏 metadata、超长报文消耗后拒绝，不自动撤销避免远端坏包造成授权丢失；scope 拒绝不交付；native snapshot/设备绑定/实际发送或接收 IO 错误永久 revoke 并立即关闭 FD。调用者显式 revoke 也关闭；以后不得重新使用。轮询前刷新完整 snapshot，无异步调度/自动重启，后续 d 需处理多接口全局撤销、预算、日志与取消。
+
+依据：[Linux socket(7)](https://man7.org/linux/man-pages/man7/socket.7.html)、[Linux UAPI](https://github.com/torvalds/linux/blob/master/include/uapi/asm-generic/socket.h)、[kernel sock.c](https://github.com/torvalds/linux/blob/master/net/core/sock.c)、[in_pktinfo](https://man7.org/linux/man-pages/man2/in_pktinfo.2type.html)、[send(2)](https://man7.org/linux/man-pages/man2/send.2.html)、[kernel route.c](https://github.com/torvalds/linux/blob/master/net/ipv4/route.c)。
+
+验证：新增 2 个实际 kernel socket 单测，仅用 loopback index、动态端口（设备绑定/读回、无效 index 拒绝、重复绑定、MSG_DONTROUTE 实际收发及 metadata；生产构造拒绝 localhost、撤销后端口释放）；原有 1 metadata 单测与 3 实际 loopback 集成回归；不发送 LAN 报文、不选 runner 非 loopback 接口、不更改系统配置/CI 矩阵；Windows 仅回归。Linux adapter 未接入 Daemon 或 CLI；正式 LAN 正向与跨网卡隔离、固定端口多接口同绑尚未验证，后续 d/P02.07 必须测试后才开启产品通信。未在此会话本地执行 Rust，实际证据以精确 PR head 及独立 main CI 为准。
