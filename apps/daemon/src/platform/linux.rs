@@ -120,22 +120,13 @@ impl Transport for UnixStream {
 
 const MAX_CONNECTIONS: usize = 32;
 
-pub struct Instance {
-    // Close connections and listener before removing socket and releasing lock.
-    sessions: Vec<Session<UnixStream>>,
-    hub: Hub,
-    fixture_tick: Option<Instant>,
-    listener: UnixListener,
-    _socket_path: SocketPath,
-    _lock: File,
-    uid: u32,
-}
+// Only constructed after successful exclusive acquisition. Explicitly
+// unlock the open file description even if a concurrent spawn inherited a
+// descriptor until exec; closing only our descriptor would leave it locked.
+struct OwnershipLock(File);
 
-impl Instance {
-    pub fn acquire(namespace: &str) -> io::Result<Self> {
-        let uid = effective_uid();
-        let directory = runtime_dir(uid)?;
-        let path = directory.join(format!("{namespace}.lock"));
+impl OwnershipLock {
+    fn acquire(path: &Path, uid: u32) -> io::Result<Self> {
         // O_NOFOLLOW | O_NONBLOCK: reject links and avoid blocking on a FIFO.
         // These constants are Linux x86_64 values (the supported target).
         let lock = OpenOptions::new()
@@ -161,6 +152,42 @@ impl Instance {
             }
             Err(TryLockError::Error(error)) => return Err(error),
         }
+        Ok(Self(lock))
+    }
+}
+
+impl Drop for OwnershipLock {
+    fn drop(&mut self) {
+        // Best effort in Drop; closing the file remains the fallback.
+        let _ = self.0.unlock();
+    }
+}
+
+pub struct Instance {
+    // Close connections and listener before removing socket and releasing lock.
+    sessions: Vec<Session<UnixStream>>,
+    hub: Hub,
+    fixture_tick: Option<Instant>,
+    listener: UnixListener,
+    _socket_path: SocketPath,
+    _lock: OwnershipLock,
+    uid: u32,
+}
+
+impl Instance {
+    pub fn acquire(namespace: &str) -> io::Result<Self> {
+        let uid = effective_uid();
+        let directory = runtime_dir(uid)?;
+        let lock = OwnershipLock::acquire(&directory.join(format!("{namespace}.lock")), uid)?;
+        Self::bind_locked(&directory, namespace, uid, lock)
+    }
+
+    fn bind_locked(
+        directory: &Path,
+        namespace: &str,
+        uid: u32,
+        lock: OwnershipLock,
+    ) -> io::Result<Self> {
         let path = directory.join(format!("{namespace}.sock"));
         validate_address(&path)?;
         remove_stale(&path, uid)?;
@@ -309,7 +336,7 @@ mod tests {
         let instance = Instance::acquire(&name).unwrap();
         // Like a descriptor inherited across fork before exec, this duplicate
         // shares the same open file description, including its flock.
-        let duplicate = instance._lock.try_clone().unwrap();
+        let duplicate = instance._lock.0.try_clone().unwrap();
         assert_eq!(
             Instance::acquire(&name).err().unwrap().kind(),
             io::ErrorKind::AddrInUse
@@ -325,6 +352,38 @@ mod tests {
         );
         drop(recovered);
         assert!(!endpoint(&name).exists());
+    }
+
+    #[test]
+    fn startup_failure_releases_lock_even_with_duplicate_descriptor() {
+        let name = namespace("duplicate-fd-failure");
+        let uid = effective_uid();
+        let directory = runtime_dir(uid).unwrap();
+        let path = endpoint(&name);
+        fs::write(&path, b"fixture").unwrap();
+        let lock = OwnershipLock::acquire(&directory.join(format!("{name}.lock")), uid).unwrap();
+        let duplicate = lock.0.try_clone().unwrap();
+        assert_eq!(
+            Instance::bind_locked(&directory, &name, uid, lock)
+                .err()
+                .unwrap()
+                .kind(),
+            io::ErrorKind::PermissionDenied
+        );
+        assert_eq!(
+            Instance::acquire(&name).err().unwrap().kind(),
+            io::ErrorKind::PermissionDenied
+        );
+        assert_eq!(fs::read(&path).unwrap(), b"fixture");
+        fs::remove_file(&path).unwrap();
+        let recovered = Instance::acquire(&name).unwrap();
+        drop(duplicate);
+        assert_eq!(
+            Instance::acquire(&name).err().unwrap().kind(),
+            io::ErrorKind::AddrInUse
+        );
+        drop(recovered);
+        assert!(!path.exists());
     }
 
     #[test]
