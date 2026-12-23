@@ -1,6 +1,6 @@
 # 16 · P01 Daemon、IPC 与 CLI 基础实施计划（候选 V0.1）
 
-状态：in-progress，P00.07 综合验收已通过（[证据](15-phase-00-acceptance.md)），P01.01 原生探针与契约已 verified，P01.02 代码已通过 CI（.02A 双平台 CI 已通过，.02B1 Linux 端点 CI 已通过，B2 Windows 原生连接 CI 已通过，B3 有界控制服务代码已通过双平台 CI，P01.03A 共享正式 codec 代码已通过 CI，P01.03B1/B2 Linux/Windows 正式客户端已通过双平台 CI，P01.03C1 CLI status/stop 已通过双平台 CI，P01.03C2 CLI start 已通过双平台 CI，P01.04A Core 订阅机制 CI verified，P01.04B1 Linux 订阅输送 CI verified，下一步 P01.04B2），见 [IPC 选型与契约](17-local-ipc-contract.md)。本文为交接规划，不表示已选型/已实现。P01 只验证本地 IPC 合成事件，不建立真实 LAN 通信；不预建空网络 crate，不引入 GUI 或数据库。
+状态：in-progress，P00.07 综合验收已通过（[证据](15-phase-00-acceptance.md)），P01.01 原生探针与契约已 verified，P01.02 代码已通过 CI（.02A 双平台 CI 已通过，.02B1 Linux 端点 CI 已通过，B2 Windows 原生连接 CI 已通过，B3 有界控制服务代码已通过双平台 CI，P01.03A 共享正式 codec 代码已通过 CI，P01.03B1/B2 Linux/Windows 正式客户端已通过双平台 CI，P01.03C1 CLI status/stop 已通过双平台 CI，P01.03C2 CLI start 已通过双平台 CI，P01.04A Core 订阅机制 CI verified，P01.04B1/B2 Linux/Windows 订阅输送 CI verified，下一步 P01.04C），见 [IPC 选型与契约](17-local-ipc-contract.md)。本文为交接规划，不表示已选型/已实现。P01 只验证本地 IPC 合成事件，不建立真实 LAN 通信；不预建空网络 crate，不引入 GUI 或数据库。
 
 ## 1. 目标
 
@@ -31,7 +31,7 @@
 
 ## 2.2 P01.04 增量实施
 
-见 [P01.04 事件订阅设计](20-event-subscriptions.md)：A（CI verified）共享 codec 与有界队列；B1（Linux CI verified）/B2 Linux/Windows 实际多连接及订阅输送；C 接收 CLI。A 只提供 Core，不提前公开未实现的命令。
+见 [P01.04 事件订阅设计](20-event-subscriptions.md)：A（CI verified）共享 codec 与有界队列；B1/B2（双平台 CI verified）Linux/Windows 实际多连接及订阅输送；C 接收 CLI。A 只提供 Core，不提前公开未实现的命令。
 
 ## 3. .01 需要确定的约束
 

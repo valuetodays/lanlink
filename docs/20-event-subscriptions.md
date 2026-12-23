@@ -1,6 +1,6 @@
 # 20 · P01.04 合成事件、订阅与接收
 
-状态：A Core 已通过双平台 CI；B1 Linux 订阅输送已通过实际进程 CI；B2/C 待实施；P01.03 已通过双平台 CI。基线 main `39776c999c5cd1fa38ccd174991f77587eeec45c` [CI #81](https://github.com/valuetodays/lanlink/actions/runs/51107694950)。
+状态：A Core 已通过双平台 CI；B1/B2 Linux/Windows 订阅输送已通过实际进程 CI；C 待实施；P01.03 已通过双平台 CI。基线 main `39776c999c5cd1fa38ccd174991f77587eeec45c` [CI #81](https://github.com/valuetodays/lanlink/actions/runs/51107694950)。
 
 ## 增量顺序
 
@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | P01.04A（CI verified） | Core v1 订阅 ACK、合成事件 codec 与有界 fan-out | 正常、非法帧、独立 FIFO、订阅上限、字节/数量上限、溢出隔离、取消回收单测 |
 | P01.04B1（Linux CI verified） | Linux Daemon 多连接/订阅输送及取消 | 原生 IPC、控制连接可用、慢/断连、停止收敛 |
-| P01.04B2 | Windows Daemon 对等能力 | 同一权限策略、首实例所有权、多实例、取消及真实进程回归 |
+| P01.04B2（Windows CI verified） | Windows Daemon 对等能力 | 同一权限策略、首实例所有权、多实例、取消及真实进程回归 |
 | P01.04C | IPC client + CLI listen/receive | 双语法、JSONL/JSON、等待超时、Ctrl+C、独立订阅及日志隔离 |
 
 A 不改变实际 Daemon/CLI 行为，仍不公开 listen/receive。B 具体拆分以代码验证调整；不引入新运行时或第三方依赖。P01.05 仍保留综合并发/权限、分发；P01.06 实机验收。
@@ -72,3 +72,25 @@ CI #82 因 rustfmt 差异失败，修正格式后 #83 两平台通过；不跳�
 | 双平台门禁 | Rustfmt、严格 Clippy、locked build/test、P00/P01.01–.03 进程及产物回归 PASS；Windows 尚无订阅输送 |
 
 #86 因 Rustfmt 差异失败，修正后 #87 通过。慢订阅专项断言接受显式 SUBSCRIPTION_OVERFLOW 或断开（未单独记录此次实际终止类型）；Core 单测继续证明队列溢出稳定错误码。8.662s 为整套 fixture 耗时，非延迟/吞吐基准。未验收 32 个恶意同 UID stalled 连接抗耗尽、Windows 事件、多订阅 CLI、目标用户机器或真实 LAN。最终文档 head、main CI 见 PR #25 验收评论。下一步 B2 Windows 多连接/订阅输送。
+
+
+## B2 Windows 多连接与订阅输送（Windows CI verified）
+
+- 保留当前 SID 的本地命名管道、显式 owner/DACL、NETWORK 拒绝、PIPE_REJECT_REMOTE_CLIENTS、最小客户端权限及 owner 校验。首次创建仍使用 FILE_FLAG_FIRST_PIPE_INSTANCE；其余 31 个实例由已经持有首实例的服务创建（全部 maxInstances=32）。32 个实例固定持有并复用、退出统一释放，未引入新 crate 或运行时；现有 DACL/权限负例持续执行。并非抗同 SID 或管理员恶意占满保证。
+- 将 B1 的 Session 抽象为共享 Transport，继承 5s 绝对请求/ACK 与独立事件写入期限、最多 31 订阅、逐连接有界状态迁移、队列溢出/断连行为。Windows 单线程轮询 10ms（Linux 保持 50ms），合成源仍至少 50ms 一条、默认关闭。Windows 每实例最多一个在途读与写，OVERLAPPED/event 与私有堆缓冲区均保留至实际完成；取消使用 CancelIoEx 并 GetOverlappedResult 收割完成后再释放内存或复用实例。取消完成的内核等待不是硬实时保证，P01.05 仍需压力与资源测量。
+- Windows 发完普通/终止回复后，使用剩余帧期限等待读端关闭或异常；不调用可能无限阻塞的 FlushFileBuffers。DisconnectNamedPipe 会丢弃未读缓冲数据，故正常客户端先读完整回复再关闭；超时/异常才断开复用。stop 回复完整写出后走相同有界收尾，然后退出；其他订阅仍能并行推进。Windows 只对实际服务端传输接通，正式 client/CLI listen/receive 未开放。
+- 依据 Microsoft 官方文档（2026-12-23 查阅）：[CancelIoEx](https://learn.microsoft.com/windows/win32/fileio/cancelioex-func)、[ReadFile](https://learn.microsoft.com/windows/win32/api/fileapi/nf-fileapi-readfile)、[DisconnectNamedPipe](https://learn.microsoft.com/windows/win32/api/namedpipeapi/nf-namedpipeapi-disconnectnamedpipe)；取消请求不等于已经完成，缓冲区与 OVERLAPPED 不得提前释放；断开会丢弃未读数据。
+- 新 gate（仅授权可丢弃 Windows CI 用户）：`cargo build --workspace --release --locked` 后 `python tools/p01-04/verify-windows-subscriptions.py`。Python ctypes 使用本机最小权限管道、PeekNamedPipe 和有界等待，实际 Release daemon 测试 31 个唯一订阅、32nd 订阅 RESOURCE_LIMIT、33rd OS 连接 busy、默认无 fixture、额外订阅输入拒绝、容量释放、部分请求隔离、双订阅同 event ID、快速订阅连续 120 条、慢订阅终止、重连及活跃时 stop、正常生命周期日志和正文隐私。Python 测试客户端不是正式 client；仍运行 P01.01–.03 的权限及 client 回归。
+
+### B2 验收证据（2026-12-23）
+
+[PR #26](https://github.com/valuetodays/lanlink/pull/26) 代码 head `2084034c9f67e9827305dc0ce65adb0479a3fa1b`，[CI #90](https://github.com/valuetodays/lanlink/actions/runs/51225651795) 两个必需 job success（Rust 1.100.1）。
+
+| 检查 | 实际结果 |
+| --- | --- |
+| Windows Server 2022 x64 实际 Release daemon 订阅专项 | PASS；UTC 02:13:35.484246–02:13:43.065794；7.578s；exit=0 |
+| Windows 容量、额外输入、部分请求隔离、fan-out、重连、active stop | PASS；慢订阅实际终止为 disconnect |
+| Ubuntu 22.04 x64 实际 Release daemon 订阅回归 | PASS；UTC 02:12:57.272121–02:13:05.940407；8.668s；exit=0 |
+| 两平台日志、工作区格式/Clippy/locked build/test、P00/P01.01–.03 进程及产物门禁 | PASS |
+
+耗时为整套专项，不是吞吐/延迟指标；Windows 只观察到 disconnect，不推断实际触发原因为 overflow 或写超时，队列稳定错误码由 Core 单测覆盖。未验证真实目标机、不同 Windows 账户或远端负例、硬实时取消/压力资源上限、正式订阅 client、CLI listen/receive 或真实 LAN。最终文档 head 和独立 main CI 见 PR #26 验收评论。下一步 P01.04C。
