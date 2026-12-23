@@ -149,3 +149,15 @@ B2b 新增 `lanlink-network::windows_udp::WindowsLoopbackUdp`（Windows x64 MSVC
 新增 1 个合成 cmsg 负例单测、3 个真实 loopback 集成测试（双向原生收发、实际 metadata、零/最大合法 datagram、无数据、越界/广播/index/超限发送拒绝、重复绑定及释放、超限接收后恢复）。现有 Linux native 测试及全 workspace fmt/严格 Clippy/check/test/Release/P01 进程回归不变。直接通过 GitHub 提交，未本地运行 Rust；实际验收以精确 PR head 与合并后独立 main CI 为准。B2c 仍需单独处理真实授权、地址状态、路由与拓扑变化；不打开真实 LAN、广播、Daemon/CLI 网络入口，不声明 Windows 10/11 实机已验证。
 
 依据：[WSARecvMsg](https://learn.microsoft.com/en-us/windows/win32/api/mswsock/nc-mswsock-lpfn_wsarecvmsg)、[WSASendMsg](https://learn.microsoft.com/en-us/windows/win32/api/winsock2/nf-winsock2-wsasendmsg)、[WSAMSG](https://learn.microsoft.com/en-us/windows/win32/api/ws2def/ns-ws2def-wsamsg)、[IN_PKTINFO](https://learn.microsoft.com/en-us/windows/win32/api/ws2ipdef/ns-ws2ipdef-in_pktinfo)。
+
+### 8.9 P02.04B2b 验收与 B2c1 原生授权生命周期
+
+[PR #40](https://github.com/valuetodays/lanlink/pull/40) 精确 head `0b2c69a97c3efc1cf1e64a98d132a73117f3dc2a`，[PR CI #129](https://github.com/valuetodays/lanlink/actions/runs/51290956418) 双平台 success；squash main `76687aacbda682de8454d9e5c06f87f09b42c093`，[main CI #130](https://github.com/valuetodays/lanlink/actions/runs/51291508945) 双平台 success，Windows 与 Linux 各 1 个单测 + 3 个真实 loopback 集成测试通过，[最终验收](https://github.com/valuetodays/lanlink/pull/40#issuecomment-7986320683)。
+
+B2c 拆小：B2c1 原生快照授权生命周期及收发 scope 门禁；B2c2 只读 OS 地址状态/路由查询（Linux rtnetlink、Windows GetBestRoute2 等，先独立验证 ABI 和负例）；B2c3 scoped UDP 实际收发、OS 出站约束、调度集成和隔离测试。保持 P02.04 in-progress，P02.07 才进行维护者真实多机/LAN 验收。
+
+B2c1 新增 `lanlink-network::authorization::NativeAuthorization`，公开 authorize 只读取真实 OS snapshot，复用 Core 的选网卡规则，默认无授权；暂额外限制选中接口仅有一个 IPv4 地址，拒绝不透明 adapter identity 跨 index 歧义，不接受用户提供的合成快照作为生产入口，不自动选网卡。完整快照（包含未选中网卡、所有 IPv4、prefix/index、状态、广播能力、opaque identity）按全字段排序后比较；重排不影响授权，任何观察到的变化或快照读取失败永久 revoke 当前实例。即使恢复原拓扑也不恢复权限，重新授权必须显式创建新实例。调用者也可以在路由故障、socket 故障或关闭时主动 revoke。没有记录或输出原始网卡 identity。
+
+每次 check_ingress/check_action 都先刷新快照；入站复用 Core admit，出站必须与完整已选三元组匹配：ENTRY/EXIT 只允许该子网 directed broadcast:2425，ANSENTRY 只允许该子网非本机 host 和非零端口，ABSENCE 暂不产生，不接受全局广播、网络地址、其他子网或未选接口。此检查只验证 action 范围，不证明远端身份、action 来自调度器或时间新鲜性；不得缓存 action 跨 refresh 或实例。真实发送前必须结合实际 codec/调度约束、OS 地址状态、路由和出口约束。快照是点时观察，无法检测两次采样之间恢复的变化，也不原子绑定后续 socket 调用；不能声称已经解决路由变化竞态或真正的 LAN 隔离。B2c2/3 须明确这些边界及失败关闭策略，路由查询参考 [rtnetlink](https://man7.org/linux/man-pages/man7/rtnetlink.7.html) 和 [GetBestRoute2](https://learn.microsoft.com/en-us/windows/win32/api/netioapi/nf-netioapi-getbestroute2)。
+
+验证：5 个合成单测覆盖空选择/无效整体选择、别名/身份歧义、模式/地址/端口约束、拓扑全字段变更/顺序无关、快照失败与 sticky revoke；1 个使用真实 OS snapshot 的双平台集成测试验证 localhost 禁止授权、空授权入/出站均拒绝及 revoke 后不能恢复。没有打开 LAN Socket，不改变网卡、路由、防火墙、Daemon/CLI 或 CI 矩阵，不在 CI 自动选择未知真实接口。按现有 workspace fmt/严格 Clippy/check/test/Release/实际 IPC 进程及产物回归，精确 PR head 与独立 main CI 成功后验收；此会话未本地运行 Rust。
