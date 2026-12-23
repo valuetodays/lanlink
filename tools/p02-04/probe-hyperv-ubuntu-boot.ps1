@@ -1,0 +1,133 @@
+# Exploratory disposable hosted guest only. No guest network adapters.
+[CmdletBinding()]
+param([switch]$HostedExperiment, [Parameter(Mandatory=$true)][string]$Media)
+$ErrorActionPreference = "Stop"
+if (-not $HostedExperiment -or $env:GITHUB_ACTIONS -ne "true" -or
+    $env:LANLINK_RUNNER_ENVIRONMENT -ne "github-hosted" -or
+    $env:RUNNER_OS -ne "Windows" -or -not $env:RUNNER_TEMP -or
+    $env:GITHUB_RUN_ID -notmatch '^[0-9]+$' -or $env:GITHUB_RUN_ATTEMPT -notmatch '^[0-9]+$') {
+    throw "Refusing guest boot outside explicitly authorized hosted Windows CI"
+}
+function Require([bool]$Condition, [string]$Reason) {
+    if (-not $Condition) {
+        throw $Reason
+    }
+}
+$timer = [Diagnostics.Stopwatch]::StartNew()
+$name = "lanlink-boot-" + [Guid]::NewGuid().ToString("N")
+$root = Join-Path $env:RUNNER_TEMP $name
+$owned = $false
+$pipe = $null
+$booted = $false
+$rc = 1
+$clean = $true
+$stage = "preflight"
+Write-Output ("[START] " + [DateTime]::UtcNow.ToString("o"))
+try {
+    Import-Module Hyper-V -ErrorAction Stop
+    Require ((Get-Service vmms).Status -eq "Running") "Hyper-V unavailable"
+    $os = Get-CimInstance Win32_OperatingSystem
+    $disk = Get-PSDrive -Name ([IO.Path]::GetPathRoot($env:RUNNER_TEMP).Substring(0,1))
+    Write-Output ("host_free_memory_mib=" + [math]::Floor($os.FreePhysicalMemory / 1024))
+    Write-Output ("host_free_disk_mib=" + [math]::Floor($disk.Free / 1MB))
+    Require ($os.FreePhysicalMemory -ge 2 * 1024 * 1024) "Insufficient free host memory"
+    Require ($disk.Free -ge 3GB) "Insufficient free host disk"
+    Require (-not (Test-Path -LiteralPath $root)) "Unexpected directory collision"
+    Require (@(Get-VM | Where-Object Name -eq $name).Count -eq 0) "Unexpected guest collision"
+    $stage = "media_verification"
+    $mediaPath = (Resolve-Path -LiteralPath $Media).Path
+    $items = @(Get-ChildItem -LiteralPath $mediaPath -Force)
+    Require ($items.Count -eq 3 -and @($items | Where-Object { $_.PSIsContainer -or $_.Name -notin @("guest.vhdx","seed.iso","SHA256SUMS") }).Count -eq 0) "Unexpected media entries"
+    $lines = @(Get-Content -LiteralPath (Join-Path $mediaPath "SHA256SUMS"))
+    Require ($lines.Count -eq 2) "Invalid media manifest"
+    foreach ($file in @("guest.vhdx","seed.iso")) {
+        $matching = @($lines | Where-Object { $_ -match ("^[a-f0-9]{64}  " + [regex]::Escape($file) + "$") })
+        Require ($matching.Count -eq 1) "Missing or duplicate checksum"
+        $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $mediaPath $file)).Hash
+        Require ($actual -eq $matching[0].Substring(0,64)) "Media digest mismatch"
+    }
+    $vhd = Join-Path $mediaPath "guest.vhdx"
+    $iso = Join-Path $mediaPath "seed.iso"
+    $info = Get-VHD -Path $vhd
+    Require ($info.VhdType -eq "Dynamic" -and $info.Size -le 16GB -and $info.FileSize -lt 2GB) "Invalid VHD bound"
+    Write-Output "[PASS] media digests and VHD limits"
+    $stage = "guest_creation"
+    New-Item -ItemType Directory -Path $root | Out-Null
+    $owned = $true
+    New-VM -Name $name -Path $root -Generation 2 -MemoryStartupBytes 1GB -VHDPath $vhd | Out-Null
+    Set-VM -Name $name -ProcessorCount 1 -AutomaticStartAction Nothing -AutomaticStopAction TurnOff
+    Set-VMMemory -VMName $name -DynamicMemoryEnabled $false
+    Get-VMNetworkAdapter -VMName $name | Remove-VMNetworkAdapter
+    Require (@(Get-VMNetworkAdapter -VMName $name).Count -eq 0) "Guest network adapter refused"
+    Add-VMDvdDrive -VMName $name -Path $iso
+    Set-VMFirmware -VMName $name -EnableSecureBoot Off -FirstBootDevice (Get-VMHardDiskDrive -VMName $name)
+    Set-VMComPort -VMName $name -Number 1 -Path ("\\.\pipe\" + $name)
+    Write-Output "[PASS] isolated Gen2 guest created without any NIC"
+    $stage = "guest_boot"
+    Start-VM -Name $name
+    $pipe = New-Object System.IO.Pipes.NamedPipeClientStream(".", $name, [System.IO.Pipes.PipeDirection]::In, [System.IO.Pipes.PipeOptions]::Asynchronous)
+    $pipe.Connect(15000)
+    $deadline = [DateTime]::UtcNow.AddSeconds(180)
+    $expected = "LANLINK_GUEST_BOOT nonce=" + $env:GITHUB_RUN_ID + "-" + $env:GITHUB_RUN_ATTEMPT + " os=ubuntu-24.04 kernel=Linux nic=loopback-only"
+    $buffer = New-Object byte[] 4096
+    $tail = ""
+    $total = 0
+    while ([DateTime]::UtcNow -lt $deadline -and $total -lt 4194304) {
+        $read = $pipe.ReadAsync($buffer, 0, $buffer.Length)
+        $remaining = [Math]::Max(1, [int]($deadline - [DateTime]::UtcNow).TotalMilliseconds)
+        if (-not $read.Wait($remaining)) {
+            break
+        }
+        $count = $read.Result
+        if ($count -eq 0) {
+            break
+        }
+        $total += $count
+        $tail += [Text.Encoding]::ASCII.GetString($buffer, 0, $count)
+        if ($tail -match ("(?m)^" + [regex]::Escape($expected) + "\r?$")) {
+            $booted = $true
+            break
+        }
+        if ($tail.Length -gt 8192) {
+            $tail = $tail.Substring($tail.Length - 4096)
+        }
+    }
+    Require $booted "Guest OS runtime marker not observed"
+    Require (@(Get-VMNetworkAdapter -VMName $name).Count -eq 0) "Unexpected network adapter after boot"
+    Write-Output "[PASS] Ubuntu 24.04 guest runtime marker via COM1; no guest NIC"
+    $rc = 0
+} catch {
+    Write-Output ("[FAIL] stage=" + $stage + " category=" + $_.CategoryInfo.Category + " error_type=" + $_.Exception.GetType().Name + " hresult=" + $_.Exception.HResult)
+} finally {
+    if ($pipe) {
+        $pipe.Dispose()
+    }
+    if ($owned) {
+        try {
+            foreach ($vm in @(Get-VM | Where-Object Name -eq $name)) {
+                if ($vm.State -ne "Off") {
+                    Stop-VM -VM $vm -TurnOff -Force
+                }
+                Remove-VM -VM $vm -Force
+            }
+            Require (@(Get-VM | Where-Object Name -eq $name).Count -eq 0) "VM remains"
+            Remove-Item -LiteralPath $root -Recurse -Force
+            Require (-not (Test-Path -LiteralPath $root)) "Temporary guest directory remains"
+            # Media is disposable and is exclusively downloaded for this job.
+            Remove-Item -LiteralPath $vhd, $iso -Force
+            Write-Output "[PASS] guest and temporary boot media removed"
+        } catch {
+            $clean = $false
+            Write-Output "[FAIL] cleanup"
+        }
+    }
+    if (-not $clean) {
+        $rc = 1
+    }
+    Write-Output ("ubuntu_guest_os_booted=" + $booted.ToString().ToLowerInvariant())
+    Write-Output "windows_guest_os_booted=false"
+    Write-Output "lan_test_executed=false"
+    $timer.Stop()
+    Write-Output ("[END] " + [DateTime]::UtcNow.ToString("o") + " elapsed=" + $timer.Elapsed.TotalSeconds.ToString("F3", [Globalization.CultureInfo]::InvariantCulture) + "s exit=" + $rc)
+}
+exit $rc
