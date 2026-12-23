@@ -15,7 +15,9 @@ fn real_native_snapshot_contains_loopback_without_authorizing_it() {
             && row.interface.selection.prefix <= 32
             && !row.adapter_id.is_empty()
     }));
-    let loopback = rows.iter().find(|row| row.interface.selection.address == Ipv4Addr::LOCALHOST)
+    let loopback = rows
+        .iter()
+        .find(|row| row.interface.selection.address == Ipv4Addr::LOCALHOST)
         .expect("IPv4 loopback missing");
     assert!(!loopback.interface.broadcast_capable);
     let core_rows: Vec<_> = rows.iter().map(|row| row.interface).collect();
