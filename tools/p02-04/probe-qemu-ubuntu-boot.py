@@ -2,6 +2,7 @@
 """Offline QEMU UEFI control for the exact Hyper-V media; no guest networking."""
 import argparse
 import hashlib
+import json
 import os
 from pathlib import Path
 import re
@@ -35,6 +36,30 @@ SIGNALS = {
     "cloud_failed": b"Failed to start cloud-init",
     "cloud_disabled": b"cloud-init is disabled",
 }
+
+
+
+# Only fixed labels and observer-monotonic timestamps leave the guest console.
+TIMING_PATTERNS = {
+    name: re.compile(pattern, re.IGNORECASE)
+    for name, pattern in json.loads(
+        Path(__file__).with_name("ubuntu-boot-timing-patterns.json").read_text(encoding="utf-8")
+    ).items()
+}
+ANSI_CSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
+
+
+def observe_timing(data, elapsed_ms, first):
+    clean = ANSI_CSI.sub("", data.decode("ascii", errors="replace"))
+    for name, pattern in TIMING_PATTERNS.items():
+        if name not in first and pattern.search(clean):
+            first[name] = elapsed_ms
+
+
+def report_timing(first):
+    for name, elapsed_ms in sorted(first.items(), key=lambda pair: (pair[1], pair[0])):
+        print(f"boot_timing stage={name} host_elapsed_ms={elapsed_ms}", flush=True)
+    print("boot_timing_unobserved=" + ",".join(sorted(set(TIMING_PATTERNS) - first.keys())), flush=True)
 
 
 def marker(data, expected):
@@ -75,6 +100,7 @@ def control(media, nonce):
     expected = f"LANLINK_GUEST_BOOT nonce={nonce} os=ubuntu-24.04 kernel=Linux nic=loopback-only".encode("ascii")
     data = b""
     result = "timeout"
+    first = {}
     with tempfile.TemporaryDirectory(prefix="lanlink-qemu-") as temp:
         root = Path(temp)
         overlay = root / "guest.qcow2"
@@ -110,7 +136,10 @@ def control(media, nonce):
                 if len(data) > MAX_SERIAL:
                     result = "serial_limit"
                     break
+                elapsed_ms = int((time.monotonic() - start) * 1000)
+                observe_timing(data, elapsed_ms, first)
                 if marker(data, expected):
+                    first["runtime_marker"] = elapsed_ms
                     result = "marker"
                     break
                 if process.poll() is not None:
@@ -125,6 +154,7 @@ def control(media, nonce):
                 except subprocess.TimeoutExpired:
                     process.kill()
                     process.wait(timeout=5)
+        report_timing(first)
         print(f"serial_bytes={len(data)} serial_end={result} "
               + " ".join(f"{key}_text={str(value in data).lower()}" for key, value in SIGNALS.items()), flush=True)
         print(f"[END] QEMU elapsed={time.monotonic() - start:.3f}s", flush=True)
@@ -144,6 +174,13 @@ class MarkerTests(unittest.TestCase):
     def test_incomplete_or_echo_rejected(self):
         for data in (b"nonce", b"echo nonce\n", b"nonce-extra\n", b"other\nnonce"):
             self.assertFalse(marker(data, b"nonce"))
+
+    def test_timing_allowlist(self):
+        first = {}
+        observe_timing(b"private unrelated text\nStarting \x1b[1msystemd-networkd-wait-online.service\x1b[0m\n", 500, first)
+        observe_timing(b"Starting systemd-networkd-wait-online.service\n", 900, first)
+        observe_timing(b"Failed to start Wait for Network to be Configured.\nCloud-init v. 24 running 'init' at time", 120500, first)
+        self.assertEqual(first, {"network_wait_start": 500, "network_wait_failed": 120500, "cloud_init_network_running": 120500})
 
     def test_media_verification(self):
         with tempfile.TemporaryDirectory() as temp:
