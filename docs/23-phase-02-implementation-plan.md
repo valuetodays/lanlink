@@ -327,3 +327,18 @@ Hyper-V 同时在原 180 秒/4MiB 界限内对 EOF/pipe IO 断连尝试重连（
 第三轮实际证据：head `aa1d93b24f59c4888e597986b1dd818f66d77873`，[CI #171](https://github.com/valuetodays/lanlink/actions/runs/51340627904) 双平台 success；[实验 #14](https://github.com/valuetodays/lanlink/actions/runs/51340627772) prepare success，两个启动 job failure。Canonical 签名、QCOW2/VHDX 虚拟长度和逻辑数据一致、2 组静态单测、CIDATA 内容均 PASS；GPT 4 分区、3758096384 bytes、1 root/2 ext/1 kernel，`6.8.0-155-generic config_hyperv=m config_hyperv_storage=m config_hyperv_utils=m config_scsi=y config_blk_dev_sd=y config_virtio_blk=y initrd_present=false`，cloud-init binary 存在且未发现 disabled 文件。仅指未找到匹配版本 initrd，非证明没有其他 initrd。Hyper-V 65767 bytes/timeout/2 connect/1 disconnect、Running/NoContact、kernel/panic/VFS/unknown-block=true、storvsc/vmbus/systemd/cloud-init=false，190.368s exit=1，清理 PASS；QEMU 52078 bytes/timeout、kernel/systemd=true、panic/VFS/unknown-block/cloud-init/NoCloud 均 false，240.181s exit=1，3 组单测与清理 PASS。VFS 不能挂载根文件系统证据与模块/initrd 静态线索吻合，但不能证明已穷尽所有根因。[实际最终记录](https://github.com/valuetodays/lanlink/pull/51#issuecomment-7994075053)。#13 新增 seed 卷标检查引号错误已在 #14 修正。两边完整 runtime marker false，未执行 Windows guest/UDP，不合并。
 
 第四轮采用 [Canonical 官方 Standard Ubuntu Server 24.04 固定 20261213](https://cloud-images.ubuntu.com/releases/noble/release-20261213/) 的 amd64 QCOW2，官方 manifest 含同一 generic 内核版本及 initramfs-tools。不是随意更换版本：此前 VFS/unknown-block 与内核存储模块证据指向 early boot 路径；参考 [Microsoft Hyper-V 存储驱动排查](https://learn.microsoft.com/en-us/troubleshoot/azure/virtual-machines/linux/troubleshoot-lis-driver-issues-on-linux-vms)。沿用 Canonical 发行版 keyring 验证签名及镜像 SHA256、2GiB 动态 VHDX/16GiB 虚拟盘边界、逻辑数据比较、原 seed/运行时 nonce、相同无 NIC 启动方式与时间预算。静态检查新增 `--require-hyperv-storage` 与单测：当前发现的每个 kernel 的 HYPERV/VMBus、HYPERV_STORAGE、SCSI 与 BLK_DEV_SD 必须各自内建，或对应模块确实存在于该版本 initrd（hv_vmbus/hv_storvsc/scsi_mod/sd_mod），否则拒绝上传启动介质，不将模块存在冒充已加载或 GRUB 实际使用。新镜像不改任何系统文件，无自动回退 Minimal、不启用网络/UDP、不增加付费 runner、不变更产品 CI gate。由实际运行确认 root mount、systemd、cloud-init 与完整运行时 marker，若未达标保留实验与原因。
+
+### 8.20 d2b2b 启动验收不稳定：先测量，再修复（2026-12-24）
+
+[PR #51](https://github.com/valuetodays/lanlink/pull/51) 精确 head `3fde9421769d4b5dee54aeac66d939a4f793d5df`，[必需 CI #175](https://github.com/valuetodays/lanlink/actions/runs/51343718534) 与 [实验 #18](https://github.com/valuetodays/lanlink/actions/runs/51343718541) 均成功，已 squash 到 main `3a00953fd8b158349c4ef7ec118698358b102179`；[main CI #176](https://github.com/valuetodays/lanlink/actions/runs/51345149631) 双端 success，但 [独立 main 实验 #19](https://github.com/valuetodays/lanlink/actions/runs/51345149814) prepare success、QEMU/Hyper-V 均 failure。两次 workflow、prepare 和两个启动脚本 blob 相同；固定镜像签名、逻辑扇区比较、静态检查、介质下载校验及资源清理均成功。
+
+| 实验 | QEMU (240s 读取预算) | Hyper-V (180s 读取预算) |
+| --- | --- | --- |
+| #18 | marker，238.218s 总启动实验耗时 | marker，COM1 连接到观测约 179.724s，脚本总耗时 189.065s |
+| #19 | timeout，240.285s 总启动实验耗时 | timeout，脚本总耗时 195.440s |
+
+两次均观察到 kernel/systemd/cloud-init 字符串及 systemd_failed_text=true、nocloud_text=false；#19 无 panic/VFS/unknown-block 字符串。布尔值不是具体服务成功或失败的证明。#18 成功紧靠截止时间；#19 未获得完整运行时 marker，不能宣称重复通过。Runner 已实际执行 job，失败为实验 exit 1，而非计算额度阻断。P02.04 仍 in-progress，未验证 Windows guest/UDP/真实 LAN。
+
+假设：无 NIC 的 Ubuntu 在 boot 过程中等待网络或其他服务，且 cloud-init 最终运行时标记受阶段依赖约束。参考 [systemd-networkd-wait-online 默认 120 秒](https://www.freedesktop.org/software/systemd/man/256/systemd-networkd-wait-online.service.html)。该文档仅说明机制，尚未证明本镜像具体延迟。
+
+第一轮仅增加宿主观测，不修改 guest、镜像、seed、启动参数、超时、原有完整 nonce 验收或清理。两个探针共享固定 JSON stage 正则白名单（kernel/systemd、network-online、wait-online 开始/完成/失败/超时、cloud-init local/network/config/final）；去除 ANSI CSI 后记录各标签首次被宿主观测的单调毫秒数与未观测标签，不打印原始串口、内容或身份，不将观察时间视为来宾精确时间。QEMU 轮询/Hyper-V 管道读取及分段有观测误差。合成单测覆盖 ANSI、重复事件和非白名单文本。待实际 CI 获取时间线，若没有足够证据继续细化诊断，不盲目增大超时。仅针对明确证实的等待因素进行隔离实验修复；同一修复 head 多轮独立实验及必需双平台 CI 成功后方可合并，再核对 main。不可把离线实验修复应用于实际网络测试或产品生产配置。
