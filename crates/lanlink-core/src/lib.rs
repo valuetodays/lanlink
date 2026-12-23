@@ -3,6 +3,7 @@
 
 pub mod ipc;
 pub mod logging;
+pub mod subscriptions;
 
 /// Product command name shared by applications.
 pub const PRODUCT_NAME: &str = "lanlink";
