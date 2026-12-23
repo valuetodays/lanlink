@@ -22,7 +22,7 @@
 | --- | --- | --- | --- |
 | P00 | 跨平台工程基础、架构、CI、代码质量、文件日志 | [详细实施计划](09-phase-00-implementation-plan.md) 所有必需任务通过 | verified（2026-12-22） |
 | P01 | Daemon、IPC、CLI 基础 | 本地常驻、启停/状态、实时监听与定时接收、退出码、机器可读输出；合成事件验证，不要求 LAN 互通 | verified（2026-12-23，Windows 11 / Ubuntu 实机；Win10 延期，见 [P01.06](22-phase-01-target-acceptance.md)） |
-| P02 | 设备发现及在线状态 | 研究目标飞秋版本资料，互相发现、上下线、多网卡与异常场景；真实双端证据 | in-progress（[P02.03](23-phase-02-implementation-plan.md)，P02.01/02 自动化门禁完成；loopback UDP 实现、尚未接入 Daemon 或真实 LAN） |
+| P02 | 设备发现及在线状态 | 研究目标飞秋版本资料，互相发现、上下线、多网卡与异常场景；真实双端证据 | in-progress（[P02.04A](23-phase-02-implementation-plan.md)，P02.01–03 自动化门禁完成；显式网卡授权/调度纯逻辑、实际 OS 适配待 B） |
 | P03 | F01 文本收发 | 跨平台及飞秋双向文本，确认、去重、超时 | planned |
 | P04 | F02 图片收发 | 目标飞秋实际扩展研究，双向图片消息、格式/大小限制、接收内容验证 | planned |
 | P05 | F03 文件收发 | 跨平台及飞秋双向文件、进度、取消、完整性验证及路径保护；近期里程碑 | planned |

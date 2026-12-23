@@ -1,6 +1,7 @@
 //! Platform-independent shared LanLink functionality.
 #![forbid(unsafe_code)]
 
+pub mod discovery_policy;
 pub mod ipc;
 pub mod ipmsg_discovery;
 pub mod logging;
