@@ -9,6 +9,7 @@ on:
       - 'tools/p02-04/probe-hyperv-ubuntu-boot.ps1'
       - 'tools/p02-04/probe-qemu-ubuntu-boot.py'
       - 'tools/p02-04/ubuntu-boot-timing-patterns.json'
+      - 'tools/p02-04/derive-offline-guest.py'
       - '.github/workflows/windows-ubuntu-guest-experiment.yml'
   push:
     branches: [main]
@@ -18,6 +19,7 @@ on:
       - 'tools/p02-04/probe-hyperv-ubuntu-boot.ps1'
       - 'tools/p02-04/probe-qemu-ubuntu-boot.py'
       - 'tools/p02-04/ubuntu-boot-timing-patterns.json'
+      - 'tools/p02-04/derive-offline-guest.py'
       - '.github/workflows/windows-ubuntu-guest-experiment.yml'
   workflow_dispatch:
 
@@ -43,7 +45,7 @@ jobs:
         run: bash tools/p02-04/prepare-ubuntu-guest.sh "$RUNNER_TEMP/guest-media"
       - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
         with:
-          name: ubuntu-guest-media-${{ github.run_id }}-${{ github.run_attempt }}
+          name: ubuntu-offline-no-nic-guest-media-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/guest-media/
           compression-level: 0
           retention-days: 1
@@ -59,7 +61,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
         with:
-          name: ubuntu-guest-media-${{ github.run_id }}-${{ github.run_attempt }}
+          name: ubuntu-offline-no-nic-guest-media-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/guest-media
       - name: Boot timing observer self-test
         shell: powershell
@@ -90,7 +92,7 @@ jobs:
         run: python3 tools/p02-04/probe-qemu-ubuntu-boot.py --self-test
       - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
         with:
-          name: ubuntu-guest-media-${{ github.run_id }}-${{ github.run_attempt }}
+          name: ubuntu-offline-no-nic-guest-media-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/guest-media
       - name: Boot same verified media using offline UEFI control
         env:
