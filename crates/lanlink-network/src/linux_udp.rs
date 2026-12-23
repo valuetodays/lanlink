@@ -456,6 +456,10 @@ impl LinuxScopedUdp {
         })
     }
 
+    pub(crate) fn scheduler_scope(&self) -> lanlink_core::discovery_policy::AuthorizedInterfaces {
+        self.authorization.scheduler_scope()
+    }
+
     pub fn is_revoked(&self) -> bool {
         self.authorization.is_revoked()
     }
