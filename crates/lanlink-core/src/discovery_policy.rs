@@ -124,7 +124,9 @@ impl AuthorizedInterfaces {
             if row.selection != *selection || !row.up || !row.broadcast_capable {
                 return Err(SelectionError::InterfaceUnavailable);
             }
-            result.selected.insert(selection.index, (*selection, subnet));
+            result
+                .selected
+                .insert(selection.index, (*selection, subnet));
         }
         Ok(result)
     }
