@@ -52,7 +52,7 @@ def derive(source, destination):
     size = info["virtual-size"]
     if not 0 < size <= inspection.MAX_SIZE or info.get("backing-filename"):
         raise ValueError("unexpected source disk geometry")
-    with tempfile.TemporaryDirectory(prefix="lanlink-offline-derive-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="lanlink-offline-derive-", dir=destination.parent) as tmp:
         root = Path(tmp)
         raw = root / "media.raw"
         run(["qemu-img", "convert", "-f", "vhdx", "-O", "raw", str(source), str(raw)], timeout=120)
