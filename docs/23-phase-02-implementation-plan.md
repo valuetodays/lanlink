@@ -1,6 +1,6 @@
 # 23 · P02 局域网设备发现及在线状态实施计划
 
-状态：in-progress（2026-12-23，P02.01–P02.03 自动化验证完成；P02.04A 授权与调度纯逻辑实现、CI 待验）；基线 main `d85f4c7b7ef50d76c08ecfca7429fc445d4e2b2b` [CI #107](https://github.com/valuetodays/lanlink/actions/runs/51257478389)，Windows Server 2022 / Ubuntu 22.04 均 success。[P01.06](22-phase-01-target-acceptance.md) Win11 / Ubuntu 实机已通过；P01.06-WIN10 延期，不扩展 CI 矩阵。P02 不提前开发文字/图片/文件或 GUI。
+状态：in-progress（2026-12-23，P02.01–P02.03 自动化验证完成；P02.04A 已通过双平台 CI；P02.04B1 原生 IPv4 快照待 CI）；基线 main `d85f4c7b7ef50d76c08ecfca7429fc445d4e2b2b` [CI #107](https://github.com/valuetodays/lanlink/actions/runs/51257478389)，Windows Server 2022 / Ubuntu 22.04 均 success。[P01.06](22-phase-01-target-acceptance.md) Win11 / Ubuntu 实机已通过；P01.06-WIN10 延期，不扩展 CI 矩阵。P02 不提前开发文字/图片/文件或 GUI。
 
 ## 1. 产品目标及完成口径
 
@@ -110,3 +110,15 @@
 ### 8.3 测试
 
 新增 10 个纯逻辑集成测试：/16、/30、错误前缀/host；显式选择、重复/歧义/失效、容量；真实 metadata 契约的合成负例；多接口定向广播计划/无 catchup/停止一次；仅 ENTRY 应答及重复/回环；每 IP 及滚动全局预算、端口变化；非法源/报文与表满；失效刷新/清理/保持限流；单调时钟与 stale/forget。命令 `cargo test -p lanlink-core --test discovery_policy --locked`，以及既有双平台 fmt/Clippy/full test/Release/P01 IPC、P02.03 实际 loopback 回归。此会话未安装本地 Rust，实际精确 head CI 待完成；不改网络配置、CI 矩阵或 Daemon。P02.04 仍 in-progress，真实枚举和广播适配属于 B。
+
+
+### 8.4 P02.04A 验收与 B1/B2 拆分
+
+[PR #35](https://github.com/valuetodays/lanlink/pull/35) 已合并至 `4835bc5a246204d41b6efbf6ea60b749b636f885`，[main CI #118](https://github.com/valuetodays/lanlink/actions/runs/51276988971) 双平台 success，[最终证据](https://github.com/valuetodays/lanlink/pull/35#issuecomment-7984035538)。B 拆为 B1（只读原生网卡快照）及 B2（真正按接口约束的 UDP 发送/接收及拓扑刷新）；B1 不启用网络或改变 Daemon/CLI。
+
+### 8.5 P02.04B1 原生 IPv4 快照
+
+- 新 workspace crate `lanlink-network`，Core 仍禁止 unsafe。沿用已有 IPC 的窄范围原生 FFI，避免增加第三方依赖；仅针对 Windows x64 MSVC、Linux x64 glibc ABI 实现。Linux 使用 [getifaddrs/freeifaddrs](https://man7.org/linux/man-pages/man3/getifaddrs.3.html) 与 [if_nametoindex](https://man7.org/linux/man-pages/man3/if_nametoindex.3.html)，RAII 释放链表；校验连续掩码、index、UP/RUNNING、BROADCAST、非 loopback/point-to-point 且 OS broadcast 等于计算值。Linux 此 API 不提供 IPv4 DAD/tentative 等完整地址状态，B2 必须另行核实。
+- Windows 使用 [GetAdaptersAddresses](https://learn.microsoft.com/en-us/windows/win32/api/iphlpapi/nf-iphlpapi-getadaptersaddresses)、[IP_ADAPTER_ADDRESSES_LH](https://learn.microsoft.com/en-us/windows/win32/api/iptypes/ns-iptypes-ip_adapter_addresses_lh)、[IP_ADAPTER_UNICAST_ADDRESS_LH](https://learn.microsoft.com/en-us/windows/win32/api/iptypes/ns-iptypes-ip_adapter_unicast_address_lh)。AF_INET，只读，15 KiB 起始对齐缓冲、最多 1 MiB/3 次调用，检查长度与嵌入指针范围，不解引用返回的原生指针；Operational Up、DAD Preferred、valid lifetime 非零、非 transient 为可用状态候选，Ethernet/IEEE80211 仅为广播能力候选，不证明实际链路、物理网卡或路由。
+- 保留每个 IPv4 地址（包括 down/loopback）用于全本地地址过滤；index、地址、前缀、状态及不透明 OS adapter identity（Linux name bytes / Windows AdapterName），稳定排序且保留重复行，最多 256 行/4096 链表节点，异常返回错误而非部分快照。身份不是永久设备 ID；不输出原始接口/地址。接口可能在枚举之后变化，授权与发送点仍须重新验证，绝不从快照自动选择接口。
+- 新增掩码及 Windows buffer 合成解析单测、真实系统 IPv4 loopback 枚举集成测试（禁止授权 loopback，空选择有效）；CI 执行 workspace locked fmt/Clippy/check/test/release 与既有进程、产物回归。B1 不增加任何 socket、报文或 CLI，故无新的 Daemon 进程业务入口；实际接口隔离、网卡变更、广播收发、多机及飞秋互操作未验证。当前会话无本地 Rust 工具链，以精确 PR head CI 和独立 main CI 为验收证据。

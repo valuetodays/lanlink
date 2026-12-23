@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/lanlink-core", "crates/lanlink-ipc", "apps/cli", "apps/daemon"]
+members = ["crates/lanlink-core", "crates/lanlink-ipc", "crates/lanlink-network", "apps/cli", "apps/daemon"]
 resolver = "3"
 
 [workspace.package]
