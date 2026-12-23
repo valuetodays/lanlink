@@ -1,4 +1,5 @@
-//! Read-only native IPv4 snapshot. No selection, socket or network traffic.
+//! Native IPv4 snapshot and loopback-only packet metadata transport.
+//! No production LAN selection or broadcast in this increment.
 #![deny(unsafe_op_in_unsafe_fn)]
 
 use lanlink_core::discovery_policy::{InterfaceAddress, MAX_SNAPSHOT_ADDRESSES};
@@ -6,6 +7,8 @@ use std::io;
 
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 mod linux;
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+pub mod linux_udp;
 #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
 mod windows;
 
