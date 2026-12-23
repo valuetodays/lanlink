@@ -28,11 +28,11 @@
 | ID | 能力 / 验证目标 | 证据要求 | 阶段 | 状态 |
 | --- | --- | --- | --- | --- |
 | C19 | 跨平台工程基线 | Windows/Linux CI、版本、格式/Clippy/测试/构建与产物检查 | P00 | verified（CI + Windows 10/11、Ubuntu 实机） |
-| C20 | Daemon 与本机 IPC 生命周期 | 启停、重复启动、权限边界、异常、退出与资源释放 | P01 | in-progress（P01.03 生命周期 CI verified；.05/.06 综合权限与实机待验证） |
-| C21 | CLI 正式接口 | help/version/status、文本及 JSON/JSONL 输出、退出码、事件订阅与超时；发送命令随 F01–F03 开发 | P01–P05 | in-progress（P01.03C1/C2 启动/状态/停止、P01.04A Core 订阅机制、P01.04B1/B2 Linux/Windows 实际 IPC 订阅输送 CI verified；P01.04C 正式 CLI 接收/取消/超时/格式双平台 CI verified（docs/20-event-subscriptions.md）；网络、综合权限及用户机验收待后续） |
+| C20 | Daemon 与本机 IPC 生命周期 | 启停、重复启动、权限边界、异常、退出与资源释放 | P01 | in-progress（P01.03 生命周期及 P01.05B 本机不同账号权限负例、恢复 CI verified；.06 用户机验收待执行，跨机器权限未实测） |
+| C21 | CLI 正式接口 | help/version/status、文本及 JSON/JSONL 输出、退出码、事件订阅与超时；发送命令随 F01–F03 开发 | P01–P05 | in-progress（P01.03C1/C2 启动/状态/停止、P01.04A Core 订阅机制、P01.04B1/B2 Linux/Windows 实际 IPC 订阅输送 CI verified；P01.04C 正式 CLI 接收/取消/超时/格式双平台 CI verified（docs/20-event-subscriptions.md）；P01.05B 混合并发及本机权限负例 CI verified；网络与用户机验收待后续） |
 | C22 | Windows ↔ Linux 文本/图片/文件 | 两端版本、双向正常/失败用例、实际内容和完整性证据 | P03–P05 | planned |
 | C23 | CLI ↔ GUI 共用常驻服务 | GUI 与 CLI 同时接入、不抢占端口、关闭客户端不停止服务 | P06 | planned |
-| C24 | 统一文件日志 | 实际日志、等级过滤、滚动/保留上限、异常、隐私、CLI stdout 隔离 | P00.03/P01/P06 | in-progress（CLI 与核心 CI 及实机 smoke 通过；Daemon/Desktop 待接入） |
+| C24 | 统一文件日志 | 实际日志、等级过滤、滚动/保留上限、异常、隐私、CLI stdout 隔离 | P00.03/P01/P06 | in-progress（CLI 与核心 CI 及 P00 实机 smoke 通过；Daemon 文件日志及隐私 CI verified（docs/21-phase-01-integration-verification.md）；用户机及 Desktop 待后续） |
 
 P00.01 工具链探测已通过 [CI #1](https://github.com/valuetodays/lanlink/actions/runs/51020517163)（[证据](10-toolchain-baseline.md)），P00.02 workspace 与最小 CLI 已通过 [CI #4](https://github.com/valuetodays/lanlink/actions/runs/51023188420)，尚不代表完整 C21 CLI 接收/发送功能通过；P00.03 文件日志核心与 CLI 已通过 [CI #8](https://github.com/valuetodays/lanlink/actions/runs/51025906507)，[规范与限制](11-engineering-logging.md)；P00.04 测试基础已通过 [CI #13](https://github.com/valuetodays/lanlink/actions/runs/51027690653)，受控失败断言见 [CI #12](https://github.com/valuetodays/lanlink/actions/runs/51027460452)；P00.05 双平台 Release CI 已通过 [CI #18](https://github.com/valuetodays/lanlink/actions/runs/51031526202)，仓库级保护与红灯不可合并已通过 [CI #22](https://github.com/valuetodays/lanlink/actions/runs/51036233807) / PR #8 blocked 状态验证（[门禁规范](13-ci-quality-gate.md)）；P00.06 双平台 Debug/Release 归档、下载 SHA-256 和实际执行已通过 [CI #25](https://github.com/valuetodays/lanlink/actions/runs/51037345851)（[产物规范](14-build-provenance.md)）；P00.07 三目标机实机验收均通过（[实机证据](15-phase-00-acceptance.md)），C19 verified；P01.01 待开始（[P01 计划](16-phase-01-implementation-plan.md)）。产品阶段状态见 [路线](01-product-roadmap.md)。
 

@@ -314,3 +314,8 @@ jobs:
         timeout-minutes: 2
         shell: bash
         run: python tools/p01-04/verify-cli-subscriptions.py
+
+      - name: P01.05B downloaded Release integrated IPC
+        timeout-minutes: 3
+        shell: bash
+        run: python tools/p01-05/verify-integrated-ipc.py ci-download/release
