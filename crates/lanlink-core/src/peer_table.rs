@@ -400,7 +400,11 @@ mod tests {
         assert_eq!(result.disposition, Disposition::Accepted);
         assert_eq!(
             kinds(&result),
-            [ChangeKind::Stale, ChangeKind::Forgotten, ChangeKind::Discovered]
+            [
+                ChangeKind::Stale,
+                ChangeKind::Forgotten,
+                ChangeKind::Discovered
+            ]
         );
         assert_eq!(t.peers().len(), 2);
     }
@@ -451,7 +455,10 @@ mod tests {
                 ..PeerPolicy::default()
             },
         ] {
-            assert!(matches!(PeerTable::new(policy), Err(TableError::InvalidPolicy)));
+            assert!(matches!(
+                PeerTable::new(policy),
+                Err(TableError::InvalidPolicy)
+            ));
         }
         let mut t = table();
         observe(&mut t, 0, 1, 1);
