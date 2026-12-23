@@ -63,7 +63,7 @@ Actions ZIP 不保留 executable bit，Linux 需 chmod。测试机器不需要�
 以上为 PR 产物，不是正式发布或 main 候选；最终 head CI 与 main 产物 ID、校验结果记录在 PR #10 合并评论。Windows/Linux 实机（含无 Rust 环境）留 P00.07，不提前进行网络研发。
 
 
-## 6. P01.05A 双 binary 归档（待 CI 验证）
+## 6. P01.05A 双 binary 归档（CI verified）
 
 当前工作流采用 schema 2，与历史 P00.06 文件集合明确区分：
 
