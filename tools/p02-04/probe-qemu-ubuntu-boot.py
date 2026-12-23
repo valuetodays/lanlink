@@ -20,6 +20,20 @@ SIGNALS = {
     "systemd": b"systemd[1]",
     "cloud_init": b"cloud-init",
     "nocloud": b"DataSourceNoCloud",
+    "panic_vfs": b"VFS: Unable to mount root fs",
+    "panic_init": b"Attempted to kill init",
+    "no_init": b"No working init found",
+    "oom": b"Out of memory",
+    "root_unknown_block": b"unknown-block(",
+    "storage": b"hv_storvsc",
+    "vmbus": b"hv_vmbus",
+    "systemd_failed": b"Failed to start",
+    "systemd_dependency": b"Dependency failed",
+    "emergency": b"emergency mode",
+    "systemd_wait": b"A start job is running",
+    "cloud_local": b"cloud-init-local.service",
+    "cloud_failed": b"Failed to start cloud-init",
+    "cloud_disabled": b"cloud-init is disabled",
 }
 
 
