@@ -165,6 +165,15 @@ jobs:
             sha256sum --check SHA256SUMS
             cat BUILD-MANIFEST.txt SHA256SUMS
           )
+      - name: P02.04 isolated Linux discovery
+        if: runner.os == 'Linux'
+        timeout-minutes: 2
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build -p lanlink-network --example isolated_discovery --locked
+          python tools/p02-04/verify-linux-isolation.py target/debug/examples/isolated_discovery
+
       - name: Upload traceable CI binaries
         id: upload
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
