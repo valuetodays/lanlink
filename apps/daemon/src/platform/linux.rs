@@ -1,4 +1,6 @@
 use crate::STOP;
+#[cfg(test)]
+use crate::session::PeerFixture;
 use crate::session::{Progress, Session, Transport, UsersOwner};
 use lanlink_core::subscriptions::Hub;
 use lanlink_ipc::linux::{
@@ -168,6 +170,8 @@ pub struct Instance {
     sessions: Vec<Session<UnixStream>>,
     hub: Hub,
     users: UsersOwner,
+    #[cfg(test)]
+    peer_fixture: PeerFixture,
     fixture_tick: Option<Instant>,
     listener: UnixListener,
     _socket_path: SocketPath,
@@ -204,6 +208,8 @@ impl Instance {
             sessions: Vec::new(),
             hub: Hub::default(),
             users: UsersOwner::default(),
+            #[cfg(test)]
+            peer_fixture: PeerFixture::default(),
             fixture_tick: (std::env::var_os("LANLINK_TEST_FIXTURE_EVENTS").as_deref()
                 == Some(std::ffi::OsStr::new("1")))
             .then(Instant::now),
@@ -228,7 +234,7 @@ impl Instance {
 
     #[cfg(test)]
     pub fn install_snapshot_fixture(&mut self, table: lanlink_core::peer_table::PeerTable) {
-        self.users.install_fixture(table);
+        self.peer_fixture.install(table);
     }
 
     #[cfg(test)]
@@ -238,7 +244,7 @@ impl Instance {
             &mut lanlink_core::peer_table::PeerTable,
         ) -> Vec<lanlink_core::peer_table::PeerChange>,
     ) -> io::Result<()> {
-        self.users.apply_peer_fixture(&mut self.hub, apply)
+        self.peer_fixture.apply(&mut self.hub, apply)
     }
 
     #[cfg(test)]
@@ -270,12 +276,16 @@ impl Instance {
                 .map_err(|_| io::Error::other("fixture event failed"))?;
             self.fixture_tick = Some(Instant::now() + Duration::from_millis(50));
         }
+        #[cfg(test)]
+        let peers = self.peer_fixture.peers();
+        #[cfg(not(test))]
+        let peers = None;
         let mut index = 0;
         while index < self.sessions.len() {
             if STOP.load(Ordering::Relaxed) {
                 break;
             }
-            match self.sessions[index].poll(&mut self.hub, &mut self.users) {
+            match self.sessions[index].poll(&mut self.hub, &mut self.users, peers) {
                 Ok(Progress::Pending) => index += 1,
                 Ok(Progress::Stop) => {
                     STOP.store(true, Ordering::Relaxed);
