@@ -214,12 +214,27 @@ def host_run(args, iface, peer, excluded, denied, control):
             report("[PASS] excluded peer absent and no candidate packets, including stop")
 
 
+def probe_receive(sock, control):
+    """Return (datagram, ICMP indication); never count ICMP as a UDP reply."""
+    try:
+        return sock.recvfrom(8192), False
+    except socket.timeout:
+        return None, False
+    except ConnectionResetError as error:
+        # Winsock recvfrom WSAECONNRESET on UDP can report an earlier ICMP
+        # Port Unreachable. Only the negative probe expects that indication.
+        # Continue the same bounded observation; all other errors fail closed.
+        if not control and getattr(error, "winerror", None) == 10054:
+            return None, True
+        raise
+
+
 def probe_run(args, iface, peer, control):
     # Verify candidate identity/absence before occupying the port ourselves.
     direct_routes(args.index, iface, peer)
     with binaries(args.artifact):
         pass
-    sent = received = answers = 0
+    sent = received = answers = unreachable = 0
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
@@ -243,15 +258,20 @@ def probe_run(args, iface, peer, control):
             if number == 8:
                 deadline += 2
             while time.monotonic() < deadline:
-                try:
-                    data, source = sock.recvfrom(8192)
-                except socket.timeout:
+                datagram, icmp = probe_receive(sock, control)
+                if icmp:
+                    unreachable += 1
+                    if unreachable == 1:
+                        report("[INFO] UDP receive WSAECONNRESET=10054; continuing bounded negative probe")
+                if datagram is None:
                     continue
+                data, source = datagram
                 if source == (str(peer), PORT) or envelope(data, HOST):
                     received += 1
                     if source == (str(peer), PORT) and envelope(data, HOST) and data.split(b":", 5)[4] == b"3":
                         answers += 1
-    report(f"sent={sent} candidate_received={received} candidate_answers={answers}")
+    report(f"sent={sent} candidate_received={received} candidate_answers={answers} "
+           f"icmp_port_unreachable_indications={unreachable}")
     require(sent == 16, "incomplete stimuli")
     require(answers > 0 if control else received == 0, "unexpected selected/excluded reply result")
     report("[PASS] scoped synthetic UDP probe")
@@ -301,7 +321,9 @@ def main():
     except (p01.Failure, KeyboardInterrupt, OSError, ValueError, KeyError,
             zipfile.BadZipFile, subprocess.SubprocessError) as error:
         report("[FAIL] " + (str(error) if isinstance(error, p01.Failure)
-                           else type(error).__name__ + " (details omitted)"))
+                           else type(error).__name__ + (f" winerror={error.winerror}"
+                                if type(getattr(error, "winerror", None)) is int else "")
+                                + " (details omitted)"))
     finally:
         report(f"[END] {datetime.now(timezone.utc).isoformat()} elapsed={time.monotonic()-started:.3f}s exit={rc}")
     return rc
