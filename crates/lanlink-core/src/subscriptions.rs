@@ -1,6 +1,9 @@
-//! Single-owner, transport-neutral live fan-out for synthetic events.
-use crate::ipc::ErrorCode;
+//! Single-owner, transport-neutral live fan-out for typed events.
+use crate::ipc::peer_events::encode_peer_event;
 use crate::ipc::subscription::{MAX_FIXTURE_TEXT_BYTES, encode_event};
+use crate::ipc::{ErrorCode, ProtocolError};
+use crate::peer_snapshot::valid_key;
+use crate::peer_table::PeerChange;
 use std::collections::{BTreeMap, VecDeque};
 
 /// Leave one of the 32 candidate IPC connections available for control.
@@ -87,6 +90,21 @@ impl Hub {
         if text.len() > MAX_FIXTURE_TEXT_BYTES {
             return Err(ErrorCode::InvalidFrame);
         }
+        self.publish(|id, event_id| encode_event(id, event_id, text))
+    }
+
+    /// One ordered observation notification. Validate even without subscribers.
+    pub fn publish_peer(&mut self, change: &PeerChange) -> Result<String, ErrorCode> {
+        if !valid_key(&change.key) {
+            return Err(ErrorCode::InvalidFrame);
+        }
+        self.publish(|id, event_id| encode_peer_event(id, event_id, change))
+    }
+
+    fn publish(
+        &mut self,
+        encode: impl Fn(&str, &str) -> Result<Vec<u8>, ProtocolError>,
+    ) -> Result<String, ErrorCode> {
         let next = self
             .last_event
             .checked_add(1)
@@ -101,7 +119,7 @@ impl Hub {
                 if queue.overflow {
                     Ok(None)
                 } else {
-                    encode_event(&id.wire_id(), &event_id, text).map(Some)
+                    encode(&id.wire_id(), &event_id).map(Some)
                 }
             })
             .collect();
@@ -225,5 +243,114 @@ mod tests {
         assert_eq!(hub.publish_fixture("valid").unwrap(), "e-1");
         assert!(hub.unsubscribe(ids[0]));
         assert_ne!(hub.subscribe().unwrap(), ids[0]);
+    }
+
+    #[test]
+    fn peer_notifications_follow_table_order_and_new_subscriber_has_no_history() {
+        use crate::ipc::peer_events::decode_peer_event;
+        use crate::peer_snapshot::SnapshotSequence;
+        use crate::peer_table::{ChangeKind, PeerPolicy, PeerState, PeerTable};
+        use std::net::{Ipv4Addr, SocketAddrV4};
+        use std::time::Duration;
+
+        let mut table = PeerTable::new(PeerPolicy::default()).unwrap();
+        let endpoint = SocketAddrV4::new(Ipv4Addr::new(192, 0, 2, 1), 2425);
+        let mut hub = Hub::default();
+        let early = hub.subscribe().unwrap();
+        let first = table
+            .observe(Duration::ZERO, 1, endpoint, b"1:1:user:host:1:")
+            .unwrap();
+        assert_eq!(first.changes.len(), 1);
+        assert_eq!(hub.publish_peer(&first.changes[0]).unwrap(), "e-1");
+        let late = hub.subscribe().unwrap();
+        assert_eq!(hub.pop(late), Ok(None));
+        let changes = table
+            .observe(Duration::from_secs(60), 1, endpoint, b"1:2:user:host:1:")
+            .unwrap()
+            .changes;
+        assert_eq!(
+            changes.iter().map(|change| change.kind).collect::<Vec<_>>(),
+            vec![ChangeKind::Stale, ChangeKind::Reappeared]
+        );
+        for change in &changes {
+            hub.publish_peer(change).unwrap();
+        }
+        let initial = hub.pop(early).unwrap().unwrap();
+        assert_eq!(
+            decode_peer_event(&initial, &early.wire_id())
+                .unwrap()
+                .change,
+            first.changes[0]
+        );
+        for change in &changes {
+            for id in [early, late] {
+                let payload = hub.pop(id).unwrap().unwrap();
+                assert_eq!(
+                    decode_peer_event(&payload, &id.wire_id()).unwrap().change,
+                    *change
+                );
+            }
+        }
+        assert_eq!(hub.pop(late), Ok(None));
+        let view = SnapshotSequence::default().capture(&table).unwrap();
+        assert_eq!(view.rows()[0].peer.state, PeerState::Online);
+        assert_eq!(view.rows()[0].key, changes[1].key);
+        // Refresh changes current row timing but is not a semantic notification.
+        let refresh = table
+            .observe(Duration::from_secs(61), 1, endpoint, b"1:3:user:host:1:")
+            .unwrap();
+        assert!(refresh.changes.is_empty());
+        for change in table.forget_all() {
+            assert_eq!(change.kind, ChangeKind::Forgotten);
+            hub.publish_peer(&change).unwrap();
+        }
+        let payload = hub.pop(late).unwrap().unwrap();
+        assert_eq!(
+            decode_peer_event(&payload, &late.wire_id())
+                .unwrap()
+                .change
+                .kind,
+            ChangeKind::Forgotten
+        );
+        assert!(table.peers().is_empty());
+    }
+
+    #[test]
+    fn peer_fanout_shares_sequence_and_overflow_budget_with_fixture_events() {
+        use crate::ipc::peer_events::decode_peer_event;
+        use crate::peer_table::{ChangeKind, PeerKey};
+        use std::net::{Ipv4Addr, SocketAddrV4};
+
+        let mut hub = Hub::default();
+        let mut change = PeerChange {
+            kind: ChangeKind::Discovered,
+            key: PeerKey {
+                interface_scope: 1,
+                endpoint: SocketAddrV4::new(Ipv4Addr::new(192, 0, 2, 1), 2425),
+                sender_name: vec![b'a'; 255],
+                sender_host: Vec::new(),
+            },
+        };
+        assert_eq!(hub.publish_peer(&change), Err(ErrorCode::InvalidFrame));
+        change.key.sender_host = vec![b'b'; 255];
+        let slow = hub.subscribe().unwrap();
+        let fast = hub.subscribe().unwrap();
+        assert_eq!(hub.publish_fixture("fixture").unwrap(), "e-1");
+        assert_eq!(next(&mut hub, fast), "e-1");
+        for _ in 1..=MAX_QUEUED_EVENTS {
+            let event_id = hub.publish_peer(&change).unwrap();
+            let payload = hub.pop(fast).unwrap().unwrap();
+            assert_eq!(
+                decode_peer_event(&payload, &fast.wire_id()).unwrap().event_id,
+                event_id
+            );
+        }
+        assert_eq!(hub.pop(slow), Err(ErrorCode::SubscriptionOverflow));
+        assert_eq!(hub.pop(fast), Ok(None));
+        assert!(hub.unsubscribe(slow));
+        let new = hub.subscribe().unwrap();
+        assert_eq!(hub.pop(new), Ok(None));
+        assert!(hub.publish_peer(&change).is_ok());
+        assert!(hub.pop(new).unwrap().is_some());
     }
 }
