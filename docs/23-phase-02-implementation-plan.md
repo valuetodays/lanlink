@@ -372,3 +372,15 @@ Hyper-V 同时在原 180 秒/4MiB 界限内对 EOF/pipe IO 断连尝试重连（
 以上均为宿主首次观测时间而非来宾精确服务耗时。四次实际启动均无 wait-online failure 标签、systemd_failed_text=false、serial_end=marker，严格 nonce/OS/loopback-only 证据通过，资源清理通过；镜像派生单测、原盘不变及派生逻辑扇区核验成功。与 #20 的约 120 秒阻塞对照支持 wait-online 为主要原因，改善来自离线专用服务 mask，而非放宽超时或跳过 cloud-init。QEMU 使用 TCG，启动其他阶段仍受 runner 性能波动影响，不承诺固定耗时。
 
 已请求 #23 从 prepare 重跑（同一 head、重新生成介质并运行两个依赖 job），作为精确 head 重复验证；最终状态以该 run 的 attempt 2 实际记录和 PR #52 验收为准。合并前仍须检查最终文档提交的两端必需 CI；合并后检查 main 独立实验和必需 CI。Windows 来宾、带 NIC 私有拓扑 UDP、Windows 11 实机、真实 LAN、Win10 仍未由本实验验证，不改变能力矩阵和产品范围。
+
+### 8.21 d2b2b 单来宾 Private NIC 资格实验（2026-12-24）
+
+[PR #52](https://github.com/valuetodays/lanlink/pull/52) 已合并 main `41abd2117e7ea4250044fa3ac9bb5f378d0a402a`；[main CI #182](https://github.com/valuetodays/lanlink/actions/runs/51468337205) 双端 success，[main 离线实验 #25](https://github.com/valuetodays/lanlink/actions/runs/51468337130) success，Hyper-V 72.985s/QEMU 156.988s 完整 marker；[最终验收](https://github.com/valuetodays/lanlink/pull/52#issuecomment-8013874398)。仅无 NIC 派生镜像资格验证。
+
+下一增量只验证 Ubuntu 24.04 在真实 Hyper-V Private switch 上有且仅有一张已配置 guest NIC。假设：原始签名镜像的 systemd-networkd-wait-online 可在显式静态网络配置后成功，不应使用 §8.20 离线 mask。复用 prepare 的签名、原始 QCOW2/VHDX 逻辑扇区及虚拟容量一致、Hyper-V 内核存储资格；新增显式 private-nic profile，不调用离线派生脚本，独立 `private-guest.vhdx`、`private-seed.iso` 文件名和精确 SHA256 清单、独立 artifact，不允许错用无 NIC 介质。
+
+NoCloud seed 匹配合成本地管理 MAC `02:00:00:00:02:01`，网卡 `lanlink0`，文档保留 IPv4 `192.0.2.1/24`；关闭 DHCP4/DHCP6、RA 与 link-local，无 DNS、无网关。参考 [Netplan MAC 匹配](https://netplan.readthedocs.io/en/1.1.1/matching-interface-by-mac-address/)。来宾 Python 以只读 `ip -j`、sysfs 与 systemctl 检查 Linux Ubuntu 24.04、精确 lo/lanlink0、carrier、合成 MAC、唯一 IPv4 地址和前缀、明确直连路由、IPv4/IPv6 所有表无默认路由、wait-online 未 mask 且真实执行成功。只有全部满足才通过 COM1 输出带本次 run/attempt nonce 的完整固定 marker；不执行外部探测、不启用 LanLink、无 UDP 测试。合成单测覆盖额外 NIC、错误 MAC/地址、无 carrier、默认路由、mask 等拒绝。
+
+Hyper-V 宿主仅显式授权 hosted Windows CI，先清除默认 NIC，再创建 UUID Private switch，验证无管理 OS vNIC；只连接本次唯一 guest 的单一固定 MAC NIC，前后核对实际 switch 类型、连接数和所有 guest 连接归属，拒绝任何其他连接；不创建外部/Internal switch、NAT、宿主 vNIC，不改宿主路由和防火墙。参考 [Add-VMNetworkAdapter](https://learn.microsoft.com/en-us/powershell/module/hyper-v/add-vmnetworkadapter)。保持 180s/4MiB 读取界限、原 timing observer、严格 nonce、仅清理自己创建的 VM、磁盘、Private switch 和临时目录。任何异常失败，不用离线或 loopback 降级代替。独立 workflow `.github/workflows/windows-ubuntu-private-nic-experiment.yml`，原 offline workflow 同时回归共用 prepare/探针，required Toolchain 两端与 Ruleset 不变。
+
+本轮不验证双 guest、Windows guest、UDP、真实 LAN、产品 Daemon/CLI 或 Win10；P02.04 仍 in-progress。实际结果待 CI，不将实现视为通过。下一步在单 NIC 资格通过后再考虑两个独立 Private switch 上的多 guest 拓扑及合法 Windows 来宾介质。
