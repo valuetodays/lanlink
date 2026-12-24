@@ -4,10 +4,12 @@ import argparse
 import copy
 import ipaddress
 import importlib.util
+import os
 from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+import uuid
 
 import yaml
 
@@ -26,9 +28,20 @@ from pathlib import Path
 import subprocess
 import sys
 
+class CheckFailure(ValueError):
+    pass
+
 def check(condition, label):
     if not condition:
-        raise ValueError(label)
+        raise CheckFailure(label)
+
+def failure_reason(error):
+    if isinstance(error, CheckFailure) and str(error) in {
+        "interfaces", "links", "address_interfaces", "link", "addresses", "default_route",
+        "route_interface", "connected_routes", "forwarding", "wait_online", "os",
+    }:
+        return str(error)
+    return "runtime_error"
 
 def validate(interfaces, addresses, routes4, routes6, links, service, forwarding):
     check(set(interfaces) == {"lo", *LINKS}, "interfaces")
@@ -41,16 +54,20 @@ def validate(interfaces, addresses, routes4, routes6, links, service, forwarding
         check(len(info) == 1 and {(a["family"], a["local"], a["prefixlen"]) for a in info}
               == {("inet", address, 24)}, "addresses")
         expected_routes.add((str(ipaddress.ip_network(address + "/24", strict=False)), name))
-    forbidden = {"default", "0.0.0.0/0", "::/0"}
-    check(not any(route.get("dst") in forbidden for route in routes4 + routes6), "default_route")
-    check(all(route.get("dev") in {"lo", *LINKS} for route in routes4 + routes6), "route_interface")
-    connected = {(r.get("dst"), r.get("dev")) for r in routes4
-                 if r.get("scope") == "link" and r.get("protocol") == "kernel"}
-    check(connected == expected_routes, "connected_routes")
+    validate_routes(routes4, routes6, expected_routes)
     check(len(forwarding) == 2 + 2 * len(LINKS) and all(v == "0" for v in forwarding), "forwarding")
     check(service.get("LoadState") == "loaded" and service.get("Result") == "success"
           and service.get("ExecMainStatus") == "0"
           and int(service.get("ExecMainStartTimestampMonotonic", "0")) > 0, "wait_online")
+
+def validate_routes(routes4, routes6, expected_routes):
+    forbidden = {"default", "0.0.0.0/0", "::/0"}
+    check(not any(route.get("dst") in forbidden for route in routes4 + routes6), "default_route")
+    check(all(route.get("dev") in {"lo", *LINKS} for route in routes4 + routes6), "route_interface")
+    connected = {(r.get("dst"), r.get("dev")) for r in routes4
+                 if r.get("scope") == "link" and r.get("protocol") == "kernel"
+                 and r.get("type", "unicast") == "unicast"}
+    check(connected == expected_routes, "connected_routes")
 
 def ip(*args):
     return json.loads(subprocess.check_output(["ip", "-j", *args], timeout=5))
@@ -75,9 +92,10 @@ def main():
         message = "LANLINK_DUAL_TOPOLOGY role=" + ROLE + " nonce=" + sys.argv[1] + " os=ubuntu-24.04 nics=" + count + " no-default-route forwarding=off wait-online=success"
         with open("/dev/ttyS0", "w", encoding="ascii") as serial:
             serial.write("\n" + message + "\n")
-    except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
         with open("/dev/ttyS0", "w", encoding="ascii") as serial:
-            serial.write("\nLANLINK_DUAL_TOPOLOGY_CHECK_FAILED\n")
+            serial.write("\nLANLINK_DUAL_TOPOLOGY_CHECK_FAILED role=" + ROLE + " nonce=" + sys.argv[1]
+                         + " reason=" + failure_reason(error) + "\n")
         raise SystemExit(1)
 
 if __name__ == "__main__":
@@ -140,6 +158,16 @@ class Tests(unittest.TestCase):
             actual_links = {name: (mac, "1") for name, (mac, _) in links.items()}
             args = [["lo", *links], addresses, routes, [], actual_links, service, ["0"] * (2 + 2 * len(links))]
             scope["validate"](*args)
+            # ip route show table all includes kernel broadcast routes in the local table.
+            broadcast = [{"dst": str(ipaddress.ip_network(addr + "/24", strict=False).broadcast_address),
+                          "dev": name, "scope": "link", "protocol": "kernel", "type": "broadcast",
+                          "table": "local"} for name, (_, addr) in links.items()]
+            scope["validate"](*(args[:2] + [routes + broadcast] + args[3:]))
+            extra_route = {"dst": "203.0.113.0/24", "dev": "lanlink0", "scope": "link", "protocol": "kernel"}
+            with self.assertRaisesRegex(ValueError, "^connected_routes$"):
+                scope["validate"](*(args[:2] + [routes + broadcast + [extra_route]] + args[3:]))
+            self.assertEqual(scope["failure_reason"](scope["CheckFailure"]("connected_routes")), "connected_routes")
+            self.assertEqual(scope["failure_reason"](ValueError("private path")), "runtime_error")
             self.assertEqual(set(profile["network-config"]["ethernets"]), set(links))
             bad_mac = dict(actual_links, lanlink0=("00:00:00:00:00:00", "1"))
             bad_carrier = dict(actual_links, lanlink0=(links["lanlink0"][0], "0"))
@@ -160,12 +188,51 @@ class Tests(unittest.TestCase):
         self.assertEqual(len({expected("123-1", role)["meta-data"]["instance-id"] for role in ROLES}), 3)
 
 
+def route_self_test():
+    # Disposable Linux namespace; no host NICs, forwarding changes, or external traffic.
+    if (os.environ.get("GITHUB_ACTIONS") != "true" or
+            os.environ.get("LANLINK_RUNNER_ENVIRONMENT") != "github-hosted" or
+            os.environ.get("RUNNER_OS") != "Linux"):
+        raise ValueError("hosted Linux runner required")
+    namespace = "lanlink-dual-" + uuid.uuid4().hex
+    def run(*args):
+        return subprocess.check_output(["ip", *args], timeout=10)
+    run("netns", "add", namespace)
+    try:
+        for name, (_, address) in ROLES["a"].items():
+            run("-n", namespace, "link", "add", name, "type", "dummy")
+            run("-n", namespace, "addr", "add", address + "/24", "brd", "+", "dev", name)
+            run("-n", namespace, "link", "set", name, "up")
+        import json
+        routes4 = json.loads(run("-n", namespace, "-j", "-4", "route", "show", "table", "all"))
+        routes6 = json.loads(run("-n", namespace, "-j", "-6", "route", "show", "table", "all"))
+        expected_routes = {(str(ipaddress.ip_network(addr + "/24", strict=False)), name)
+                           for name, (_, addr) in ROLES["a"].items()}
+        if not any(r.get("type") == "broadcast" and r.get("scope") == "link" and
+                   r.get("protocol") == "kernel" for r in routes4):
+            raise ValueError("real broadcast route fixture missing")
+        scope = {"__name__": "fixture"}
+        exec(compile(expected("123-1", "a")["user-data"]["runcmd"][0][3], "fixture", "exec"), scope)
+        scope["validate_routes"](routes4, routes6, expected_routes)
+        legacy_routes = {(r.get("dst"), r.get("dev")) for r in routes4
+                         if r.get("scope") == "link" and r.get("protocol") == "kernel"}
+        if legacy_routes == expected_routes:
+            raise ValueError("legacy predicate regression not reproduced")
+        print("[PASS] real isolated kernel broadcast route regression reproduced and corrected")
+    finally:
+        run("netns", "delete", namespace)
+    print("[PASS] disposable route namespace removed")
+
+
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("mode", choices=["build", "self-test"])
+    parser.add_argument("mode", choices=["build", "self-test", "route-self-test"])
     parser.add_argument("nonce", nargs="?")
     parser.add_argument("output", nargs="?", type=Path)
     args = parser.parse_args()
+    if args.mode == "route-self-test":
+        route_self_test()
+        return 0
     if args.mode == "self-test":
         return 0 if unittest.TextTestRunner(verbosity=2).run(
             unittest.defaultTestLoader.loadTestsFromTestCase(Tests)).wasSuccessful() else 1
