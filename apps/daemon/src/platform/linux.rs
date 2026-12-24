@@ -1,5 +1,5 @@
 use crate::STOP;
-use crate::session::{Progress, Session, Transport};
+use crate::session::{Progress, Session, Transport, UsersOwner};
 use lanlink_core::subscriptions::Hub;
 use lanlink_ipc::linux::{
     denied, effective_uid, private_dir, probe_connect, runtime_path, socket_metadata,
@@ -167,6 +167,7 @@ pub struct Instance {
     // Close connections and listener before removing socket and releasing lock.
     sessions: Vec<Session<UnixStream>>,
     hub: Hub,
+    users: UsersOwner,
     fixture_tick: Option<Instant>,
     listener: UnixListener,
     _socket_path: SocketPath,
@@ -202,6 +203,7 @@ impl Instance {
         Ok(Self {
             sessions: Vec::new(),
             hub: Hub::default(),
+            users: UsersOwner::default(),
             fixture_tick: (std::env::var_os("LANLINK_TEST_FIXTURE_EVENTS").as_deref()
                 == Some(std::ffi::OsStr::new("1")))
             .then(Instant::now),
@@ -253,7 +255,7 @@ impl Instance {
             if STOP.load(Ordering::Relaxed) {
                 break;
             }
-            match self.sessions[index].poll(&mut self.hub) {
+            match self.sessions[index].poll(&mut self.hub, &mut self.users) {
                 Ok(Progress::Pending) => index += 1,
                 Ok(Progress::Stop) => {
                     STOP.store(true, Ordering::Relaxed);

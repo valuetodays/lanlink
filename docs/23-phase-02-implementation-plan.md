@@ -605,7 +605,7 @@ B 拆为 B1 纯核心（本增量）及 B2 IPC/CLI 快照传输与所有者接�
 
 **B2a 最终验收**：PR #62 squash main `2328c9812caf5a212103fa710942723314508e34`；精确 PR head `085be27cb64d7077f2cf9c7d132d40bbd3bf0e0e`，[PR CI #211](https://github.com/valuetodays/lanlink/actions/runs/51523289023) Windows/Linux success（jobs 159231943037/159231943524），两个日志五项 codec 测试及下载 Release disabled users 回归通过；[main CI #212](https://github.com/valuetodays/lanlink/actions/runs/51523809908) 双平台 success（jobs 159233598197/159233598585），main HEAD 与 run 已核验。#209 rustfmt、#210 strict Clippy 失败，修正后完整重跑，无豁免。[最终 PR 记录](https://github.com/valuetodays/lanlink/pull/62#issuecomment-8023005302)。无实际 live IPC。
 
-### 9.5 P02.05B2b1 正式查询客户端与 CLI 完整快照输出（实现待 CI）
+### 9.5 P02.05B2b1 正式查询客户端与 CLI 完整快照输出（双平台 CI 通过）
 
 B2b 分为 b1 接收/呈现、b2 daemon owner/session 逐页发送及原生 IPC 验证；本次只改变客户端与呈现层，Daemon 仍回 disabled，不能从非产品 fixture 假造实际发现状态。
 
@@ -613,3 +613,14 @@ B2b 分为 b1 接收/呈现、b2 daemon owner/session 逐页发送及原生 IPC 
 - 原 Daemon poll loop Linux 50ms、Windows 10ms，最多 128 页仅每页一轮在 Linux 就需约 6.4s，现有 5s 一次交换不能直接套用。候选查询连接 3s、exchange 20s 绝对截止（总计最多 23s），请求写与首次响应共享原 5s，后续每帧 min(5s, 总剩余)，收到数据不延长总截止；解码后再次检查帧 deadline。止于完成 marker 不读 EOF（避免 Windows drain 与 client 等待互锁）。此值待 b2 实际 worst-case native IPC 验证，不是已测传输耗时；不修改 status/stop 或 subscription 时限，不延长 disabled 首帧期限。
 - CLI enabled JSON 单对象：ok, discovery="enabled", snapshot_id, total, peers；行字段与 §9.4 wire row 相同，省略 stage/offset，原始 name/host 只输出规范 lowercase hex。文本使用固定状态、scope/endpoint 和安全可逆 byte escape，标明 observations 非认证身份。空 enabled 与 disabled 不混同。无原始名字、地址或正文写入默认日志；只有 stdout 可呈现结果。JSON 每行只使用规范 IPv4、数字、固定 enum 与 hex，不插入任意原始字符串；收集完成后逐行序列化，不额外复制整份快照。输出 IO 故障仍按原 CLI 规则失败。
 - client 单测覆盖片段化、空/33/4096 行完整与缺失结束、原始顺序、中途 error 及已过期 deadline；CLI 测试 disabled/not-running、空 enabled、非 UTF8/引号/反斜杠/双向控制字节展示及精确 JSON。现有 Release 实际进程 disabled 回归仍全量执行。最大快照仅内存传输单测，不证明 native socket/pipe 时延或 active-stream 资源回收；b2 负责这两项，仍不启用网络。
+
+**B2b1 最终验收**：PR #63 squash main `78dd079542fa419c8478ec218a44b3d4dc55c787`；精确 PR head `5b2cbd7ca1a6877b1c4ccef8cb03a5d066556117`，[PR CI #214](https://github.com/valuetodays/lanlink/actions/runs/51525581835) Windows/Linux success（jobs 159239419742/159239420060）；[main CI #215](https://github.com/valuetodays/lanlink/actions/runs/51526094449) Windows/Linux success（jobs 159241075788/159241076197），四份实际日志均六项 users client/CLI 测试成功和下载 Release disabled users 查询 PASS。本增量核实 main HEAD；#213 rustfmt 失败修正后全量重跑，无豁免。[PR 验收记录](https://github.com/valuetodays/lanlink/pull/63#issuecomment-8023384678)。未证明实际 enabled IPC 性能。
+
+### 9.6 P02.05B2b2a 单所有者快照发送状态机（实现待 CI）
+
+为保持小增量，b2a 接入真实 Daemon Session 与平台共同 owner，以可控分片 transport 单测验证状态和资源边界；b2b 再通过独立测试 namespace 的真实 socket/pipe 进程验证 enabled 流、最大快照耗时与回收。产品仍默认 disabled；本步没有网络 enable 参数、环境变量、模拟产品设备或 socket 开启。
+
+- 每个 native Instance 一个 UsersOwner，含 Option<PeerTable>、SnapshotSequence、Weak lease；disabled 时 table=None。未来 P02.05D 仅允许经授权的 discovery session 在同一 owner 执行点更新此表，不创建第二可变设备表，不从 IPC 启用；真实更新、过期及授权变更仍待 D 接入。本轮非空表仅单测构建，未实现真实发现。
+- users 请求解析后，在 owner 同一线程捕获整个 immutable snapshot。一个 Session 独占一个 Rc lease；owner 只保留 Weak，第二个 enabled 查询在 capture 前拒绝 RESOURCE_LIMIT，不排队、不阻塞其他命令。解除订阅/移除 session、异常或实例停机时所有权释放；Windows 最终帧仍保留 lease 至原 drain 关闭，避免在结果未交付前再占用下一份。stream 无缓存、不跨连接续传。
+- 每次 poll 至多生成/写完一个 pager response 或 completion，单次只保留一个 frame，片段 I/O 不阻塞。Windows native overlapped adapter 仍可有一个 owned write buffer 与一字节额外输入 probe。首帧共享原 request 5s deadline，后续 min(5s, 原 accept 时刻+QUERY_BUDGET=20s)，无进展延长；非末帧写完后下次 owner tick 再生成下一帧。Linux 完成后 close，Windows 原 drain 受最终 frame deadline 限制。EOF、额外输入、断连/写失败、超时只关闭该会话，未完整接收不会向客户端发布成功，stop/status 与原订阅流程保留。
+- 合成 transport 测试：4096 行最大长度名称、多页有序与捕获后源表清空不影响结果、空快照；阻塞首帧期间第二查询 RESOURCE_LIMIT、status 正常、断连后新 ID；额外输入、当前帧/整个快照截止失效不睡眠；Windows-style drain 持有 lease、关闭释放、disabled 兼容。实际 native enabled IPC 时延、stop/订阅与慢 reader 并发以及真实 OS 断连清理在 b2b 验证；CI 保持已有 Release disabled 真实进程门禁，不扩大矩阵。
