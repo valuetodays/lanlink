@@ -547,3 +547,34 @@ READY 宿主首次观察 a/b/c 65.730/33.377/64.722s；RESULT 71.662/71.297/70.9
 **G2 / G3（后续，不提前研发）**：G1 合格后按 §8.25 正例/排除侧 witness 三阶段拓扑，使用真实 Windows 与 Ubuntu guest；先验证网卡、路由、无默认路由/转发、真实 Windows IP_PKTINFO 及色散矩阵，再用当次正式 Rust 下载产物作受控测试。保持两 Private switch、四 attachment、无宿主 vNIC、不改变宿主防火墙和系统路由。待 P02.07 才由维护者完成真实 LAN/目标飞秋，不扩展 Win10 验收。
 
 **当前结论与备选**：G0 尚未满足，未下载/安装任何 Windows 介质，未接受条款、未启动 Guest OS、未创建额外 workflow、未运行跨 OS UDP；本增量仅正式设计与已有验收证据。若评估版许可/配置不适合 hosted runner，维护者可选择已获授权的真实 Win11 测试机或专用自托管环境（隔离方案另行审核），也可明确将跨 OS Guest 资格延期至 P02.07、经维护者确认后推进 P02.05 默认关闭网络的 Daemon 集成；不悄悄改变 P02.04 的验收条件。C00/C02/C04 保持现状，不提前开发 GUI、文本/图片/文件或真实 LAN；已有双平台门禁不变。
+
+## 9. P02.05 Daemon 发现集成
+
+### 9.1 维护者决策与拆分（2026-12-24）
+
+维护者确认产品交付优先，暂缓 §8.27 Windows Guest G0–G3 的 hosted 真实 OS/跨 OS 隔离实验；保留 PR #58 三轮空白硬件及 PR #57 Ubuntu scoped UDP 原证据。未验证项移入 P02.07 Win11/Ubuntu 实机验收清单，仍需明确授权的选中/排除接口、双向真实通信和隔离正/负例，不因延期而降低标准或将 P02.04/C00/C02/C04 标为完全 verified。Win10 延期不变。PR #59 已 squash main `76d5c8eb9765e941d6c1adf56c4607c67b6a2631`，[PR CI #202](https://github.com/valuetodays/lanlink/actions/runs/51515490865) 与 [main CI #203](https://github.com/valuetodays/lanlink/actions/runs/51515975074) 双平台 success。无需继续下载、安装 Windows 媒体或增加 Runner 实验。
+
+| 增量 | 交付与验证 |
+| --- | --- |
+| P02.05A | 正式只读 `users` IPC/CLI，明确 disabled，无实际网络，严格 codec、错误、真实 Release 进程回归 |
+| P02.05B | 单所有者设备表只读视图、明确有界分页/快照、保留原始名称字节并安全展示；拒绝不完整/不一致数据，不猜编码 |
+| P02.05C | 真实产品 peer 事件 schema、有界 fan-out、新订阅无历史、快照/事件一致性与溢出及回归 |
+| P02.05D | 显式授权的 Daemon discovery session 生命周期、定时调度及 transport；默认关闭；受控实际 socket/端口占用/取消/拓扑变化负例；具体启用配置与隐私边界再评审 |
+| P02.06 / .07 | 当次产物综合验证与维护者真实 LAN/目标飞秋验收（含前述延期跨 OS 隔离） |
+
+按小 PR 逐项完成；禁止提前开展后续消息/文件/GUI，不启用未知网络、不增加 CI 矩阵。
+
+### 9.2 P02.05A 只读查询（实现待 CI）
+
+复用本机同 UID/SID 鉴权、IPC v1 4-byte 长度头与 65536 payload 上限；标准 request `method:users`，`params:{}`，仍一连接一请求。新增独立严格 result，不混用 status 的 State 或 subscribe ACK。正常应答：
+
+```json
+{"v":1,"kind":"request","request_id":"r","method":"users","params":{}}
+{"v":1,"kind":"response","request_id":"r","ok":true,"result":{"discovery":"disabled","total":0,"peers":[]}}
+```
+
+当前只允许 disabled/total=0/peers 空数组，任何非空、未知状态、缺字段、重复/额外字段、显式 null、错误关联 ID、错误版本或混合 result/error 均拒绝。保留既有 ErrorCode。尚不冻结 live peer 行 schema 或分页协议，B 先设计有界且不会静默丢数据的快照。当前 `total=0` 仅指没有观察数据，绝不等于局域网无设备。Daemon 共享 Session 路由直接返回明确 disabled，绝不启动网络线程/枚举网卡/打开 UDP；原生命周期及订阅不变，不使用合成事件作为设备。
+
+Client 复用已认证 Linux/Windows native connection 和 bounded transfer（3s connect / 5s frame，绝对 deadline），单次请求、不隐式启停或重试；CLI `lanlink users [--json]` / `lanlink /users [--json]`，成功 exit 0，文本 `Discovery disabled; no devices observed.`，JSON stdout `{"ok":true,"discovery":"disabled","total":0,"peers":[]}`；无 Daemon exit 3、NOT_RUNNING stderr（JSON 模式固定同现有生命周期），不能返回假空列表或启动服务。日志仍仅固定命令结果/耗时，不输出网络数据。help 保留网络通信未实现说明。无需新增依赖或更改 IPC 端点。
+
+验证：Core 成功/错误与严谨 schema 单测，Client 片段化 I/O 与关联负例、CLI 参数/文本 JSON 与错误测试；现有 hosted P01.05B 下载 Release 综合进程脚本新增独立禁用查询（两种语法、JSON/文本、原始 IPC、查询前后 daemon 缺失、查询后 status 仍 running 及已有 stop）。现有 fmt/Clippy/workspace tests、Release、真实进程权限/订阅/恢复门禁全跑，精确 PR head 双端通过才 squash；再 main CI。当前未验证，不宣称正式 LAN 或 Win11 Guest 实验。
