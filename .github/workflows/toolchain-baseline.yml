@@ -355,6 +355,22 @@ jobs:
           echo "[START] $(date -u +%FT%TZ)"
           cargo test -p lanlink-daemon --release --locked --bin lanlink-daemon snapshot_tests::native_peer_process -- --ignored --nocapture
 
+      - name: P02.05C3b native peer pressure
+        timeout-minutes: 3
+        shell: bash
+        run: |
+          set -euo pipefail
+          start=$(date +%s)
+          finish() {
+            rc=$?
+            trap - EXIT
+            echo "[END] $(date -u +%FT%TZ) elapsed=$(( $(date +%s) - start ))s exit=$rc"
+            exit "$rc"
+          }
+          trap finish EXIT
+          echo "[START] $(date -u +%FT%TZ)"
+          cargo test -p lanlink-daemon --release --locked --bin lanlink-daemon snapshot_tests::native_peer_pressure -- --ignored --nocapture
+
       - name: P01.03C1 actual CLI lifecycle
         timeout-minutes: 2
         shell: bash
