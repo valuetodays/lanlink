@@ -101,6 +101,13 @@ impl<T: Transport> Session<T> {
                 Err(error) => (SubscribeOutcome::Failure(error), After::Close),
             };
             self.phase = output(encode_ack(&request.request_id, outcome)?, deadline, after);
+        } else if request.method == "users" {
+            // Discovery is not enabled yet. This path creates no network socket.
+            let payload = ipc::users::encode_response(
+                &request.request_id,
+                ipc::users::UsersOutcome::Disabled,
+            )?;
+            self.phase = output(payload, deadline, After::Close);
         } else {
             let outcome = control::outcome(&request.method);
             let after = if outcome == Outcome::Success(State::Stopping) {
