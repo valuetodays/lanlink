@@ -275,14 +275,14 @@ def wait_disabled(binary):
     raise RuntimeError("daemon discovery not revoked")
 
 
-def verify_daemon(binary, host_ns, host_mount):
+def verify_daemon(release, host_ns, host_mount):
     # Mount only in a fresh, non-propagating mount namespace. The production
     # Unix socket path is deliberately fixed, not configurable by the test.
     require(namespace() != host_ns, "host networking refused")
     require(os.readlink("/proc/self/ns/mnt") != host_mount, "host mounts refused")
     require(os.geteuid() == 0, "mapped root required")
     empty_namespace()
-    require(not any(str(path).startswith("/tmp/") for path in (SCRIPT, binary)),
+    require(not any(str(path).startswith("/tmp/") for path in (SCRIPT, release)),
             "fixture binaries must be outside private tmpfs")
     # Refuse shared mounts even if called with forged namespace arguments.
     require(not any("shared:" in line.split(" - ", 1)[0]
@@ -299,8 +299,8 @@ def verify_daemon(binary, host_ns, host_mount):
             del os.environ[key]
     os.environ["LANLINK_LOG_DIR"] = "/tmp/fixture-logs"
     os.environ["LANLINK_LOG_LEVEL"] = "INFO"
-    # Use the normal Release binaries already built by workspace CI.
-    release = binary.parent.parent.parent / "release"
+    # The caller explicitly selects the verified downloaded Release directory.
+    # No fallback to target/release or PATH.
     daemon = (release / "lanlink-daemon").resolve(strict=True)
     client = (release / "lanlink").resolve(strict=True)
     processes = []
@@ -437,6 +437,7 @@ def main():
     parser.add_argument("--inside", nargs=2)
     parser.add_argument("--daemon-inside", nargs=3)
     parser.add_argument("binary", nargs="?")
+    parser.add_argument("--release-dir", type=Path)
     args = parser.parse_args()
     if args.peer:
         peer(*args.peer)
@@ -446,14 +447,19 @@ def main():
         verify_daemon(Path(args.daemon_inside[0]), *args.daemon_inside[1:])
     else:
         require(args.binary is not None, "compiled fixture path required")
+        require(args.release_dir is not None, "explicit Release directory required")
         binary = Path(args.binary).resolve(strict=True)
+        release = args.release_dir.resolve(strict=True)
+        require(release.is_dir() and all((release / name).is_file()
+                    for name in ("lanlink", "lanlink-daemon")), "Release pair required")
         started = time.monotonic()
         result = 1
         print("[START]", datetime.datetime.now(datetime.timezone.utc).isoformat(), flush=True)
         try:
             result = isolated_run(binary)
             if result == 0:
-                result = isolated_run(binary, daemon=True)
+                print("[CHECK] explicit Release pair; no build-directory fallback", flush=True)
+                result = isolated_run(release, daemon=True)
         finally:
             print("[END]", datetime.datetime.now(datetime.timezone.utc).isoformat(),
                   f"elapsed={time.monotonic() - started:.3f}s exit={result}", flush=True)
