@@ -3,8 +3,9 @@ use super::*;
 use lanlink_core::ipc::subscription::{SubscribeOutcome, decode_ack};
 use lanlink_core::ipc::users_snapshot::{UsersFrame, decode_frame};
 use lanlink_core::ipc::{self, ErrorCode, Outcome, State};
-use lanlink_core::peer_table::{MAX_PEERS, PeerPolicy, PeerTable};
-use lanlink_ipc::test_fixture::{Connection, query};
+use lanlink_core::peer_table::{ChangeKind, MAX_PEERS, PeerChange, PeerPolicy, PeerState, PeerTable};
+use lanlink_ipc::subscription::{ReceiveError, Subscription, SubscriptionEvent};
+use lanlink_ipc::test_fixture::{Connection, query, subscribe};
 use lanlink_ipc::users::QueryResult;
 use std::io::{BufRead, BufReader};
 use std::net::{Ipv4Addr, SocketAddrV4};
@@ -226,4 +227,244 @@ fn native_snapshot_process() {
         Err(ErrorCode::NotRunning)
     ));
     println!("[PASS] stop during native snapshot");
+}
+
+// Only the test child can install or mutate this table. Commands are sent
+// via its private stdin, not through the authenticated product IPC protocol.
+fn peer_step(table: &mut PeerTable, command: &str) -> Vec<PeerChange> {
+    let (time, packet, mode) = match command {
+        "discover" => (0, 1, 1),
+        "refresh" => (1, 2, 3),
+        "update" => (2, 3, 0x0080_0004),
+        "stale" => return table.advance(Duration::from_secs(12)).unwrap(),
+        "reappear" => (13, 4, 1),
+        "exit" => (14, 5, 2),
+        "rediscover" => (16, 6, 1),
+        "forget" => return table.forget_all(),
+        "burst" => {
+            // A bounded batch of 65 actual table transitions with no session
+            // poll between them makes queue overflow deterministic.
+            let mut changes = Vec::new();
+            for port in 1..=65 {
+                changes.extend(
+                    table
+                        .observe(
+                            Duration::from_secs(15),
+                            1,
+                            SocketAddrV4::new(Ipv4Addr::new(192, 0, 2, 2), port),
+                            b"1:1:burst:host:1:",
+                        )
+                        .unwrap()
+                        .changes,
+                );
+            }
+            return changes;
+        }
+        _ => panic!("unknown peer fixture command"),
+    };
+    let wire = format!("1:{packet}:user:host:{mode}:");
+    table
+        .observe(
+            Duration::from_secs(time),
+            1,
+            SocketAddrV4::new(Ipv4Addr::new(192, 0, 2, 1), 2425),
+            wire.as_bytes(),
+        )
+        .unwrap()
+        .changes
+}
+
+#[test]
+fn native_peer_child() {
+    let Ok(namespace) = std::env::var("LANLINK_TEST_PEER_NAMESPACE") else {
+        return;
+    };
+    assert!(
+        namespace.starts_with("test-peers-")
+            && namespace.len() <= 48
+            && namespace
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    );
+    let mut instance = platform::Instance::acquire(&namespace).unwrap();
+    instance.install_snapshot_fixture(
+        PeerTable::new(PeerPolicy {
+            stale_after: Duration::from_secs(10),
+            ..PeerPolicy::default()
+        })
+        .unwrap(),
+    );
+    let (tx, rx) = mpsc::sync_channel(1);
+    thread::spawn(move || {
+        for line in io::stdin().lock().lines().map_while(Result::ok) {
+            if tx.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    println!("PEER_READY");
+    io::stdout().flush().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(90);
+    run_until(&STOP, || {
+        assert!(Instant::now() < deadline, "peer fixture deadline");
+        instance.poll()?;
+        match rx.try_recv() {
+            Ok(command) => {
+                instance.apply_peer_fixture(|table| peer_step(table, &command))?;
+                println!("PEER_DONE");
+                io::stdout().flush()?;
+            }
+            Err(mpsc::TryRecvError::Empty) => {}
+            Err(mpsc::TryRecvError::Disconnected) => {
+                return Err(io::Error::other("peer fixture stdin closed"));
+            }
+        }
+        Ok(())
+    })
+    .unwrap();
+}
+
+fn peer_fixture(namespace: &str) -> (Guard, Receiver<String>) {
+    let mut child = Guard(
+        Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "snapshot_tests::native_peer_child", "--nocapture"])
+            .env("LANLINK_TEST_PEER_NAMESPACE", namespace)
+            .env_remove("LANLINK_TEST_FIXTURE_EVENTS")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    let stdout = child.0.stdout.take().unwrap();
+    let (tx, rx) = mpsc::sync_channel(1);
+    thread::spawn(move || {
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            for signal in ["PEER_READY", "PEER_DONE"] {
+                if line.ends_with(signal) {
+                    let _ = tx.send(signal.to_string());
+                }
+            }
+        }
+    });
+    expect(&rx, "PEER_READY");
+    (child, rx)
+}
+
+fn step(child: &mut Guard, signals: &Receiver<String>, command: &str) {
+    let stdin = child.0.stdin.as_mut().unwrap();
+    writeln!(stdin, "{command}").unwrap();
+    stdin.flush().unwrap();
+    expect(signals, "PEER_DONE");
+}
+
+fn next_peer(
+    sub: &mut Subscription,
+    kind: ChangeKind,
+    event_id: &str,
+) -> lanlink_core::peer_table::PeerKey {
+    let SubscriptionEvent::Peer(event) = sub
+        .receive_next(
+            Some(Instant::now() + Duration::from_secs(5)),
+            &AtomicBool::new(false),
+        )
+        .unwrap()
+    else {
+        panic!("expected peer event");
+    };
+    assert_eq!(event.event_id, event_id);
+    assert_eq!(event.change.kind, kind);
+    event.change.key
+}
+
+fn current_snapshot(namespace: &str) -> lanlink_core::peer_snapshot::PeerSnapshot {
+    let QueryResult::Snapshot(snapshot) = query(namespace, "peer-view").unwrap() else {
+        panic!("expected enabled snapshot");
+    };
+    snapshot
+}
+
+#[test]
+#[ignore = "explicit native Release test harness CI gate"]
+fn native_peer_process() {
+    let namespace = format!("test-peers-{}", std::process::id());
+    let (mut child, signals) = peer_fixture(&namespace);
+    let stop = AtomicBool::new(false);
+    let start = Instant::now();
+    let mut first = subscribe(&namespace, "first", &stop).unwrap();
+
+    step(&mut child, &signals, "discover");
+    let key = next_peer(&mut first, ChangeKind::Discovered, "e-1");
+    let snapshot = current_snapshot(&namespace);
+    assert_eq!(snapshot.total(), 1);
+    assert_eq!(snapshot.rows()[0].key, key);
+    assert_eq!(snapshot.rows()[0].peer.state, PeerState::Online);
+
+    let mut late = subscribe(&namespace, "late", &stop).unwrap();
+    step(&mut child, &signals, "refresh");
+    step(&mut child, &signals, "update");
+    for sub in [&mut first, &mut late] {
+        assert_eq!(next_peer(sub, ChangeKind::Updated, "e-2"), key);
+    }
+    let snapshot = current_snapshot(&namespace);
+    assert_eq!(snapshot.rows()[0].peer.options, 0x0080_0000);
+    assert_eq!(snapshot.rows()[0].peer.last_packet, 3);
+
+    for (command, kind, id, state) in [
+        ("stale", ChangeKind::Stale, "e-3", PeerState::Stale),
+        ("reappear", ChangeKind::Reappeared, "e-4", PeerState::Online),
+        ("exit", ChangeKind::Offline, "e-5", PeerState::Offline),
+    ] {
+        step(&mut child, &signals, command);
+        for sub in [&mut first, &mut late] {
+            assert_eq!(next_peer(sub, kind, id), key);
+        }
+        let snapshot = current_snapshot(&namespace);
+        assert_eq!(snapshot.rows()[0].key, key);
+        assert_eq!(snapshot.rows()[0].peer.state, state);
+    }
+    step(&mut child, &signals, "forget");
+    for sub in [&mut first, &mut late] {
+        assert_eq!(next_peer(sub, ChangeKind::Forgotten, "e-6"), key);
+    }
+    assert_eq!(current_snapshot(&namespace).total(), 0);
+    println!(
+        "[PASS] native peer six transitions, quiet refresh, late subscription, snapshot consistency"
+    );
+
+    drop(late);
+    step(&mut child, &signals, "burst");
+    assert_eq!(
+        first.receive_next(Some(Instant::now() + Duration::from_secs(5)), &stop),
+        Err(ReceiveError::Protocol(ErrorCode::SubscriptionOverflow))
+    );
+    drop(first);
+    control(&namespace, "status", State::Running);
+    assert_eq!(current_snapshot(&namespace).total(), 65);
+    let mut recovered = subscribe(&namespace, "recovered", &stop).unwrap();
+    step(&mut child, &signals, "forget");
+    // 65 forgotten events also overflow; recovery is explicit, not replay.
+    assert_eq!(
+        recovered.receive_next(Some(Instant::now() + Duration::from_secs(5)), &stop),
+        Err(ReceiveError::Protocol(ErrorCode::SubscriptionOverflow))
+    );
+    drop(recovered);
+    assert_eq!(current_snapshot(&namespace).total(), 0);
+    let mut fresh = subscribe(&namespace, "fresh", &stop).unwrap();
+    step(&mut child, &signals, "rediscover");
+    assert_eq!(next_peer(&mut fresh, ChangeKind::Discovered, "e-137"), key);
+    assert_eq!(current_snapshot(&namespace).total(), 1);
+    control(&namespace, "stop", State::Stopping);
+    child.wait();
+    assert_eq!(
+        fresh.receive_next(Some(Instant::now() + Duration::from_secs(5)), &stop),
+        Err(ReceiveError::Disconnected)
+    );
+    assert!(matches!(
+        Connection::connect(&namespace),
+        Err(ErrorCode::NotRunning)
+    ));
+    println!(
+        "[PASS] native peer overflow, resnapshot, reconnect and stop elapsed={:?}",
+        start.elapsed()
+    );
 }

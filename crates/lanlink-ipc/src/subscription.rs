@@ -69,8 +69,16 @@ pub struct Subscription {
 
 impl Subscription {
     pub fn connect(request_id: &str, stop: &AtomicBool) -> Result<Self, ReceiveError> {
+        Self::connect_with(request_id, stop, native::subscription_connect)
+    }
+
+    pub(crate) fn connect_with(
+        request_id: &str,
+        stop: &AtomicBool,
+        connect: impl FnOnce(Instant) -> Result<native::Connection, ErrorCode>,
+    ) -> Result<Self, ReceiveError> {
         let payload = ipc::encode_request(request_id, "subscribe").map_err(protocol_error)?;
-        let mut connection = native::subscription_connect(Instant::now() + ipc::CONNECT_BUDGET)?;
+        let mut connection = connect(Instant::now() + ipc::CONNECT_BUDGET)?;
         let deadline = Instant::now() + FRAME_BUDGET;
         let mut transfer = |buffer: &mut [u8], write, deadline| {
             native::subscription_transfer(&mut connection, buffer, write, stop, Some(deadline))

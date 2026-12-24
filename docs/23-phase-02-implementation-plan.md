@@ -647,9 +647,18 @@ C 拆为 C1 严格 wire schema 与 transport-neutral Hub、C2 正式 client/CLI 
 
 **C1 最终验收**：[PR #67](https://github.com/valuetodays/lanlink/pull/67) squash main `4d94b874aa7332671a2a276b9ced9fca9dca84db`；精确 head `cdc88a25636f69d03273eb82330d8f9be32e6643`，[PR CI #223](https://github.com/valuetodays/lanlink/actions/runs/51546627888) 与 [main CI #224](https://github.com/valuetodays/lanlink/actions/runs/51547272892) Windows/Linux success。main jobs 159310402358 / 159310402663 实际日志四项 C1 codec/Hub 测试通过、0/4096 行原生快照回归通过。#222 rustfmt 失败修正后全量重跑；[最终 PR 记录](https://github.com/valuetodays/lanlink/pull/67#issuecomment-8026823794)。未验证实际 peer 事件 native IPC。
 
-### 9.9 P02.05C2 正式 IPC client 与 CLI 事件展示（实现待 CI）
+### 9.9 P02.05C2 正式 IPC client 与 CLI 事件展示（双平台 CI 通过）
 
 - `Subscription::receive_next` 返回 typed `SubscriptionEvent::{Fixture, Peer}`，仍使用原专用已认证连接、同一 v1 frame 上限和相同 subscription_id 校验。复用 C1 严格 decoder；有界尝试 fixture/peer 类型，未知 type、非法字段、错误关联仍返回 INVALID_FRAME；版本错误与关联 terminal response（含 SUBSCRIPTION_OVERFLOW）仍沿用原错误语义。不得接受第二次成功 ACK。一次只消费一个新事件，无重连、历史或新缓存。
 - `listen` 与 `receive` 共用 typed event 展示；前者连续输出、后者仍只接收首条新事件。fixture 的 JSON/JSONL 与文本逐字保持不变。peer JSON/JSONL 为 C1 原 v1 envelope（type 与 key 五字段，name_hex/host_hex），一事件一行。peer 文本为 `peer.discovered scope=1 endpoint=192.0.2.1:2425 name="..." host="..."`（其他事件使用对应 type）；复用 B 快照 ASCII byte escape，双引号、反斜杠、非 ASCII 转义，wire 已拒绝非法控制字节；不猜编码、不将不可信名称当认证身份。
 - 维持原建连、握手、等待、分帧、Ctrl+C、stderr 错误及退出码、日志隐私和 stdout 阻塞限制。事件仍不是完整行或消息正文，不声明原子快照/订阅一致性；完整视图仍需 users 查询。
 - 增加客户端六类型/最大 key/错误版本与关联、非法 schema、未知类型、溢出 terminal 测试；CLI 混合 JSONL 精确 schema、安全文本六类型测试。普通 Release CLI 合成 fixture、快照和历史双平台回归全跑。无 Rust 本地工具链，待精确 PR 与独立 main CI；本轮不改 daemon owner 或 native 发送路径，不向生产注入 peer 事件。C3 负责实际 native peer event/snapshot 一致性、断连及溢出验证；D 才开启授权发现网络。
+
+
+**C2 最终验收**：[PR #68](https://github.com/valuetodays/lanlink/pull/68) squash main `81c5c9bb1646d14f99e524c2f936cd6112528123`；精确 head `bed680ac4fa01c3c36540e55d65f9f810e39cc6d`，[PR CI #225](https://github.com/valuetodays/lanlink/actions/runs/51550556634) 与 [main CI #226](https://github.com/valuetodays/lanlink/actions/runs/51551158275) Windows/Linux success。main jobs 159323294602 / 159323295511 实际日志三项 typed client/CLI 测试及原生 4096 快照、普通 Release CLI 订阅与 disabled users 回归通过。[PR 验收记录](https://github.com/valuetodays/lanlink/pull/68#issuecomment-8027456956)。未验证 native peer event 传输。
+
+### 9.10 P02.05C3a 同一 owner 与原生 peer event 通路（实现待 CI）
+
+- C3 分为 a（同表变化、native 事件与快照、确定性批量溢出及恢复）和 b（真实慢读/快读并发隔离与订阅容量回收压力）。本轮无真实网络权限、无生产启用事件。沿用 test harness 的独占 test-peers namespace；仅 cfg(test) 子进程通过私有 stdin 固定命令，在同一 owner poll 中修改快照所使用的 PeerTable 并按实际 changes 顺序发布到现有 Hub；不另建表、不伪造 PeerChange、不在产品 IPC 接受 fixture 命令。候选 hook 暂仅编译进测试，D 负责正式授权生命周期调用。
+- native-test-fixture 新增 subscribe 使用 namespace gate，复用正式认证 native connector、握手、typed receive/error 方法。生产入口不变。真实子进程双平台 CI 用同步确认而非固定 sleep 猜测事件时机：首订阅、发现/更新/过期/重现/退出/遗忘，quiet refresh 无通知，晚订阅无历史，共享 event ID，逐步查询完整快照核对状态；固定 65 个实际 table transition 在一次 poll 之间触发 64-frame 预算终止，客户端收到 SUBSCRIPTION_OVERFLOW 后完整查询，重订阅并验证后续新 event ID、stop 和 EOF。原快照 4096 行与 Release CLI 回归仍执行。
+- 此为有界批次确定性溢出，不是 OS buffer 压力或实际慢读隔离的证明；C3b 另验快连接继续接收、慢连接终止、回收容量与重订阅。CLI 真实 peer 事件展示仍由 C2 单测证明，C3a 直接使用正式 typed IPC client，非生产 CLI 注入。无新增依赖；本地无 Rust 工具链，精确 PR 与独立 main CI 通过前不标 verified。
