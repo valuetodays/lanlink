@@ -477,3 +477,32 @@ READY 宿主首次观察 a/b/c 65.730/33.377/64.722s；RESULT 71.662/71.297/70.9
 | c/peer-y | 1 | 86540 | 65508 |
 
 三 guest 校验实际接口、MAC、carrier、IPv4/prefix、unicast kernel connected routes、无默认路由、IPv4/IPv6 all 与每 NIC forwarding=0、wait-online 成功。全部同时 Running、拓扑不变、源盘 SHA256 不变并清理 owned VM/switch/临时副本，`dual_nic_topology_proven=true`、`udp_test_executed=false`、`windows_guest_os_booted=false`。脚本 124.401s exit=0，镜像下载约 89.755s（03:29:51–03:31:20 UTC），与先前 394.7s 相比为独立下载波动，未改传输或超时。真实路由缺陷已复现且修复后首次 guest 成功，但原首次失败日志无具体 guest 原因，仍不声称唯一根因。当前仅第一轮修复后资格成功；本提交只追加文档，最终 head 必需 CI、第二轮独立实际 guest 验证及 main CI 尚待确认，未进入 scoped UDP，不更新 C00/C02/C04。
+
+**PR #56 最终验收**：已 squash 到 main `0641e9b6dc25c9126d46e27743def4e31deceaa3`。最终 PR head `e089e16f3cd4752b063bd1020d667cf99adbadc6` [CI #194](https://github.com/valuetodays/lanlink/actions/runs/51502863090) 双端 success、[双 NIC #3](https://github.com/valuetodays/lanlink/actions/runs/51502863067) prepare/boot success（job 159166180562）；合并后 [main CI #195](https://github.com/valuetodays/lanlink/actions/runs/51506094671) 双端 success、[双 NIC #4](https://github.com/valuetodays/lanlink/actions/runs/51506094681) prepare/boot success（job 159176907970）。#3 a/b/c marker 87644/86806/86373ms，126.924s exit=0；#4 86873/86457/86397ms，128.179s exit=0。两轮实际三 guest 同时 Running、4 attachment/2 Private switch/no host vNIC、源盘不变及资源清理通过；`dual_nic_topology_proven=true`、`udp_test_executed=false`、`windows_guest_os_booted=false`。修复后三轮真实实验成功，未放宽任何阈值；[最终记录](https://github.com/valuetodays/lanlink/pull/56#issuecomment-8020088814)。
+
+### 8.25 d2b2b 双 NIC Ubuntu scoped UDP 资格（计划，2026-12-24）
+
+独立 hosted workflow 与实验脚本，不改变 §8.24 已验收实现、正式 Rust 模块或原必需检查。复用三 VM/两 Private switch、签名介质/精确 role seed、guest 双 NIC 启动资格及宿主四 attachment/清理；COM1 证明 boot 与每阶段结果，COM2 raw 控制。controller 两个独立 UDP socket ax=lanlink0/X/192.0.2.1、ay=lanlink1/Y/198.51.100.1；peer b=lanlink0/X/192.0.2.2、c=lanlink0/Y/198.51.100.2。每 socket 绑定设备 SO_BINDTODEVICE，SO_BROADCAST，0.0.0.0:2425；只向该接口对应子网广播（192.0.2.255 或 198.51.100.255），不发送其他地址。接收使用 Linux IP_PKTINFO，检查实际入站 ifindex 与目的广播地址及 UDP 源 IP/port；每 socket 独立 inventory。禁止 forwarding、额外 NIC、默认路由；不修改宿主路由、防火墙、NAT。
+
+三个阶段严格顺序：both（两链路独立双向正例）、x（X selected，Y witness）、y（Y selected，X witness）。每阶段每 endpoint 10 个唯一序号 0–9、200ms 间隔，固定 ASCII `LLSCOPE1 <run-attempt> <phase> <mode> <endpoint> <seq>`；both 模式为 baseline，x/y 的选定链路模式为 selected，另一链路为 witness；witness 的独立双向真实正例证明排除侧 socket 持续可用，绝不将 witness 混作 selected。每阶段所有实际四 socket 的精确接收矩阵如下（含自发广播，仅辅助，不代替独立 peer 正例）：
+
+| 接收 socket | ax | ay | b | c |
+| --- | ---: | ---: | ---: | ---: |
+| ax | 10 | 0 | 10 | 0 |
+| ay | 0 | 10 | 0 | 10 |
+| b | 10 | 0 | 10 | 0 |
+| c | 0 | 10 | 0 | 10 |
+
+每阶段每 socket tx=10、rejected=0、duplicates=0；同时校验 mode/phase/nonce/源端及 ingress metadata，跨链路任何报文、丢失、错误、重复均失败。阶段交界关闭旧 socket、重新建立新 inventory，所有 READY 后 GO，全部 SENT 后静默观察 2s 后 STOP；收到全部严格 RESULT 才进入下一阶段；下一阶段 marker 即使在同批串口数据也必须保留。每角色初始 180s/4MiB 启动门限不变（累计串口 4MiB），后续 READY 15s、SENT 15s、RESULT 10s，控制写入 5s；guest GO 前初轮 180s/后续 30s，GO 后 30s，每 socket 每阶段最多 128 件、单件 256 bytes。每阶段 GO/STOP 前 host 复查拓扑，最终 guest 再校验自身网络状态、host 复查同时 Running、源盘 SHA256、清理。单测覆盖完整矩阵、交叉报文、错误 metadata/phase/mode、重复/丢失、控制顺序、结果 guard。至少两轮独立真实 guest + 最终 head 双端必需 CI 后才合并，再确认 main。此资格仅限 Ubuntu 私有拓扑与 socket 作用域，不证明正式 LanLink 产品、任意网络隔离、Windows guest OS、真实 LAN、Win10；不变更 C00/C02/C04。当前计划，未验证。
+
+**首次实际 scoped UDP 资格证据（2026-12-24）**：[PR #57](https://github.com/valuetodays/lanlink/pull/57) head `f0a4d0cfb47be05ab3bd14b0c3d4505eb8df7b20`，[必需 CI #196](https://github.com/valuetodays/lanlink/actions/runs/51507280592) Windows/Linux success；[scoped UDP #1](https://github.com/valuetodays/lanlink/actions/runs/51507280873) prepare/boot success（jobs 159179942357/159180770237）。签名源盘及逻辑扇区、存储检查、原双 NIC 自测、新 4 项 runtime/seed 单测、三 role CIDATA 精确内容、介质 SHA256、host topology/diagnostic/inventory guard 均通过。Windows 可用内存 13687MiB、磁盘 223294MiB，实际四 attachment、两 Private switch、无宿主 vNIC。
+
+三个阶段 both/x/y 的实际矩阵均与冻结的四行矩阵精确相同；12 条 endpoint RESULT 全部 tx=10、同链路每来源10、另一链路每来源0、rejected=0、duplicates=0。一次实验总计真实 sendto 成功120件、接收 inventory 240件（其中120件来自独立对端、120件自发辅助证据），跨链路0、重复0、丢失0、无效0；每条已接受报文通过实际 IP_PKTINFO ifindex/目的广播地址及源 IP/port、nonce/phase/mode/endpoint/seq 校验。X selected 时 Y witness 独立双向完整，Y selected 时 X witness 独立双向完整；未误将参照流量作为指定网卡流量。每阶段 3 READY→3 GO→3 SENT→2s 静默观察→3 STOP→4 endpoint RESULT，三次 scope matrix PASS。
+
+| role | 初轮 READY 宿主累计 ms | both RESULT ms | x RESULT ms | y RESULT ms |
+| --- | ---: | ---: | ---: | ---: |
+| a | 66755 | 73411 | 79171 | 84927 |
+| b | 66762 | 73114 | 78811 | 84551 |
+| c | 66591 | 72818 | 78577 | 84256 |
+
+三 guest 最终同时 Running，guest 最终网络态复核、宿主拓扑未变、源盘 SHA256 不变、清理 owned VM/switch/临时副本成功；`dual_nic_topology_proven=true`、`scoped_udp_proven=true`、`windows_guest_os_booted=false`，125.004s exit=0，下载约28.355s。未调整原阈值。证据只证明合成 Linux 私有拓扑中每设备绑定 socket 与固定广播矩阵，selected/witness 是明确实验流量角色，不等同产品选择策略；不证明真实 LAN、任意报文隔离、Windows guest 或 Win10。此提交仅更新文档，第二轮独立实际实验、最终双端 CI/main CI 待确认；C00/C02/C04 不变。
