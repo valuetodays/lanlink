@@ -697,7 +697,7 @@ C 拆为 C1 严格 wire schema 与 transport-neutral Hub、C2 正式 client/CLI 
 
 **D2 最终验收**：[PR #72](https://github.com/valuetodays/lanlink/pull/72) squash main `79ac4af3ec6a7ba72396e9ab08e1378ce7c60615`；精确 head `dc9fa7fb4f2d3de878395c256c89bd031d8394c6`，[PR CI #234](https://github.com/valuetodays/lanlink/actions/runs/51567407331) 与 [main CI #235](https://github.com/valuetodays/lanlink/actions/runs/51568014284) Windows/Linux success。main jobs 159379424915 / 159379425393 实际日志五项 graceful stop/abort、vanished source、revoked snapshot/queued frame、native source revoke 测试通过；4096 快照、六事件、512 最大 key 快读、31 个容量回收及下载 Release disabled users 均通过。[PR 验收记录](https://github.com/valuetodays/lanlink/pull/72#issuecomment-8030126657)。合成 source 验证，不代表实际 UDP。
 
-### 9.14 P02.05D3a 前台显式授权配置与启动失败保护（实现待 CI）
+### 9.14 P02.05D3a 前台显式授权配置与启动失败保护（双平台 CI 通过）
 
 D3 分为 D3a 明确启动参数/隐私边界及原生 bind 接线、D3b 隔离 Linux Daemon + CLI 实际收发与端口占用/取消/拓扑失效负例。Windows Guest 资格仍暂缓，Windows 真实授权发现留 P02.07；不得因 CI 编译或负例通过宣称已验证。普通 CI 禁止选择任何 runner LAN 网卡或发 LAN 报文；正式默认启用、系统身份公开、多网卡、后台持久配置均不是本轮范围，若将来改变需维护者确认。
 
@@ -711,3 +711,13 @@ lanlink-daemon --foreground --discover INDEX IPV4/PREFIX NAME HOST --ack-plainte
 - 在本机唯一 IPC owner 获取后才调用 DiscoverySession::bind，由既有 native authorization 完整 snapshot、网卡身份、地址状态、路由预检及 scoped UDP 约束；bind 失败无 READY、退出 1、RAII 回收 IPC，不静默降级；非法命令退出 2、不 echo 参数。区分实际 io::ErrorKind::AddrInUse 的 UDP 端口错误与 IPC ownership 错误，其他错误固定 discovery startup rejected（包括可能由 OS 返回 PermissionDenied 的占用情形，不伪造原因）。只记录固定事件名，不记录身份、参数、地址、原始 OS 错误或报文。READY 表示本机服务已成功构造（显式启用时 bind 已完成），不是发现对端的保证；首次 poll 负责 ENTRY，后续运行时失效沿用 D2 fail closed。取消早于首次成功 poll 时 abort 而不发 EXIT。正常退出仍尝试一次 EXIT；不声称送达。
 - 报文 seed 暂用 UNIX epoch 秒数的十进制，不持久化、不是身份、不保证快速重启或回拨序列唯一；会话中原有 checked increment 与单调时钟调度不变，飞秋兼容性留后续实测。CLI users/listen/status/stop 协议不变，仅修正文案说明 default disabled。
 - 新增配置解析正常/边界/隐私负例、取消先于首 poll 的 stop/abort 单测，真实 Daemon binary 非法参数 exit=2、不输出 READY/私密参数（使用零 index/loopback 双保险，不打开 UDP）。已有全量双平台和独立 main gate；本地无 Rust 工具链。实际正向启用、端口冲突、真正 network namespace 的 IPC/UDP 一致性及拓扑撤销仍待 D3b，不在本轮标 verified。
+
+
+**D3a 最终验收**：[PR #73](https://github.com/valuetodays/lanlink/pull/73) squash main `dcf4223183db80fc4b57e398207ffdeee00bbb24`；精确 head `d69e184cc037fc7c95c404ce520d742cb4ce3f7a`，[PR CI #236](https://github.com/valuetodays/lanlink/actions/runs/51569863036) 与 [main CI #237](https://github.com/valuetodays/lanlink/actions/runs/51570488413) 双平台 success。main jobs 159387730819 / 159387731369 实际日志确认 explicit candidate/legacy disabled、privacy/scope、pre-poll cancellation、real malformed process、native source revoke、4096 snapshot、512 events、31 subscription reclaim、Release disabled 与 background start/stop 全部通过。[PR 记录](https://github.com/valuetodays/lanlink/pull/73#issuecomment-8030529210)。未验证正向 UDP。
+
+### 9.15 P02.05D3b Linux 隔离网络真实 Daemon/CLI 进程验证（实现待 CI）
+
+- 扩展既有 `tools/p02-04/verify-linux-isolation.py` 的同一 Linux 必需 CI step，原 Debug example 全量 veth 断言保留，通过后再启动独立的 user/network/mount namespace，使用同次 CI 已构建的正式 Release lanlink-daemon/lanlink，不修改生产实现/超时/协议。测试前确认新空网络、mapped root、独立 mount namespace、无 shared propagation；挂载仅该 namespace 的 tmpfs /tmp（1777，核对 inode/owner 与空 IPC 目录），隔离固定本机 IPC 和日志。拒绝从 /tmp 运行 fixture；不改宿主网络、挂载、IPC 或防火墙、不 sudo、不选择宿主网卡；两条无默认路由的 veth 链路沿用 TEST-NET 合成地址，两个独立 peer namespace。子进程使用独占进程组和有界等待，清理仅本次 owned 资源；不存储原始抓包，只检查合成 marker。
+- UDP/2425 先由隔离控制进程独占，真实显式 Daemon command 必须退出 1、固定端口错误、无 READY/ENTRY、无 IPC 残留；释放端口后启动。授权链 ENTRY 及 ANSENTRY 的实际源 IP/port、别名和模式由原 fixture 验证；未授权链发送合成报文且 AF_PACKET 验证刺激实际到达，未授权链无回包。真实 CLI users JSON 由 enabled 空变成唯一 authorized observation，核对 key 与实际已握手原生 IPC subscription event，不凭 sleep 猜测订阅建立，不宣称 CLI listen 的真实 LAN 展示已验证（已有合成 CLI 回归）。
+- 选中 veth down 后 bounded 查询 disabled，旧订阅 EOF；恢复 veth 仍 disabled，status running，旧 daemon 活着即可独占 UDP/2425，发报文无响应，IPC stop 正常且无 EXIT（已 revoke）。重新显式启动两次分别验证 CLI stop 与 SIGINT 的 EXIT、端口/IPC 回收及 excluded quiet，固定诊断事件与合成地址/报文脱敏。正常运行时既有单调时钟和调度预算不变。
+- 命令仍为 `python tools/p02-04/verify-linux-isolation.py target/debug/examples/isolated_discovery`，需要先构建 workspace Release 两个正式 binary 和 Debug example。旧 example 和新增 daemon 独立子进程分别有 40/60s outer timeout。当前仅本地 Python AST 检查，真实结果须由精确 PR 及独立 main CI 日志确认；Windows 只执行原回归，未验证 Windows 正向发现、实际办公 LAN 或飞秋互通，也不改变默认关闭与 P02.07 目标。
