@@ -386,3 +386,21 @@ Hyper-V 宿主仅显式授权 hosted Windows CI，先清除默认 NIC，再创�
 本轮不验证双 guest、Windows guest、UDP、真实 LAN、产品 Daemon/CLI 或 Win10；P02.04 仍 in-progress。实际结果待 CI，不将实现视为通过。下一步在单 NIC 资格通过后再考虑两个独立 Private switch 上的多 guest 拓扑及合法 Windows 来宾介质。
 
 **首次实际资格证据**：[PR #53](https://github.com/valuetodays/lanlink/pull/53) head `ca32424072e9e5ff8c2b286d5e64b61515a03509`，[required CI #183](https://github.com/valuetodays/lanlink/actions/runs/51476341611) 双端 success，[Private NIC #1](https://github.com/valuetodays/lanlink/actions/runs/51476341750) prepare/Hyper-V success。签名与原始逻辑扇区比较、存储静态资格、合成 guest 校验负例单测、CIDATA 精确内容检查成功。Windows 实际 Private switch、单 guest NIC、无 host vNIC、介质摘要、COM1 完整 nonce 均通过；`private_nic_proven=true`，VM、介质、Private switch 清理成功。宿主首次观测 cloud-init local 完成 33.100s、wait-online 完成 33.459s、network 开始 33.488s、完整 marker 75.995s，脚本总耗时 87.861s，180s 预算不变。未观察 wait-online failure、systemd_failed_text=false。仅证明这一次单 NIC 资格成功，不能推广为实际 Windows UDP、多 guest 或真实 LAN 合格。原 offline #26 回归和最终精确 PR head checks 仍待核对，合并后核查独立 main CI/实验。最终证据见 PR #53。
+
+**PR #53 最终验收**：已 squash 到 main `d28e45e3760a50fbcab5280123ccd85d0ca46ab1`；[PR 精确 head CI #184](https://github.com/valuetodays/lanlink/actions/runs/51477189834)、[offline #27](https://github.com/valuetodays/lanlink/actions/runs/51477189855)、[private NIC #2](https://github.com/valuetodays/lanlink/actions/runs/51477189840) 全绿。合并后 [main CI #185](https://github.com/valuetodays/lanlink/actions/runs/51477934785)、[offline #28](https://github.com/valuetodays/lanlink/actions/runs/51477934855)、[private NIC #3](https://github.com/valuetodays/lanlink/actions/runs/51477934815) 全绿。第二/第三轮 private NIC 完整 marker 73.143/62.997s，实际 wait-online 成功，脚本总耗时 86.031/76.367s；无 mask、原预算不变、资源清理通过。[最终记录](https://github.com/valuetodays/lanlink/pull/53#issuecomment-8015465251)。
+
+### 8.22 d2b2b 三来宾私有拓扑启动资格（2026-12-24）
+
+假设：同一 hosted Windows runner 可在两个独占 Hyper-V Private switch 上同时启动三个 Ubuntu 24.04 guest，每个 guest 各一张静态网卡；且不会意外附加宿主或其他 guest 网卡。此前 §8.18 已验证无盘三 VM（controller 双 NIC）；§8.21 已验证单 guest/单 NIC。此增量先验证并发 OS 启动与拓扑，不引入双 NIC controller 或数据报测试。未来 Windows 双 NIC controller / UDP 隔离仍需独立验收。
+
+| role | switch | synthetic MAC | IPv4 |
+| --- | --- | --- | --- |
+| a | X | 02:00:00:00:03:01 | 192.0.2.11/24 |
+| b | X | 02:00:00:00:03:02 | 192.0.2.12/24 |
+| c | Y | 02:00:00:00:03:03 | 192.0.2.13/24 |
+
+两个交换机均 Private，无 management vNIC、无桥接、无 NAT 或宿主网络修改。使用相同文档保留子网仅为后续局部链路隔离实验准备，此轮不发 UDP/ICMP 探测，不把地址及连接布局等同于已证明报文隔离。复用 §8.21 的签名、原始逻辑扇区比较与静态 storage gate；单独 artifact 含一个只读使用的原始 VHDX 与三份角色 CIDATA ISO、精确 SHA256SUMS。新 `topology-guest-seed.py` 基于既有静态 NIC runtime 校验生成不同 instance-id/MAC/IP/role marker，逐份核对 ISO 卷标、条目、源字节和 YAML；角色交叉 MAC/地址负例单测，不使用离线 mask。
+
+`probe-hyperv-ubuntu-topology.ps1` 仅授权 hosted Windows CI，预检 4GiB 可用内存、8GiB 磁盘，无同名资源；每台使用校验过的独立磁盘副本、1GiB 静态内存/1 vCPU、一个独立 COM1 pipe。精确检查两交换机类型、全部连接、每 guest NIC 数及固定 MAC、无宿主连接（合成正常/缺失连接/重复连接/错误 switch 类型/宿主连接拒绝测试）；三个角色并发读取，每个 180s/4MiB 上限，验证独立 role/run/attempt marker，实际系统网卡/carrier/静态地址/无默认路由及 wait-online 成功。全部 marker 后再次检查全部 VM Running、拓扑未变、源盘哈希未变；finally 清理本次创建的 VM、交换机、临时副本，不破坏原 artifact 以外资源，失败不降级。原无盘探针与单 guest/offline 工作流不变。独立 workflow `.github/workflows/windows-ubuntu-private-topology-experiment.yml`，prepare 8min、boot 9min（包含下载、三 VM 创建、验证、清理；来宾读取 180s 不变）；原双平台 Toolchain 必需 CI 与规则不变。
+
+验证方式：精确 PR head 的双平台 CI、独立 prepare + 三 guest 实验；至少两轮独立执行（如需重跑必须重新 prepare），均成功后合并，复查 main CI 与实验。实际日志只输出合成 role、宿主首次观测耗时、资源检查，不打印原始串口。未运行前状态 implemented / 待验证；不改变 C00/C02/C04，P02.04 仍 in-progress。下一步：该拓扑资格通过后再独立验证同 switch UDP 与隔离 switch 负例，随后双 NIC 与合法 Windows guest；不提前实施真实 LAN/GUI。
