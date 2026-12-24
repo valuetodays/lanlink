@@ -11,6 +11,7 @@ pub const FRAME_BUDGET: Duration = Duration::from_secs(5);
 pub const CONNECT_BUDGET: Duration = Duration::from_secs(3);
 const VERSION: u64 = 1;
 
+pub mod peer_events;
 pub mod subscription;
 pub mod users;
 pub mod users_snapshot;

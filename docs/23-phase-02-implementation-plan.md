@@ -627,8 +627,19 @@ B2b 分为 b1 接收/呈现、b2 daemon owner/session 逐页发送及原生 IPC 
 
 **B2b2a 最终验收**：[PR #64](https://github.com/valuetodays/lanlink/pull/64) squash main `d5965271dc43179e50f5e768528b7b711a75f971`；精确 head `31a59a1b2e00e84a33dd24c3f755b296e7b350cd`，[PR CI #217](https://github.com/valuetodays/lanlink/actions/runs/51531538663) 及 [main CI #219](https://github.com/valuetodays/lanlink/actions/runs/51535980804) Windows/Linux success。核查 main jobs 159273243667 / 159273244129 实际日志，四项 Session 新测试及下载 Release disabled users 回归均 PASS。未验证实际 enabled native IPC。
 
-### 9.7 P02.05B2b2b 原生 IPC 快照进程验证（实现待 CI）
+### 9.7 P02.05B2b2b 原生 IPC 快照进程验证（双平台 CI 通过）
 
 - 不改变正式 Daemon disabled 或 CLI endpoint：仅 cfg(test) 的独立 Daemon test harness 子进程安装合成 PeerTable（0 或 4096 行，最大 255 字节名称及主机、确定稳定 key）；PID 派生独占 test-users namespace。IPC crate 新增 opt-in native-test-fixture feature（Daemon dev-dependency），只允许有界 ASCII test- namespace，复用真实 OS 权限、owner 验证及生产 users collector/时限；无环境变量或命令切换生产 namespace，不增加外部依赖，不打开网络。
 - Release test harness 使用同一平台 Instance、Session、原生适配器及生产客户端 exchange；完整空及最大快照断言内容、顺序和 ID，记录单调耗时。客户端真实收首张 page 后暂停读取，验证第二请求 RESOURCE_LIMIT、status 与订阅 ack 正常，断连回收并重新完整查询；另一个非读客户端持续持有句柄，等待 server 自动释放并再次查询；最后活动传输期间 stop 完成并验证端点消失。状态同步由测试子进程仅打印 ACTIVE/IDLE/READY 事件，等待有界，不固定 sleep 猜测何时 capture。默认 workspace 仍运行普通单测；显式双平台 CI 运行 Release test harness。既有下载真实 Release binary disabled 回归不变。
 - 不将 fixture 结果当作正式 enabled LAN、设备身份或 20 秒预算的最坏情况保证；仅在 native 双平台实际最大名称/数量及指定故障下记录耗时。候选预算不预先延长；如 CI 失败先分析 native poll/IO/资源释放。当前环境无 Rust 工具链，实际 PR 与独立 main CI 尚未通过前不标 verified，不进入 P02.05C。
+
+**B2b2b 最终验收**：[PR #66](https://github.com/valuetodays/lanlink/pull/66) squash main `a0e35fbb2769add21f3aa01f8f5a2d0e4ce1e4a5`；精确 head `9002a6aaa3522c5e79c82a1a4954f6361dec584e`，[PR CI #220](https://github.com/valuetodays/lanlink/actions/runs/51540017260) 与 [main CI #221](https://github.com/valuetodays/lanlink/actions/runs/51540617761) 双平台 success。main jobs 159288394568/159288395011 实际日志均完成 0/4096 行、慢读 busy/status/subscription、断连、超时后回收再查询、活动 stop 与下载 Release disabled 回归。main Ubuntu 空 101.275ms、最大 6.470851/6.469753/6.470793s、停读回收 5.304658s；Windows 空 36.329ms、最大 2.686318/2.675359/2.678318s、停读回收 5.022783s。与 [PR 测量记录](https://github.com/valuetodays/lanlink/pull/66#issuecomment-8025750266) 一致；保留 20s 候选总交换期限，非高负载最坏性能保证。P02.05B 本地只读快照链路 CI 验收完成，不证明真实 LAN。
+
+### 9.8 P02.05C1 设备语义事件 codec 与有界 fan-out（实现待 CI）
+
+C 拆为 C1 严格 wire schema 与 transport-neutral Hub、C2 正式 client/CLI typed event 展示、C3 同一 owner 表变化与 native IPC 订阅/快照/溢出集成验证。D 才接入真实受权网络、配置和调度。C1 不向正式 Session 注入合成 peer 事件、不改变现有 fixture.message、status、stop、users 或 CLI 输出。
+
+- 与已有 v1 event envelope 一致：v=1、kind="event"、subscription_id、event_id（1..64 合法 ASCII identifier）、type 与 data；只允许六种事件 peer.discovered、peer.updated、peer.stale、peer.offline、peer.reappeared、peer.forgotten，精确对应 PeerTable ChangeKind。data 严格为 interface_scope、ipv4、port、name_hex、host_hex，与 B 快照 key 同字段/原始字节规则（共享校验和 lowercase hex）；拒绝未知类型、错误版本/关联、重复/额外字段、非法来源、非规范 hex/IPv4。事件不是认证身份；Forgotten 表示遗忘或授权失效，不等于对方明确离线。
+- 事件是有序语义变化通知，而非完整 row patch 或精确复制日志：无状态、packet、observed 或 options payload；无语义变化的 refresh 不发事件，查询快照仍是完整当前状态来源。同一 observe 可产生 stale 后 reappeared，不读取最终行来伪造两个历史状态；严格按表返回顺序发布。新订阅无历史，无跨连接 replay、持久 cursor 或原子 snapshot+subscribe 保证。需要完整视图的消费者订阅后查询、变化时重新查询；溢出或断线视作失去连续性，重新订阅及查询。C3 验证通知和最终快照状态，不承诺每个历史通知内容等同之后捕获的当前行。
+- 复用 Hub 单 owner 31 subscriber、每队列 64 frame/1MiB 含长度头、每 session 最多一个 in-flight frame 的原预算和同一单调 event_id（包括 fixture）。发布前验证 key，零 subscriber 亦拒绝非法输入；分发前有界预编码，失败不消耗 ID 或部分发布；单个慢订阅者终止 overflow 并清空，其他正常，不增加无界缓存。
+- 新增 codec 正常/最大 key/原始字节/非法 envelope/字段/来源/关联与 fixture 相互拒绝；Hub 合成表真实 transition 顺序、早晚订阅、refresh 无事件、Forgotten、混合类型共享 ID/队列、慢订阅 overflow 与恢复测试。无新依赖；现有双平台 CI、原生快照及下载 Release 回归继续全跑。本地无 Rust 工具链，以精确 PR 和独立 main CI 为验收证据。

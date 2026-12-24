@@ -19,11 +19,12 @@ pub enum SnapshotError {
     Incomplete,
 }
 
+pub(crate) fn valid_key(key: &PeerKey) -> bool {
+    valid_source(key.endpoint) && valid_name(&key.sender_name) && valid_name(&key.sender_host)
+}
+
 fn valid_row(row: &SnapshotRow) -> bool {
-    valid_source(row.key.endpoint)
-        && valid_name(&row.key.sender_name)
-        && valid_name(&row.key.sender_host)
-        && row.peer.options & 0xff == 0
+    valid_key(&row.key) && row.peer.options & 0xff == 0
 }
 
 const HEX: &[u8; 16] = b"0123456789abcdef";
@@ -53,7 +54,7 @@ impl SnapshotRow {
     }
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub(crate) fn hex(bytes: &[u8]) -> String {
     let mut output = String::new();
     for &byte in bytes {
         append_hex(&mut output, byte);

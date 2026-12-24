@@ -90,7 +90,7 @@ fn digit(byte: u8) -> Result<u8, ProtocolError> {
     }
 }
 
-fn decode_hex(value: &str) -> Result<Vec<u8>, ProtocolError> {
+pub(super) fn decode_hex(value: &str) -> Result<Vec<u8>, ProtocolError> {
     if value.is_empty() || value.len() > MAX_NAME_BYTES * 2 || !value.len().is_multiple_of(2) {
         return Err(ProtocolError::InvalidFrame);
     }
