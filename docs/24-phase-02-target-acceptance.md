@@ -138,3 +138,35 @@ py -3 tools/p02-07/verify.py artifact.zip --role sample --isolated-account --aut
 - Ubuntu：114.3, 109.3, 116.2, 109.5, 113.5, 111, 117.8, 107.6, 118.1, 108.8, 114.4, 116.1, 119.2, 107.8, 120.4, 108, 110.3, 115.3, 108.5, 113.6, 113.8, 109.5, 108.6, 107.9, 110.3, 109, 112.6, 110.9, 115.7, 108.9。
 
 合计 §6.2/§6.3 四组 120/120 observed、120/120 online、120/120 offline，八份30样本报告 exit=0；四方向分别统计 p95 均 <3s，所有发现样本最大 328ms。仅说明本次家庭虚拟网络同网段阶段性性能目标满足，30次样本的失败率不是普遍可靠性保证，指标包括进程启动/IPC 查询，不是纯 RTT。Windows 样本有波动，Ubuntu 样本较集中，不将系统差异直接归因于网络栈或调度机制。暂不重复正常采样或做发现延迟专项优化。下一步独立第二链路真实排除接口正/负刺激（先确认私有授权拓扑和测试工具），失联/强退/恢复，普通账户补验与飞秋兼容仍未执行；不声明物理 LAN、Win10/11 相互发现或完整 P02/C00/C02/C04/C10 verified。原网络默认关闭、安全门槛与固定候选不变。
+
+
+## 7. P02.07B2 Windows 双链路隔离验收工具（待实机）
+
+上一轮 [PR #82](https://github.com/valuetodays/lanlink/pull/82) 精确 head `998c5d03065e84522a6088bb1036e33b9bbb703f` [CI #254](https://github.com/valuetodays/lanlink/actions/runs/51614133252) Windows 与 Ubuntu 必需 jobs 均 success，squash main `8e1e146f208b261dced6d6cb7e1018605bd738ba`。继续使用 §1 固定 #249 ZIP。维护者确认家庭 VMware Workstation 的独立 VMnet1 无其他设备，可临时将 Win10 从 NAT VMnet8 切入 VMnet1。宿主 Win11 有 VMnet8/VMnet1 两个独立私有 IPv4 接口，Ubuntu 保持原 NAT；实际地址、前缀、index 以当次本地查询为准，不提交映射。确认两虚拟链路仅授权测试设备、无桥接/转发至其他链路（尤其 WLAN/VPN）；不改防火墙、路由或系统账户。管理员阶段性测试，不替代普通账户产品验收。
+
+新工具 `tools/p02-07/verify_isolation.py` 仅 Windows x64，Python 标准库，使用已验证的 ZIP 和 P02/P01 本机校验、owned stop/absence。发包角色只用合成 ENTRY，固定端口 2425，8 轮每轮单播与定向广播各一次，TTL=1；RFC1918 规范主机/前缀、当前 Preferred index、本地直连路由及 Windows scoped socket 设置与读回均为前置门槛。普通 CI 不允许真实角色。宿主通过 [Winsock SIO_RCVALL](https://learn.microsoft.com/en-us/windows/win32/winsock/winsock-ioctls) RCVALL_IPLEVEL (3) 在明确的授权接口上观察 IPv4，要求管理员权限，不启用 NIC 混杂模式，观察 socket finally 关闭；仅内存解析合成标记及计数，不保存/输出原始包、IP、路径、身份。观察失效（未实际看到单播和广播刺激）不是通过。脚本无主动更改 Windows 网络设置，不启动未知实例，不杀其他进程。
+
+### 7.1 两轮实验（先 control PASS 再 isolated）
+
+参数均为占位，由维护者填写实际值。所有命令从仓库根运行；Windows 用管理员 Git Bash 执行，先停止本次以外的 LanLink/飞秋操作，脚本拒绝已有实例/端口冲突。两端日志需保留；每次 host 窗口从 READY 起 60 秒，probe 预计 10–30 秒，看到 READY 后立即执行对应 probe；宿主等待完整窗口至 stop，原始异常不得忽略。若网络迁移使 GitHub 不可访问，先把已通过 CI 的工具 checkout 与固定 ZIP 准备好，再切换 Win10 网卡。
+
+第一轮正对照：Win11 选中 VMnet1，Win10 在 VMnet1：
+
+```bash
+py -3 tools/p02-07/verify_isolation.py p02-b1-windows.zip --role host-control --isolated-account --authorized-lab --ack-plaintext --index <HOST_VMNET1_INDEX> --address <HOST_VMNET1_IP/PREFIX> --peer-ip <WIN10_VMNET1_IP>
+py -3 tools/p02-07/verify_isolation.py p02-b1-windows.zip --role probe-control --isolated-account --authorized-lab --ack-plaintext --index <WIN10_INDEX> --address <WIN10_VMNET1_IP/PREFIX> --peer-ip <HOST_VMNET1_IP>
+```
+
+分别执行，host READY 后运行 probe。宿主必须观察两类实际入站 ENTRY、ANSENTRY 出站与匹配的 online 快照；Win10 必须实际收到 ANSENTRY。两份 exit=0 才进入下一轮。
+
+第二轮隔离：Ubuntu 先在 VMnet8 启动 hold，等待 READY；Win11 改为仅选中 VMnet8，同时观察被排除的 VMnet1；Win10 仍在 VMnet1，收到宿主 READY 后执行 probe-isolated：
+
+```bash
+python3 tools/p02-07/verify.py p02-b1-linux.zip --role hold --isolated-account --authorized-lab --ack-plaintext --index <LINUX_INDEX> --address <LINUX_IP/PREFIX> --peer-ip <HOST_VMNET8_IP> --name p02-iso-linux --peer-name p02-iso-host --samples 1 --hold-seconds 180
+py -3 tools/p02-07/verify_isolation.py p02-b1-windows.zip --role host-isolated --isolated-account --authorized-lab --ack-plaintext --index <HOST_VMNET8_INDEX> --address <HOST_VMNET8_IP/PREFIX> --peer-ip <LINUX_IP> --excluded-index <HOST_VMNET1_INDEX> --excluded-address <HOST_VMNET1_IP/PREFIX> --excluded-peer <WIN10_VMNET1_IP>
+py -3 tools/p02-07/verify_isolation.py p02-b1-windows.zip --role probe-isolated --isolated-account --authorized-lab --ack-plaintext --index <WIN10_INDEX> --address <WIN10_VMNET1_IP/PREFIX> --peer-ip <HOST_VMNET1_IP>
+```
+
+全部三份 exit=0：宿主实际观察 VMnet1 的单播和广播 ENTRY，两者均出现后仍实际观察 VMnet8 Ubuntu online，整个窗口无排除 peer、无候选合成身份 UDP 出站（包括 stop），Win10 无候选回包，Ubuntu hold online/offline 各一次。若仅空列表、无真实 ingress、只看到 probe sent 或只有正对照，均不得通过。当前测试限定 Windows 宿主两虚拟链路的实际观察，不推广到所有系统、所有网络或所有协议数据，不代替 Linux 双 NIC 或普通账号实际验收。失败先回传脱敏日志，不修改网络策略尝试通过。结束后恢复 Win10 NAT 并确认网络状态。
+
+纯单元测试增加 private scope/不同网段、构造 IPv4 UDP marker/截断、缺刺激或漏回包时拒绝、正对照要求真实回包等谓词；不伪造实机原始抓包。实际网络结果及此 PR/main CI 证据待后续补记。
