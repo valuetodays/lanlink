@@ -84,7 +84,7 @@ try {
     Require ($os.FreePhysicalMemory -ge 4 * 1024 * 1024) "Insufficient free memory for three guests"
     Require ($drive.Free -ge 8GB) "Insufficient free disk"
     Require (-not (Test-Path -LiteralPath $root)) "Directory collision"
-    Require (@(Get-VM | Where-Object { $_.Name -in $guests.Name }).Count -eq 0) "Guest collision"
+    Require (@(Get-VM | Where-Object { $_.Name -in @($guests | ForEach-Object { $_.Name }) }).Count -eq 0) "Guest collision"
     Require (@(Get-VMSwitch | Where-Object { $_.Name -in $switchNames }).Count -eq 0) "Switch collision"
     $stage = "media"
     $mediaPath = (Resolve-Path -LiteralPath $Media).Path
@@ -95,10 +95,10 @@ try {
     Require ($lines.Count -eq 4) "Invalid manifest"
     $hashes = @{}
     foreach ($file in $files) {
-        $matches = @($lines | Where-Object { $_ -match ("^[a-f0-9]{64}  " + [regex]::Escape($file) + "$") })
-        Require ($matches.Count -eq 1) "Invalid checksum entry"
+        $matching = @($lines | Where-Object { $_ -match ("^[a-f0-9]{64}  " + [regex]::Escape($file) + "$") })
+        Require ($matching.Count -eq 1) "Invalid checksum entry"
         $hashes[$file] = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $mediaPath $file)).Hash
-        Require ($hashes[$file] -eq $matches[0].Substring(0,64)) "Media hash mismatch"
+        Require ($hashes[$file] -eq $matching[0].Substring(0,64)) "Media hash mismatch"
     }
     $source = Join-Path $mediaPath "topology-source.vhdx"
     $info = Get-VHD -Path $source
