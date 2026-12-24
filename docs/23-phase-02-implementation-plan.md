@@ -729,8 +729,26 @@ lanlink-daemon --foreground --discover INDEX IPV4/PREFIX NAME HOST --ack-plainte
 
 拆成小增量：A 当次下载产物的真实隔离 UDP 与混合 IPC 回归；B 核对受控多进程 loopback/不同端口、故障/资源清理及完整证据矩阵，补齐遗漏后关闭 P02.06。不改变默认关闭网络、Windows Guest 延期或 P02.07 实机门槛。
 
-### 10.1 P02.06A 下载 Release 回归（实现待 CI）
+### 10.1 P02.06A 下载 Release 回归（双平台 CI 通过）
 
 - D3b 之前使用 target/release，现将原 Linux 隔离 gate 移至当次 artifact ZIP/摘要/manifest/十文件 checksum、四 binary metadata 验证及 chmod 之后。仍保留原 Debug example 和 D3b 全部断言；显式传入 Release 目录，无 target/release 或 PATH 回退。CI 命令：`python tools/p02-04/verify-linux-isolation.py target/debug/examples/isolated_discovery --release-dir ci-download/release`。旧单参数命令为 D3b 历史记录，不再是当前命令。该 gate 不新增 runner/权限、外部流量或重复运行原测试。
 - 扩展已有双平台下载 Release `python tools/p01-05/verify-integrated-ipc.py ci-download/release`：4 个 listener 保持，三轮 8 receive + 8 status + 4 users 同步开始（24/24/12）；users JSON 要求完整 disabled 空列表，不混入诊断，不与事件或控制连接串线；两次 31 订阅满载/额外订阅拒绝后验证 status 和 users 均可执行，保留原坏帧/超时/强退/重启/权限/日志负例。合成 fixture 不是实际 LAN 发现；Windows 实际 UDP 尚无正例。
 - 不修改产品实现、协议、超时、依赖、归档结构或默认网络行为。精确 PR 及独立 main 两平台 CI 通过前不标 verified；不将 PR 合成 checkout 产物当主线候选。
+
+
+**A 最终验收**：[PR #75](https://github.com/valuetodays/lanlink/pull/75) squash main `2c44c7fe3438ac5d35a5d2880eb7dcb40e7f4af2`，精确 head `d99908e1613abd0614a5696df8760b6ec81e7bac`，[PR CI #240](https://github.com/valuetodays/lanlink/actions/runs/51582350957) 与 [main CI #241](https://github.com/valuetodays/lanlink/actions/runs/51582967947) 双平台 success。main jobs 159429323133 / 159429323631 实际日志确认 4 listeners + 24 receive + 24 status + 12 users、两轮 31 连接及 users at capacity、4096 snapshot、512 ordered maximum-key events、strict ZIP/checksum/四 binary metadata PASS；Linux 真实 UDP D3b 四组断言明确使用 ci-download/release，无构建目录 fallback。[PR 记录](https://github.com/valuetodays/lanlink/pull/75#issuecomment-8032564954)。
+
+### 10.2 P02.06B 多进程 loopback 回归及证据矩阵（实现待 CI）
+
+- P02.03 已有单进程多 socket 测试，新增独立三进程 fixture（`crates/lanlink-core/examples/loopback_process.rs`，仅测试，不发行）。真实 core UdpTransport + DiscoveryEnvelope，绑定 127.0.0.1:0 或本次已拥有的端口，不启用广播或连接非 loopback；Python harness 用 READY 回传系统分配端口、stdin 指令/有界队列等候单条响应，独占子进程并在 finally 回收。验证三端不同端口、同名不同源、ENTRY/ANSENTRY/EXIT 字节与源端口、未选目的端无报文；重复占用冲突、真实 8193 byte 有效前缀超长拒绝、坏报文及后续有效报文；强杀自有进程且退出非零、原端口再次绑定交换、正常退出再绑定。没有模拟网络，也不是实际生产 Daemon 发现、身份认证或可靠投递承诺。
+- 双平台 CI 新增必需 step：`cargo build -p lanlink-core --example loopback_process --release --locked` 后 `python tools/p02-06/verify-loopback-processes.py target/release/examples/loopback_process`（Windows .exe）。测试例不属于下载归档，正式下载 binary 验证沿用 A；不修改产品、超时参数、第三方依赖、归档 schema 或 CI runner。精确 PR 与独立 main CI 通过前不关闭 P02.06。
+
+| 验收维度 | 已有证据 / B 目标 | 实机待验收 |
+| --- | --- | --- |
+| 协议与有界状态 | P02.01/.02 双平台 codec/表及超时单测；P02.03 同进程真实 UDP；B 三进程真实 loopback 待 CI | 目标飞秋扩展、编码与报文编号 |
+| 网卡、scope、授权 | P02.04 原生枚举、route、metadata、scope；Linux 双 veth 隔离实测；Windows 私有实验能力探测及负例 | Windows 正向真实 UDP、Win11↔Ubuntu 选中/排除接口隔离 |
+| Daemon/CLI | P02.05 原生 IPC 分页、4096 快照、512 事件、31 连接、revoke；A 下载 Release Linux 真实发现/退出/回收，双平台混合 IPC | 真实 LAN 双向发现、在线/失联及 CLI 展示 |
+| 构建与资源 | A 双平台当次 ZIP/十 SHA256/四 binary identity、权限、并发、退出及隐私；B 不同端口故障恢复待 CI | 固定成功 main 候选产物与目标机记录 |
+| 性能与兼容 | 未标 verified | P02.07 ≥30 次发现样本、p50/p95/失败率；Win11、Ubuntu、目标飞秋，Win10 已延期 |
+
+P02.07 必须维护者在明确授权环境执行并回传脱敏证据；P02 总体、C00/C02/C04/C10 不因 CI 完成而标 verified。不开始 P03 或改变默认关闭网络。
