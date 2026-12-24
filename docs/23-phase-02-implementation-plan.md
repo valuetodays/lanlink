@@ -445,3 +445,35 @@ Hyper-V 宿主仅显式授权 hosted Windows CI，先清除默认 NIC，再创�
 | c | 10 | 0 | 0 | 10 | 0 | 0 |
 
 READY 宿主首次观察 a/b/c 65.730/33.377/64.722s；RESULT 71.662/71.297/70.972s，脚本总耗时 111.209s exit=0。三个 guest 同时 Running、精确拓扑不变、源盘哈希不变、owned VM/switch/副本清理成功，`private_topology_proven=true`、`udp_isolation_proven=true`、`windows_guest_os_booted=false`。固定十枚广播、200ms 间隔与 2s 观察不变；C 的独立同链路接收正例仍未验证，不能扩大为正式产品、任意报文隔离、Windows guest、双 NIC、真实 LAN 或 Win10 合格。此提交仅追加文档，实验实现不变，最终 head 双端 CI、第二轮独立实验和 main 仍待核验。
+
+**PR #55 最终验收**：已 squash 到 main `833d45e76ddad5e44995cbaccdaf8f3c4a5b562b`。精确 PR head `df594d1bbee29bba8dad830852c9c0b2cb0379d3` [CI #190](https://github.com/valuetodays/lanlink/actions/runs/51486267998) 双端 success、[UDP #2](https://github.com/valuetodays/lanlink/actions/runs/51486268007) prepare/Hyper-V success（job 159111325990）；合并后 [main CI #191](https://github.com/valuetodays/lanlink/actions/runs/51487861217) Windows/Linux success、[UDP #3](https://github.com/valuetodays/lanlink/actions/runs/51487861169) prepare/Hyper-V success（job 159116656198）。#2/#3 均三 READY 先于 GO、全部 SENT 后静默观察与 STOP，A/B 各 tx10 a10 b10 c0，C tx10 a0 b0 c10；所有 rejected=0 duplicates=0。#2 READY a/b/c 83.520/83.297/82.301s，RESULT 90.642/90.024/89.665s，137.565s exit=0；#3 READY 73.384/72.171/71.202s，RESULT 79.405/79.074/78.736s，133.906s exit=0。两轮三 guest 并发 Running、精确拓扑与源盘不变、全部 owned resource 清理成功，`udp_isolation_proven=true`，Windows guest false；[最终记录](https://github.com/valuetodays/lanlink/pull/55#issuecomment-8017080056)。三轮独立实验通过，无改变阈值。证据仅限该 Ubuntu 单 NIC 拓扑广播矩阵，不证明任意网络隔离或真实 LAN，不改变 C00/C02/C04。
+
+### 8.24 d2b2b 双 NIC Ubuntu controller 私有拓扑与作用域资格（计划，2026-12-24）
+
+目的：为后续实际 Windows 双 NIC controller 产品 scoped UDP 验收先验证可复现的四连接拓扑，并补齐 §8.23 C 侧缺少同 switch 独立接收正例的局限。使用已有三 Ubuntu guest 与两独占 Private switch，不增加 VM 数；controller 同时连 X/Y，peer-x 仅 X、peer-y 仅 Y。禁止 host vNIC、External/Internal/NAT、桥接、默认路由、IP forwarding、额外 NIC；仅授权 disposable GitHub-hosted Windows 实验，不变更宿主路由、防火墙和正式产品配置。
+
+| guest role | switch | guest interface | synthetic MAC | static IPv4 |
+| --- | --- | --- | --- | --- |
+| controller | X | lanlink0 | 02:00:00:00:04:01 | 192.0.2.1/24 |
+| controller | Y | lanlink1 | 02:00:00:00:04:02 | 198.51.100.1/24 |
+| peer-x | X | lanlink0 | 02:00:00:00:04:03 | 192.0.2.2/24 |
+| peer-y | Y | lanlink0 | 02:00:00:00:04:04 | 198.51.100.2/24 |
+
+分步实施：
+1. 复用已验证官方签名源盘、逻辑扇区、存储门禁及独立 role seed/精确 SHA256。先实现实际双 NIC 启动资格：guest 按 MAC 匹配、两个静态子网/无额外地址、双 carrier、每接口直连路由、无默认路由与 IPv4/IPv6 forwarding、wait-online 真实成功。host 核查实际 4 attachment、精确 MAC/switch/VM 归属、无 management vNIC；同时 Running、源盘不变、清理成功。保持单 NIC 实验不变；独立 workflow、180s/4MiB 单 guest 启动读取预算不变。单测缺失、额外 NIC、错 MAC/子网/接口、默认路由、forwarding。该增量先不发送 UDP，实际两轮 + 双端 required CI 成功方可合并，再确认 main。
+2. 资格通过后新增独立 scoped UDP 实验；显式绑定 controller 的 X/Y 两个 socket，分别对 192.0.2.255/198.51.100.255 固定端口 2425 广播。保留 COM1 marker、COM2 GO/SENT/STOP 同步机制、有限收包/唯一序号与源验证。两条链路均先做独立 peer 双向真实正例；再进行 X selected 正例及 Y excluded 负例（Y 对端仍与 Y socket 正向收发，证明监听窗口活跃）；方向交换另测。每个阶段以不同 nonce/phase 区分，预先冻结精确矩阵、失败条件与时间预算。只有实际数据、源地址/接口、拓扑、资源清理全部合格才记录 scope 资格；不能把控制端 socket 隔离视为产品实现验证。不能以 self receive 代替两端正例，不能仅以双子网不同证明隔离。
+3. 后续才进入合法 Windows guest 启动资格及实际跨 OS scoped UDP 产品测试；不未经确认引入受限 OS 介质、不扩展 Win10/真实 LAN 验收或 GUI、不改变原 Toolchain 门禁及 C00/C02/C04 状态。若出现失败，依据阶段测量定位，不单纯扩大超时。当前仅计划，尚未实现、未运行。
+
+**第一增量实现判据冻结（待 CI）**：独立 `dual-nic-guest-seed.py`、`probe-hyperv-ubuntu-dual-nic.ps1`、`.github/workflows/windows-ubuntu-dual-nic-topology-experiment.yml`。a=controller、b=peer-x、c=peer-y。复用原官方签名源盘与 role seed ISO 内容验证、介质精确五件清单（四件 SHA256）、原主机资源及清理门禁；主机检查 4 attachment、2 Private switch、每 VM 2/1/1 NIC、无 management vNIC，启动前与结果后再次校验。guest 检查实际接口集合、MAC/carrier、唯一 IPv4/prefix、精确直连 kernel route、无 IPv4/IPv6 默认路由、IPv4/IPv6 all 及每个实际 NIC forwarding=0、wait-online 实际成功；nonce 与 role 匹配且 a 为 two-static、b/c 为 one-static 的完整串口行。每 guest 180s/4MiB 不变。Python 自测覆盖每角色正例、接口缺失/额外、错 MAC/carrier/地址、额外 IPv6、错路由/缺路由、默认路由、forwarding、wait-online；PowerShell 自测覆盖缺连接、重复连接、错 switch、非 Private、宿主 vNIC。未修改旧拓扑/UDP 或产品代码。本增量不进行 UDP 或 Windows guest OS 实验，不宣称实际验证完成；两轮独立 runner 实验、最终 head 必需 CI 及合并后 main 验证待执行。
+
+**首轮失败与定位（PR #56，2026-12-24）**：head `ebc3100c5f686d8f605b648773f3f5ea9f6e0cb7`，[CI #192](https://github.com/valuetodays/lanlink/actions/runs/51498621438) Windows/Linux success；[双 NIC #1](https://github.com/valuetodays/lanlink/actions/runs/51498621578) prepare success，Windows job 159152106165 failure。签名、逻辑扇区、存储检查、三 seed 内容、介质校验、host layout 自测与实际四 attachment/两 Private switch/无 host vNIC 均通过。下载 1947300748 bytes ZIP 耗时约 394.7s（03:16:10–03:22:44 UTC），脚本 109.746s exit=1，实际布局通过后约 72.5s 在 read_markers 阶段失败，未见成功 marker，全部 owned resources 清理通过。不是 180s guest deadline，也不是额度阻断；旧诊断未给出具体角色/原因，不能仅凭该日志确定 guest 最初失败项。代码审查发现原 connected_routes 谓词将所有 kernel scope link 路由纳入集合，包括 Linux local table 的 broadcast 路由；拟只比较 unicast kernel scope link 直连网络集合，同时继续检查所有表默认路由和归属接口。新增真实 hosted Linux 独立 netns 两 dummy NIC 回归，要求复现原谓词多出广播路由、新谓词正确并清理；单测保留额外 unicast/缺失/默认路由等拒绝条件。guest 仅输出固定 allowlist 原因、role/nonce；host 精确行匹配、输出计数/耗时，不打印原始串口或错误内容。180s/4MiB 与 workflow 超时均不变；修复待 CI，必须两轮成功再合并。介质下载耗时独立记录，暂不改传输方案。
+
+**修复后的首次实际双 NIC 资格证据（2026-12-24）**：[PR #56](https://github.com/valuetodays/lanlink/pull/56) head `60f6ae194f4579fe698c94eeb634abb0fea4e4a2`，[必需 CI #193](https://github.com/valuetodays/lanlink/actions/runs/51500646131) Windows/Linux success；[双 NIC #2](https://github.com/valuetodays/lanlink/actions/runs/51500646078) prepare/Hyper-V success（jobs 159158146899/159158764615）。真实独立 Linux netns 两 dummy NIC 回归复现旧 kernel scope link 集合混入 broadcast 路由、新 unicast 判据通过、namespace 清理通过；官方签名、QCOW2/VHDX 扇区、存储前提、三 seed CIDATA 精确内容与四介质 SHA256、自测均通过。host 可用内存 13873MiB、磁盘 148686MiB；精确两 Private switch、4 attachment、无宿主 vNIC，三个真实 Ubuntu 24.04 guest 分别输出对应 role/nonce 的 仅串口静态网络资格 marker：
+
+| role | 实际 NIC 数 | 首次成功 marker 宿主耗时 (ms) | 串口累计 bytes |
+| --- | ---: | ---: | ---: |
+| a/controller | 2 | 86867 | 65823 |
+| b/peer-x | 1 | 85868 | 65440 |
+| c/peer-y | 1 | 86540 | 65508 |
+
+三 guest 校验实际接口、MAC、carrier、IPv4/prefix、unicast kernel connected routes、无默认路由、IPv4/IPv6 all 与每 NIC forwarding=0、wait-online 成功。全部同时 Running、拓扑不变、源盘 SHA256 不变并清理 owned VM/switch/临时副本，`dual_nic_topology_proven=true`、`udp_test_executed=false`、`windows_guest_os_booted=false`。脚本 124.401s exit=0，镜像下载约 89.755s（03:29:51–03:31:20 UTC），与先前 394.7s 相比为独立下载波动，未改传输或超时。真实路由缺陷已复现且修复后首次 guest 成功，但原首次失败日志无具体 guest 原因，仍不声称唯一根因。当前仅第一轮修复后资格成功；本提交只追加文档，最终 head 必需 CI、第二轮独立实际 guest 验证及 main CI 尚待确认，未进入 scoped UDP，不更新 C00/C02/C04。
