@@ -4,7 +4,9 @@ import importlib.util
 import ipaddress
 from pathlib import Path
 import unittest
+from unittest.mock import Mock
 import struct
+import socket
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -100,6 +102,31 @@ class IsolationTests(unittest.TestCase):
             witness.verify()
         witness.observe(self.packet(str(iface.ip), str(peer), b"1:1:p02-iso-host-01:p02-lab:3:"))
         witness.verify()
+
+
+    def test_negative_probe_only_tolerates_winsock_port_unreachable(self):
+        reset = ConnectionResetError("synthetic")
+        reset.winerror = 10054
+        other = ConnectionResetError("synthetic other")
+        other.winerror = 10052
+        datagram = (b"synthetic", ("192.168.10.1", 2425))
+        sock = Mock()
+        sock.recvfrom.side_effect = [socket.timeout(), reset, datagram]
+        self.assertEqual(iso.probe_receive(sock, False), (None, False))
+        self.assertEqual(iso.probe_receive(sock, False), (None, True))
+        self.assertEqual(iso.probe_receive(sock, False), (datagram, False))
+        sock.recvfrom.side_effect = reset
+        with self.assertRaises(ConnectionResetError):
+            iso.probe_receive(sock, True)
+        sock.recvfrom.side_effect = other
+        with self.assertRaises(ConnectionResetError):
+            iso.probe_receive(sock, False)
+        sock.recvfrom.side_effect = ConnectionResetError("no winerror")
+        with self.assertRaises(ConnectionResetError):
+            iso.probe_receive(sock, False)
+        sock.recvfrom.side_effect = OSError("unrelated")
+        with self.assertRaises(OSError):
+            iso.probe_receive(sock, False)
 
 
 if __name__ == "__main__":
