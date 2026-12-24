@@ -166,7 +166,13 @@ mod tests {
         let mut out = Vec::new();
         let mut err = Vec::new();
         assert_eq!(
-            report(Ok(QueryResult::Snapshot(snapshot(false))), true, &mut out, &mut err).unwrap(),
+            report(
+                Ok(QueryResult::Snapshot(snapshot(false))),
+                true,
+                &mut out,
+                &mut err
+            )
+            .unwrap(),
             0
         );
         assert_eq!(
