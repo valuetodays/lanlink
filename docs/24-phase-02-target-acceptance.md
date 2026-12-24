@@ -170,3 +170,20 @@ py -3 tools/p02-07/verify_isolation.py p02-b1-windows.zip --role probe-isolated 
 全部三份 exit=0：宿主实际观察 VMnet1 的单播和广播 ENTRY，两者均出现后仍实际观察 VMnet8 Ubuntu online，整个窗口无排除 peer、无候选合成身份 UDP 出站（包括 stop），Win10 无候选回包，Ubuntu hold online/offline 各一次。若仅空列表、无真实 ingress、只看到 probe sent 或只有正对照，均不得通过。当前测试限定 Windows 宿主两虚拟链路的实际观察，不推广到所有系统、所有网络或所有协议数据，不代替 Linux 双 NIC 或普通账号实际验收。失败先回传脱敏日志，不修改网络策略尝试通过。结束后恢复 Win10 NAT 并确认网络状态。
 
 纯单元测试增加 private scope/不同网段、构造 IPv4 UDP marker/截断、缺刺激或漏回包时拒绝、正对照要求真实回包等谓词；不伪造实机原始抓包。实际网络结果及此 PR/main CI 证据待后续补记。
+
+
+### 7.2 首次实机正对照通过、隔离探针提前退出（2026-12-24 UTC）
+
+[PR #83](https://github.com/valuetodays/lanlink/pull/83) 精确 head `cb251d65dbbb0ab6dbb9a8b58c54d153c29b4b87` [PR CI #256](https://github.com/valuetodays/lanlink/actions/runs/51615738666) 与 squash main `b7d7a3d9ed2062400ffa9096f4a667c588a2e619` [main CI #257](https://github.com/valuetodays/lanlink/actions/runs/51616767282) 实际 Windows、Ubuntu jobs 及 P02.07A unit/preflight 均 success。维护者三台均 checkout `b7d7a3d`；仍使用产品固定 #249 ZIP，所有报告可信 ZIP、内部摘要、身份、本机默认 disabled、owned stop/absence 预检 PASS。
+
+| 实机角色 | UTC 开始–结束 | 耗时 / exit | 观测 |
+| --- | --- | --- | --- |
+| Win11 host-control | 15:46:07.431269–15:47:11.822841 | 64.391s / 0 | 单播8、广播8、候选包14、ANSENTRY6；online snapshot PASS |
+| Win10 probe-control | 15:46:22.026361–15:46:33.761494 | 11.734s / 0 | sent16、candidate_received6、candidate_answers6 |
+| Ubuntu hold | 15:50:48.147619–15:51:57.914943 | 69.767s / 0 | online1、offline1、expected1 |
+| Win11 host-isolated | 15:50:52.218574–15:51:57.438590 | 65.219s / 0 | 单播1、广播1、候选包0、ANSENTRY0；selected online、excluded absent（含 stop）PASS |
+| Win10 probe-isolated | 15:50:59.152993–15:51:00.699075 | 1.546s / 1 | `ConnectionResetError (details omitted)`；未完成16次刺激 |
+
+正向对照通过。第二轮宿主与 Ubuntu 通过、排除链路已实际观察到两类刺激且没有候选协议回包，但 Win10 探针提前退出，**整轮未通过**。不是设备表或产品功能失败已被证实，也不据此宣布隔离验收结束。微软 [recvfrom 文档](https://learn.microsoft.com/windows/win32/api/winsock/nf-winsock-recvfrom) 指出 UDP 上 WSAECONNRESET 可反映此前发送的 ICMP Port Unreachable；现有报告缺具体错误码及发生操作，属于待实机确认的推断，不宣称已经观察到 ICMP 或构成产品回包泄漏。
+
+仅修验收工具：负向探针的 recvfrom 捕获 ConnectionResetError 且 Windows winerror 精确为 10054 时记录计数、继续既定有界接收窗口；不计为 UDP 数据或成功样本。正对照、未知错误码、无 winerror、sendto 错误及其他异常仍失败；不关闭系统 ICMP 或改产品、防火墙、路由、网络授权、16 次发送及实际入站/零回包/快照/owned stop 门槛。脱敏异常报告加入数值 winerror。新增纯单测覆盖该错误后实际 datagram 仍被交给原有检查、正对照与其他错误仍抛出。本地 Python 3.12 六项原测试加一项新增测试与 py_compile PASS，未在本地执行 Windows API/真实 LAN。待本 PR 及独立 main CI 通过后，同一固定产物与同一授权拓扑重新执行第二轮三端测试；不重复已通过的正对照（若拓扑/候选变化，则须重新正对照）。若仍失败保留错误码与原始报告，不继续降低门槛。普通账号、物理 LAN、其他平台双链路、故障恢复和飞秋兼容仍未完成。
