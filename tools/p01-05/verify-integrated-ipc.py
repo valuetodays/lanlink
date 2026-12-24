@@ -46,6 +46,30 @@ def status(root):
     assert call(root, "status", "--json") == {"ok": True, "state": "running"}
 
 
+def users(root):
+    root.mkdir()
+    for alias in ("users", "/users"):
+        assert call(root, alias, "--json", code=3) == {"ok": False, "error": "NOT_RUNNING"}
+    absent(root)
+    with native.daemon(root, False):
+        expected = {"ok": True, "discovery": "disabled", "total": 0, "peers": []}
+        for alias in ("users", "/users"):
+            assert call(root, alias, "--json") == expected
+            result = cli.call(root, alias)
+            assert result.returncode == 0 and not result.stderr
+            assert result.stdout.strip() == b"Discovery disabled; no devices observed."
+        with native.connect() as client:
+            native.request(client, "users")
+            response = native.frame(client)
+            assert response["ok"] is True
+            assert response["result"] == {"discovery": "disabled", "total": 0, "peers": []}
+        status(root)
+        native.control("stop")
+    absent(root)
+    assert call(root, "users", "--json", code=3)["error"] == "NOT_RUNNING"
+    print("[PASS] disabled users query, alias/text/JSON/native IPC and absent daemon", flush=True)
+
+
 def receive(root):
     event = call(root, "receive", "--timeout", "5", "--json")
     assert event["kind"] == "event" and event["type"] == "fixture.message"
@@ -261,6 +285,7 @@ def main():
     try:
         with tempfile.TemporaryDirectory(prefix="lanlink-integrated-") as tmp:
             root = Path(tmp)
+            users(root / "users")
             permission(root / "permission")
             mixed(root / "mixed")
             capacity(root / "capacity")
