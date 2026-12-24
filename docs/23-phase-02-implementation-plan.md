@@ -435,3 +435,13 @@ Hyper-V 宿主仅显式授权 hosted Windows CI，先清除默认 NIC，再创�
 | c | 0 | 0 | 10（自发） |
 
 每角色必须 tx=10、rejected=0、duplicates=0，guest 与宿主双重判据；日志仅限角色、计数、阶段、耗时，不打印原始报文或串口。C 的同链路独立正向接收仍无证据；自身广播接收只验证 socket 处于活动状态。单测覆盖正例/交叉报文、错误身份/源地址/端口/序号/非规范编码、重复与丢失、乱序或断开控制、宿主结果错误；真实同步与隔离必须经 hosted CI 运行证明。状态 implemented / 待验证，未变更生产模块或能力矩阵。
+
+**首次真实 UDP 资格证据**：[PR #55](https://github.com/valuetodays/lanlink/pull/55) head `f950ab51ab30b1502ef94aa5d8171a4503fe3d7f`，[必需 CI #189](https://github.com/valuetodays/lanlink/actions/runs/51485448915) 双端 success；[独立 UDP #1](https://github.com/valuetodays/lanlink/actions/runs/51485448929) prepare/Hyper-V success（jobs 159108043396/159108984688）。官方签名、QCOW2/VHDX 逻辑扇区与存储门禁、原 single-NIC/role 自测、新 UDP 四项单测、三个 CIDATA 精确条目/内容及四件介质 SHA256 全通过；Windows topology/result guard 自测通过。可用内存 13885MiB，磁盘 223294MiB。精确两 Private switch/三 guest/无宿主 vNIC，三 READY 先于任何 GO；三个 SENT、静默观察、三个 STOP 和三个 RESULT 均通过。
+
+| 实际接收角色 | tx | a | b | c | rejected | duplicates |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| a | 10 | 10 | 10 | 0 | 0 | 0 |
+| b | 10 | 10 | 10 | 0 | 0 | 0 |
+| c | 10 | 0 | 0 | 10 | 0 | 0 |
+
+READY 宿主首次观察 a/b/c 65.730/33.377/64.722s；RESULT 71.662/71.297/70.972s，脚本总耗时 111.209s exit=0。三个 guest 同时 Running、精确拓扑不变、源盘哈希不变、owned VM/switch/副本清理成功，`private_topology_proven=true`、`udp_isolation_proven=true`、`windows_guest_os_booted=false`。固定十枚广播、200ms 间隔与 2s 观察不变；C 的独立同链路接收正例仍未验证，不能扩大为正式产品、任意报文隔离、Windows guest、双 NIC、真实 LAN 或 Win10 合格。此提交仅追加文档，实验实现不变，最终 head 双端 CI、第二轮独立实验和 main 仍待核验。
