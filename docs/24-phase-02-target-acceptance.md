@@ -1,6 +1,6 @@
 # 24 · P02.07 真实 LAN 集中验收
 
-状态：P02.06 已通过 main CI #243；P02.07A 工具与 Win11/Ubuntu 本机预检已通过；P02.07B1 Windows 路由修复已通过 main CI #249、当前候选待实机复测；P02.07B 双端真实 LAN 与 P02.07C 飞秋尚未验收。不是正式发行或产品安全验收。
+状态：P02.06 已通过 main CI #243；P02.07A 工具与 Win11/Ubuntu 本机预检已通过；P02.07B1 Windows 路由修复已通过 main CI #249、当前候选 Win10/Ubuntu 两方向 smoke 及各30样本阶段性通过（Win10 管理员账户，普通专用账户正式验收延期）；P02.07B 其余真实网络项目与 P02.07C 飞秋尚未验收。不是正式发行或产品安全验收。
 
 ## 1. 固定候选
 
@@ -66,11 +66,11 @@ py -3 tools/p02-07/verify.py artifact.zip --role sample --isolated-account --aut
 
 | 项目 | 证据要求 | 状态 |
 | --- | --- | --- |
-| 选中网卡双向发现 | smoke、双向各 30 样本、hold online/offline、p50/p95/失败率 | 未执行 |
+| 选中网卡双向发现 | smoke、双向各 30 样本、hold online/offline、p50/p95/失败率 | Win10/Ubuntu 家庭环境管理员阶段性 PASS，Win11/Ubuntu 与普通账户待补验 |
 | 真正排除接口 | 独立授权第二链路上的正刺激与无回包，不能以只看 users 空列表代替；同意拓扑后执行 | 未执行 |
 | 强退及失联恢复 | 对自有测试实例强退/断链，按现有 stale 60s/forget 300s、撤销与重启行为核对；不修改物理/生产链路 | 未执行 |
 | Win11 / Ubuntu 各自与目标飞秋 | 先记录实际版本、可配置合成身份、真实 UDP 双向发现/退出/失联、原始报文编码差异；飞秋不在同机占用端口 | 未执行 |
-| Win10 | 原延期 | deferred |
+| Win10 | 原延期，已补本机及双端阶段性证据（管理员账户） | 普通专用账户正式验收 deferred |
 
 真实 LAN 原始抓包、主机映射、报文、完整路径留在本机；GitHub 仅脱敏结果。飞秋版本和可用拓扑当前未知，B/C 在维护者确认后进一步安排。C00/C02/C04/C10 仍未完全 verified，P02 整体不关闭。正式发布安全门槛不变。
 
@@ -90,3 +90,28 @@ py -3 tools/p02-07/verify.py artifact.zip --role sample --isolated-account --aut
 [PR #79](https://github.com/valuetodays/lanlink/pull/79) 精确 head `2e0f854a0d53636307fb69efa34e67b49077432f` [CI #248](https://github.com/valuetodays/lanlink/actions/runs/51603908945) 两端 success；squash main `e1ccdec2707f083abcad0da9c7c93197f1a58e8f` [CI #249](https://github.com/valuetodays/lanlink/actions/runs/51605936870) 两端 success。核对 Windows job 159505922825 实际日志，新增两项 route 正/负例均 ok；Windows 与 Ubuntu job 159505922288 归档校验、4096 快照、31 槽位、默认 disabled preflight 和 owned stop/absence PASS。仅证明自动化回归通过，真实 Win10 网络启动尚未复测。
 
 本次工具/文档 PR 同步 §1 两个 artifact ID、两 ZIP SHA256、commit/run。工具现有三个纯单元测试在本会话实际通过（不发送报文）。待本 PR 双端 CI 通过后合并，再确认独立 main CI；维护者在授权环境内重新下载 #249 两份 ZIP，按 §3 执行本机预检，然后先 Win10 ↔ Ubuntu smoke（若 Win10 不可用，先 Win11 ↔ Ubuntu，保留 Win10 复测遗留）。不混用 #243/#249 ZIP，不根据旧环境 IP 硬编码，不把原先 preflight PASS 当作新候选验证。仅 smoke 双端 PASS 且换角色通过后进入正式样本；账号前提与隔离门槛不变。
+
+### 6.2 固定候选实机复测与阶段性双向30样本（2026-12-24 UTC）
+
+[PR #80](https://github.com/valuetodays/lanlink/pull/80) 精确 head `7703252eeff587cbc9573813c9fae6e6e126a1c6` [CI #250](https://github.com/valuetodays/lanlink/actions/runs/51607025149) 双端 success；squash main `34edc2ffb8ec0b146a615d703f4aa04b7e327f6b` [CI #251](https://github.com/valuetodays/lanlink/actions/runs/51608218811) success。固定实机产物仍为 §1 #249，不使用工具 PR/main 自测产物替代。
+
+维护者明确当前 Win10 无普通用户，阶段性测试先使用管理员账号；保留普通专用账号正式验收遗留，非权限负例证明，不改变最终门槛。环境为家庭 VMware Workstation NAT、Win10 x64 build 17763 与 Ubuntu kernel 6.8.0-124-generic，同一当次授权子网，未提交实际网络映射。三端固定 #249 本机预检通过：Win11 Python 3.12.7 2.109s、Win10 Python 3.12.7 0.297s、Ubuntu Python 3.12.3 0.416s，全部 exit=0。两组 smoke：Win10 sample 281.0ms 与 Ubuntu hold online/offline 1/1；Ubuntu sample 117.8ms 与 Win10 hold online/offline 1/1，四份 exit=0。原 Win10 READY 前失败在修复后未复现。见 [首组](https://github.com/valuetodays/lanlink/pull/80#issuecomment-8037231771)、[反向](https://github.com/valuetodays/lanlink/pull/80#issuecomment-8037272308) 实测记录。
+
+随后双方按 §4 使用同一固定候选、每次明确选中网卡、合成名称、独立启动与 owned stop，交换 Hold/Sample 角色各30次。四份报告的 ZIP、10 内校验、4 binary identity、默认 disabled 预检均 PASS，60 个原始样本全部 observed=true，双方分别看到30个唯一编号上线和离线。重复粘贴的 Win10 hold 原文仅按同一轮计算。
+
+| Sample / Hold | Sample UTC 开始–结束（耗时 / exit） | Hold UTC 开始–结束（耗时 / exit） | observed / online / offline |
+| --- | --- | --- | --- |
+| Win10 / Ubuntu | 15:09:13.777903–15:09:55.571759（41.796s / 0） | 15:09:05.850881–15:09:56.839806（50.989s / 0） | 30/30、30/30、30/30 |
+| Ubuntu / Win10 | 15:11:34.144992–15:12:14.445222（40.300s / 0） | 15:11:25.242888–15:12:13.201114（47.969s / 0） | 30/30、30/30、30/30 |
+
+| Sample | 成功 / 失败 | 失败率 | min ms | mean ms | p50 ms | p95 ms | max ms |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Win10 | 30/0 | 0% | 62.0 | 154.7 | 79.0 | 297.0 | 297.0 |
+| Ubuntu | 30/0 | 0% | 108.1 | 112.9 | 111.9 | 119.2 | 122.8 |
+
+按编号原始耗时（ms），仅脱敏数值，复算 mean 与 nearest-rank p50/p95 与脚本报告一致（mean 为额外计算）：
+
+- Win10：94, 93, 281, 282, 79, 78, 282, 78, 78, 94, 281, 281, 78, 78, 297, 78, 78, 78, 79, 297, 281, 62, 78, 281, 78, 78, 281, 78, 78, 281。
+- Ubuntu：111.4, 110.3, 110.8, 112.6, 113.9, 112.7, 111.9, 114.6, 109.6, 111.4, 112, 109.5, 117.7, 112.2, 109.8, 122.8, 118.8, 119.2, 110.1, 114.4, 109.5, 116.8, 111.2, 108.1, 109.1, 116.9, 111.1, 115.9, 113, 108.9。
+
+本次 60/60 发现、60/60 上线与 60/60 离线，P95 双向低于候选 3s；包括启动/IPC 查询，不是纯网络 RTT。短时重复启停不能外推长期稳定、普通账号、接口隔离、断链/强退、目标飞秋或其他物理网络。当前不宣布 P02 完成，不将 C00/C02/C04/C10 标 verified。下一步 Win11↔Ubuntu 在当次明确授权网络双向 smoke/采样；普通账号补验、独立排除链路、失联恢复、目标飞秋仍保留。阶段性 Win10 管理员测试不需要重新执行同一组，仅在满足普通账号条件时补验。保留未验证项。
