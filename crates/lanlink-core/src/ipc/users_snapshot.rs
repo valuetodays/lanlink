@@ -96,7 +96,9 @@ fn decode_hex(value: &str) -> Result<Vec<u8>, ProtocolError> {
     }
     value
         .as_bytes()
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|pair| Ok((digit(pair[0])? << 4) | digit(pair[1])?))
         .collect()
 }
@@ -333,7 +335,7 @@ mod tests {
                     state: PeerState::Offline,
                     last_packet: u64::MAX,
                     last_observed: Duration::new(u64::MAX, 999_999_999),
-                    options: u32::MAX & !0xff,
+                    options: !0xff,
                 },
             })
             .collect()
