@@ -61,8 +61,8 @@ def users(root):
         with native.connect() as client:
             native.request(client, "users")
             response = native.frame(client)
-            assert response["ok"] is True
-            assert response["result"] == {"discovery": "disabled", "total": 0, "peers": []}
+            assert response == {"v": 1, "kind": "response", "request_id": "r-1",
+                                "ok": True, "result": {"discovery": "disabled", "total": 0, "peers": []}}
         status(root)
         native.control("stop")
     absent(root)
