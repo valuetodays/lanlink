@@ -11,6 +11,7 @@ use std::time::Instant;
 mod lifecycle;
 mod start;
 mod subscription;
+mod users;
 
 const HELP: &str = "\
 Usage: lanlink [COMMAND]
@@ -22,6 +23,7 @@ Commands:
   start, /start [--json]        Start the local daemon
   status, /status [--json]      Query the local daemon
   stop, /stop [--json]          Stop the local daemon
+  users, /users [--json]        Query discovery status (currently disabled)
   listen, /listen [--jsonl]     Listen for new local events
   receive, /receive [--timeout SECONDS] [--json]  Receive one new event
   /receive /timeout:SECONDS     Windows-style timeout
@@ -36,6 +38,7 @@ enum Command {
     BuildInfo,
     Lifecycle(lifecycle::Action, bool),
     Subscription(subscription::Options),
+    Users(bool),
 }
 
 fn parse(args: &[OsString]) -> Option<Command> {
@@ -53,12 +56,14 @@ fn parse(args: &[OsString]) -> Option<Command> {
                 Some(Command::Lifecycle(lifecycle::Action::Status, false))
             }
             Some("stop" | "/stop") => Some(Command::Lifecycle(lifecycle::Action::Stop, false)),
+            Some("users" | "/users") => Some(Command::Users(false)),
             _ => None,
         },
         [arg, format] if format == "--json" => match arg.to_str() {
             Some("start" | "/start") => Some(Command::Lifecycle(lifecycle::Action::Start, true)),
             Some("status" | "/status") => Some(Command::Lifecycle(lifecycle::Action::Status, true)),
             Some("stop" | "/stop") => Some(Command::Lifecycle(lifecycle::Action::Stop, true)),
+            Some("users" | "/users") => Some(Command::Users(true)),
             _ => None,
         },
         _ => None,
@@ -84,6 +89,7 @@ fn run(args: &[OsString], out: &mut impl Write, err: &mut impl Write) -> io::Res
         }
         Some(Command::Lifecycle(action, json)) => lifecycle::run(action, json, out, err),
         Some(Command::Subscription(options)) => subscription::run(options, out, err),
+        Some(Command::Users(json)) => users::run(json, out, err),
         None => {
             // Do not echo user input: arguments may contain private messages or paths.
             writeln!(
@@ -175,6 +181,14 @@ mod tests {
             assert_eq!(
                 parse(&[alias.into(), "--json".into()]),
                 Some(Command::Lifecycle(action, true))
+            );
+            assert_eq!(parse(&[alias.into(), "extra".into()]), None);
+        }
+        for alias in ["users", "/users"] {
+            assert_eq!(parse(&[alias.into()]), Some(Command::Users(false)));
+            assert_eq!(
+                parse(&[alias.into(), "--json".into()]),
+                Some(Command::Users(true))
             );
             assert_eq!(parse(&[alias.into(), "extra".into()]), None);
         }
