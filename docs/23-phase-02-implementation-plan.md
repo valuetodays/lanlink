@@ -715,9 +715,22 @@ lanlink-daemon --foreground --discover INDEX IPV4/PREFIX NAME HOST --ack-plainte
 
 **D3a 最终验收**：[PR #73](https://github.com/valuetodays/lanlink/pull/73) squash main `dcf4223183db80fc4b57e398207ffdeee00bbb24`；精确 head `d69e184cc037fc7c95c404ce520d742cb4ce3f7a`，[PR CI #236](https://github.com/valuetodays/lanlink/actions/runs/51569863036) 与 [main CI #237](https://github.com/valuetodays/lanlink/actions/runs/51570488413) 双平台 success。main jobs 159387730819 / 159387731369 实际日志确认 explicit candidate/legacy disabled、privacy/scope、pre-poll cancellation、real malformed process、native source revoke、4096 snapshot、512 events、31 subscription reclaim、Release disabled 与 background start/stop 全部通过。[PR 记录](https://github.com/valuetodays/lanlink/pull/73#issuecomment-8030529210)。未验证正向 UDP。
 
-### 9.15 P02.05D3b Linux 隔离网络真实 Daemon/CLI 进程验证（实现待 CI）
+### 9.15 P02.05D3b Linux 隔离网络真实 Daemon/CLI 进程验证（双平台 CI 通过）
 
 - 扩展既有 `tools/p02-04/verify-linux-isolation.py` 的同一 Linux 必需 CI step，原 Debug example 全量 veth 断言保留，通过后再启动独立的 user/network/mount namespace，使用同次 CI 已构建的正式 Release lanlink-daemon/lanlink，不修改生产实现/超时/协议。测试前确认新空网络、mapped root、独立 mount namespace、无 shared propagation；挂载仅该 namespace 的 tmpfs /tmp（1777，核对 inode/owner 与空 IPC 目录），隔离固定本机 IPC 和日志。拒绝从 /tmp 运行 fixture；不改宿主网络、挂载、IPC 或防火墙、不 sudo、不选择宿主网卡；两条无默认路由的 veth 链路沿用 TEST-NET 合成地址，两个独立 peer namespace。子进程使用独占进程组和有界等待，清理仅本次 owned 资源；不存储原始抓包，只检查合成 marker。
 - UDP/2425 先由隔离控制进程独占，真实显式 Daemon command 必须退出 1、固定端口错误、无 READY/ENTRY、无 IPC 残留；释放端口后启动。授权链 ENTRY 及 ANSENTRY 的实际源 IP/port、别名和模式由原 fixture 验证；未授权链发送合成报文且 AF_PACKET 验证刺激实际到达，未授权链无回包。真实 CLI users JSON 由 enabled 空变成唯一 authorized observation，核对 key 与实际已握手原生 IPC subscription event，不凭 sleep 猜测订阅建立，不宣称 CLI listen 的真实 LAN 展示已验证（已有合成 CLI 回归）。
 - 选中 veth down 后 bounded 查询 disabled，旧订阅 EOF；恢复 veth 仍 disabled，status running，旧 daemon 活着即可独占 UDP/2425，发报文无响应，IPC stop 正常且无 EXIT（已 revoke）。重新显式启动两次分别验证 CLI stop 与 SIGINT 的 EXIT、端口/IPC 回收及 excluded quiet，固定诊断事件与合成地址/报文脱敏。正常运行时既有单调时钟和调度预算不变。
 - 命令仍为 `python tools/p02-04/verify-linux-isolation.py target/debug/examples/isolated_discovery`，需要先构建 workspace Release 两个正式 binary 和 Debug example。旧 example 和新增 daemon 独立子进程分别有 40/60s outer timeout。当前仅本地 Python AST 检查，真实结果须由精确 PR 及独立 main CI 日志确认；Windows 只执行原回归，未验证 Windows 正向发现、实际办公 LAN 或飞秋互通，也不改变默认关闭与 P02.07 目标。
+
+
+**D3b 最终验收**：[PR #74](https://github.com/valuetodays/lanlink/pull/74) squash main `c4d6888b97ff28ad019ea178dccbe456485010c4`，精确 head `d0d85771042e8ec3d1e93de31f4fa3ff65f7bc1c`；[PR CI #238](https://github.com/valuetodays/lanlink/actions/runs/51580187368) 与 [main CI #239](https://github.com/valuetodays/lanlink/actions/runs/51580804912) Windows/Linux success。main jobs 159422091482 / 159422091826 实际日志确认 D3b 四个 Linux 正/负例 PASS、两平台 4096 快照、512 events、31 subscription reclaim、归档下载校验及 Release IPC 综合回归通过。[PR 记录](https://github.com/valuetodays/lanlink/pull/74#issuecomment-8032232186)。P02.05 研发及 CI 验收完成，P02.07 实机验收要求仍保留。
+
+## 10. P02.06 综合 CI 与下载产物验收
+
+拆成小增量：A 当次下载产物的真实隔离 UDP 与混合 IPC 回归；B 核对受控多进程 loopback/不同端口、故障/资源清理及完整证据矩阵，补齐遗漏后关闭 P02.06。不改变默认关闭网络、Windows Guest 延期或 P02.07 实机门槛。
+
+### 10.1 P02.06A 下载 Release 回归（实现待 CI）
+
+- D3b 之前使用 target/release，现将原 Linux 隔离 gate 移至当次 artifact ZIP/摘要/manifest/十文件 checksum、四 binary metadata 验证及 chmod 之后。仍保留原 Debug example 和 D3b 全部断言；显式传入 Release 目录，无 target/release 或 PATH 回退。CI 命令：`python tools/p02-04/verify-linux-isolation.py target/debug/examples/isolated_discovery --release-dir ci-download/release`。旧单参数命令为 D3b 历史记录，不再是当前命令。该 gate 不新增 runner/权限、外部流量或重复运行原测试。
+- 扩展已有双平台下载 Release `python tools/p01-05/verify-integrated-ipc.py ci-download/release`：4 个 listener 保持，三轮 8 receive + 8 status + 4 users 同步开始（24/24/12）；users JSON 要求完整 disabled 空列表，不混入诊断，不与事件或控制连接串线；两次 31 订阅满载/额外订阅拒绝后验证 status 和 users 均可执行，保留原坏帧/超时/强退/重启/权限/日志负例。合成 fixture 不是实际 LAN 发现；Windows 实际 UDP 尚无正例。
+- 不修改产品实现、协议、超时、依赖、归档结构或默认网络行为。精确 PR 及独立 main 两平台 CI 通过前不标 verified；不将 PR 合成 checkout 产物当主线候选。

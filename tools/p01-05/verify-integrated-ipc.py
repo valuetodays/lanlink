@@ -46,6 +46,12 @@ def status(root):
     assert call(root, "status", "--json") == {"ok": True, "state": "running"}
 
 
+def disabled_users(root):
+    assert call(root, "users", "--json") == {
+        "ok": True, "discovery": "disabled", "total": 0, "peers": []
+    }
+
+
 def users(root):
     root.mkdir()
     for alias in ("users", "/users"):
@@ -98,10 +104,10 @@ def mixed(root):
             cli.await_events(child, out)
 
         subscriptions = set()
-        with ThreadPoolExecutor(max_workers=16) as pool:
+        with ThreadPoolExecutor(max_workers=20) as pool:
             for _ in range(3):
-                # Each round releases 8 receive + 8 status calls simultaneously.
-                barrier = threading.Barrier(16)
+                # Each round releases 8 receive + 8 status + 4 users calls simultaneously.
+                barrier = threading.Barrier(20)
 
                 def run(action):
                     barrier.wait(timeout=5)
@@ -109,6 +115,7 @@ def mixed(root):
 
                 futures = [pool.submit(run, receive) for _ in range(8)]
                 futures += [pool.submit(run, status) for _ in range(8)]
+                futures += [pool.submit(run, disabled_users) for _ in range(4)]
                 for future in futures[:8]:
                     subscription = future.result(timeout=20)
                     assert subscription not in subscriptions
@@ -138,7 +145,7 @@ def mixed(root):
             assert child.wait(timeout=10) == 12
             assert json.loads(err.read_bytes())["error"] == "DISCONNECTED"
     absent(root)
-    print("[PASS] mixed 4 listeners, 24 receives, 24 status calls, ordered fan-out and cancellation", flush=True)
+    print("[PASS] mixed 4 listeners, 24 receives, 24 status calls, 12 users calls, ordered fan-out and cancellation", flush=True)
 
 
 def permission(root):
@@ -199,6 +206,7 @@ def capacity(root):
                     native.request(extra, "subscribe")
                     assert native.frame(extra)["error"]["code"] == "RESOURCE_LIMIT"
                 status(root)
+                disabled_users(root)
             # Status proves liveness; allow one bounded polling window to release sockets.
             time.sleep(0.2)
         with native.connect() as truncated:
@@ -215,7 +223,7 @@ def capacity(root):
         status(root)
         native.control("stop")
     absent(root)
-    print("[PASS] two 31-slot cycles, capacity refusal, partial/oversize frames, timeout and recovery", flush=True)
+    print("[PASS] two 31-slot cycles, users at capacity, capacity refusal, partial/oversize frames, timeout and recovery", flush=True)
 
 
 @contextlib.contextmanager
