@@ -13,6 +13,7 @@ const VERSION: u64 = 1;
 
 pub mod subscription;
 pub mod users;
+pub mod users_snapshot;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ProtocolError {

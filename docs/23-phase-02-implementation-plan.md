@@ -581,7 +581,7 @@ Client 复用已认证 Linux/Windows native connection 和 bounded transfer（3s
 
 **P02.05A 最终验收（2026-12-24）**：[PR #60](https://github.com/valuetodays/lanlink/pull/60) 精确 head `b9a169ade792b12e9361b0a753b1b924cac6c6e4`，[PR CI #204](https://github.com/valuetodays/lanlink/actions/runs/51518730904) Windows/Linux success（jobs 159217193226/159217192857）；已 squash main `d26d073c9d06d0427277e5971e6f07094b5b219e`，[main CI #205](https://github.com/valuetodays/lanlink/actions/runs/51519237531) Windows/Linux success（jobs 159218827161/159218827588），本增量实际核实 main HEAD 与双平台日志。PR/main 四项新增 users 单元测试全部通过，且当次下载 Release 真实进程均有 `[PASS] disabled users query, alias/text/JSON/native IPC and absent daemon`，原完整门禁通过。[PR 验收](https://github.com/valuetodays/lanlink/pull/60#issuecomment-8022214675)。仅 disabled 本机查询，未开启网络。
 
-### 9.3 P02.05B1 不可变设备快照与分页纯核心（实现待 CI）
+### 9.3 P02.05B1 不可变设备快照与分页纯核心（双平台 CI 通过）
 
 B 拆为 B1 纯核心（本增量）及 B2 IPC/CLI 快照传输与所有者接入（后续）。B1 不更改 §9.2 disabled 响应、Session、native transport 或 CLI，不开启发现或使用 fixture 事件伪装为产品设备。
 
@@ -591,3 +591,14 @@ B 拆为 B1 纯核心（本增量）及 B2 IPC/CLI 快照传输与所有者接�
 - `SnapshotPage` 含 id、total、offset、rows、计算的 next_offset。total=0 仍须提交一页 offset=0/rows=[] 方能完成；非空页 offset 必须是 32 的倍数且小于 total，行数严格等于 min(32,total-offset)，最后页 next_offset=None。拒绝 id=0、越界总量/offset/行数、无效来源/名称/options、页内非严格 key 顺序。页复制只来自同一个固定快照；`SnapshotCollector` 按连续 offset 接收，不接受触发缺失/重复/跨 ID/不同 total/跨页 key 重复或倒序；错误后永久拒绝，未完整结束不能返回完整结果。B2 解码错误或 IO 中断必须销毁整个 collector，禁止输出部分结果冒充全量。
 - 行同时保留原始 byte key；为未来 IPC 候选编码提供 lowercase hex（无转义扩张，最多每字段 510 ASCII chars），CLI 候选展示 printable ASCII，反斜杠、双引号、非 ASCII 与控制字节统一可逆 `\\xNN` byte escape，不猜 GBK/UTF8、不执行终端控制；真实中文自然展示方案留后续编码评审。名称、地址及 peer 数据不进入默认日志。B2 必须以实际序列化的最坏帧校验 65536-byte bound，只传 raw hex 而非附带重复的 display 字符串，并严格拒绝未知/不可解析 schema；本轮没有定义 live wire 格式、没有测量 IPC 帧体积。
 - 测试：空页/未接收页区别、1/31/32/33/64/65 行全量和稳定顺序、非法 offset、真实表中 EXIT/forget 后旧快照不变、ID 跨代/缺页/重叠/不同 total/重复/错误后不可恢复、ID wrap 拒绝、非法页和原始名称、最大名称/页/总量边界及非 UTF8/双向控制字节安全展示。现有原始表和 Release users 回归不变。无新增依赖，保持双端必需 fmt/Clippy/workspace/Release 及实际进程门禁；未完成 CI 前不标 verified。
+
+**B1 最终验收**：PR #61 squash main `eafbc9591aa2861003a201e40863fcaf6aa794f0`；精确 PR head `ed2e984b09ca38765dcfeede4b41f29f0a017e6e`，[PR CI #207](https://github.com/valuetodays/lanlink/actions/runs/51521484773) 及 [main CI #208](https://github.com/valuetodays/lanlink/actions/runs/51521966339) 均 Windows/Linux success，查验两平台日志均七个 snapshot 测试通过、下载 Release 的 disabled users 真实进程回归通过。首次 #206 格式门禁失败，修正后重新执行，未跳过。详见[最终记录](https://github.com/valuetodays/lanlink/pull/61#issuecomment-8022701391)。仅证明 B1，不证明 live IPC 或真实 LAN。
+
+### 9.4 P02.05B2a 分页 wire codec 与显式结束帧（实现待 CI）
+
+将 B2 划分为 B2a 纯 IPC codec/完整性校验、B2b 实际 session/client/CLI 接入；B2a 不改变 disabled 用户查询的实际行为，不启用发现、不开 socket，不增加依赖。
+
+- 复用 v1 length-prefix IPC framing、64 字符 request_id、65536-byte JSON payload 上限以及严格对象解析。一个 users 请求使用相同 request_id 的一系列 response。成功 result 页对象严格为 discovery="enabled"、stage="page"、snapshot_id（非零 u64）、total（0..4096）、offset、peers；每页最多 32 行，最多 128 页，空快照须有一张空页。行字段为 interface_scope（u32）、ipv4（规范 IPv4 字符串）、port（u16）、name_hex/host_hex（小写 hex，原始字节每字段 1..255）、state（online/stale/offline）、last_packet（u64）、observed_secs（u64）、observed_nanos（0..999999999）、options（u32，低八位为零）。不重复发送显示名，不猜字符集。时钟数值仅为所有者单调时间，不能理解为 UTC 时间。
+- 最后另发 success result 对象 discovery="enabled"、stage="complete"、snapshot_id、total。仅最后一页并不代表完成，结束帧必须与完整 collector 的 ID 和 total 一致；拒绝缺页、重复、混合代、逆序、畸形对象、未知字段、非规范 hex、错误来源和超界。旧 disabled 与结构化 error 完全沿用 §9.2；中途 error 丢弃已接收页面，不输出部分结果。解析错误为终止状态，不能继续拼接。
+- B2b 同一经本机权限门禁的连接仅允许一个 users 请求，终止后关闭，不支持持久 cursor、跨连接恢复或重启后复用。拟全 daemon 仅一个 active snapshot stream（同一刻至多一份不可变快照、逐页生成，不预先排队所有 frame），并明确一次查询绝对时间预算、每帧剩余预算及取消/断连释放；预算待 B2b 依据实际 transport 调度与 worst-case CI 确定，不修改现有生命周期 IPC 超时。客户端仅保留一个 collector，发送端不可长期阻塞 Daemon owner；实际并发限制、Windows pipe 正常结束和资源回收是 B2b 门禁，不是 B2a 已验证能力。
+- 本增量测试：最大名称/数字/页及 request_id 序列化确实满足 65536-byte 上限；空/多页必须显式结束；混合/缺失/重复/错误结束、严格行和 envelope、旧 disabled/error 与中途 failure。现有双平台 Release disabled users 实际进程回归继续执行；尚未接入 live users IPC、未验证真实跨机器设备列表。
