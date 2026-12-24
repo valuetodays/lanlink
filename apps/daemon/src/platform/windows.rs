@@ -103,18 +103,20 @@ impl Instance {
                         Slot::Accept(pipe)
                     }
                 }
-                Slot::Connected(mut session) => match session.poll(&mut self.hub, &mut self.users) {
-                    Ok(Progress::Pending) => Slot::Connected(session),
-                    Ok(Progress::Stop) => {
-                        STOP.store(true, Ordering::Relaxed);
-                        Slot::Connected(session)
+                Slot::Connected(mut session) => {
+                    match session.poll(&mut self.hub, &mut self.users) {
+                        Ok(Progress::Pending) => Slot::Connected(session),
+                        Ok(Progress::Stop) => {
+                            STOP.store(true, Ordering::Relaxed);
+                            Slot::Connected(session)
+                        }
+                        Ok(Progress::Close) | Err(_) => {
+                            let mut pipe = session.unsubscribe(&mut self.hub);
+                            pipe.reset()?;
+                            Slot::Accept(pipe)
+                        }
                     }
-                    Ok(Progress::Close) | Err(_) => {
-                        let mut pipe = session.unsubscribe(&mut self.hub);
-                        pipe.reset()?;
-                        Slot::Accept(pipe)
-                    }
-                },
+                }
             });
         }
         Ok(())
