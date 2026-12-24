@@ -6,6 +6,7 @@ use lanlink_core::ipc::{self, ErrorCode, Outcome, State};
 use lanlink_core::peer_table::{
     ChangeKind, MAX_PEERS, PeerChange, PeerPolicy, PeerState, PeerTable,
 };
+use lanlink_core::subscriptions::MAX_SUBSCRIPTIONS;
 use lanlink_ipc::subscription::{ReceiveError, Subscription, SubscriptionEvent};
 use lanlink_ipc::test_fixture::{Connection, query, subscribe};
 use lanlink_ipc::users::QueryResult;
@@ -233,7 +234,31 @@ fn native_snapshot_process() {
 
 // Only the test child can install or mutate this table. Commands are sent
 // via its private stdin, not through the authenticated product IPC protocol.
+const PRESSURE_BATCH: u16 = 32;
+const PRESSURE_BATCHES: u16 = 16;
+
 fn peer_step(table: &mut PeerTable, command: &str) -> Vec<PeerChange> {
+    if let Some(raw) = command.strip_prefix("pressure-") {
+        let batch: u16 = raw.parse().unwrap();
+        assert!(batch < PRESSURE_BATCHES);
+        let wire = format!("1:1:{}:{}:1:", "a".repeat(255), "b".repeat(255));
+        let mut changes = Vec::new();
+        for port in (batch * PRESSURE_BATCH + 1)..=((batch + 1) * PRESSURE_BATCH) {
+            changes.extend(
+                table
+                    .observe(
+                        Duration::ZERO,
+                        1,
+                        SocketAddrV4::new(Ipv4Addr::new(192, 0, 2, 3), port),
+                        wire.as_bytes(),
+                    )
+                    .unwrap()
+                    .changes,
+            );
+        }
+        assert_eq!(changes.len(), usize::from(PRESSURE_BATCH));
+        return changes;
+    }
     let (time, packet, mode) = match command {
         "discover" => (0, 1, 1),
         "refresh" => (1, 2, 3),
@@ -471,6 +496,124 @@ fn native_peer_process() {
     ));
     println!(
         "[PASS] native peer overflow, resnapshot, reconnect and stop elapsed={:?}",
+        start.elapsed()
+    );
+}
+
+#[test]
+#[ignore = "explicit native Release pressure CI gate"]
+fn native_peer_pressure() {
+    let namespace = format!("test-peers-{}-pressure", std::process::id());
+    let (mut child, signals) = peer_fixture(&namespace);
+    let stop = AtomicBool::new(false);
+    let start = Instant::now();
+    let mut fast = subscribe(&namespace, "fast", &stop).unwrap();
+    let mut slow = subscribe(&namespace, "slow", &stop).unwrap();
+
+    // The slow connection never reads an event during publication. The fast
+    // reader consumes every batch before the next one is published. Thus no
+    // individual batch exceeds the 64-frame Hub limit for a healthy reader.
+    let total = PRESSURE_BATCH * PRESSURE_BATCHES;
+    for batch in 0..PRESSURE_BATCHES {
+        step(&mut child, &signals, &format!("pressure-{batch}"));
+        for port in (batch * PRESSURE_BATCH + 1)..=((batch + 1) * PRESSURE_BATCH) {
+            let key = next_peer(&mut fast, ChangeKind::Discovered, &format!("e-{port}"));
+            assert_eq!(key.interface_scope, 1);
+            assert_eq!(*key.endpoint.ip(), Ipv4Addr::new(192, 0, 2, 3));
+            assert_eq!(key.endpoint.port(), port);
+            assert_eq!(key.sender_name.as_slice(), &[b'a'; 255]);
+            assert_eq!(key.sender_host.as_slice(), &[b'b'; 255]);
+        }
+        if batch % 4 == 3 {
+            control(&namespace, "status", State::Running);
+        }
+        if batch + 1 == PRESSURE_BATCHES / 2 {
+            assert_eq!(
+                current_snapshot(&namespace).total(),
+                usize::from((batch + 1) * PRESSURE_BATCH)
+            );
+        }
+    }
+    let snapshot = current_snapshot(&namespace);
+    assert_eq!(snapshot.total(), usize::from(total));
+    for (index, row) in snapshot.rows().iter().enumerate() {
+        assert_eq!(row.key.endpoint.port(), index as u16 + 1);
+        assert_eq!(row.peer.state, PeerState::Online);
+        assert_eq!(row.key.sender_name.as_slice(), &[b'a'; 255]);
+        assert_eq!(row.key.sender_host.as_slice(), &[b'b'; 255]);
+    }
+    println!(
+        "[PASS] native fast subscriber received {total} ordered maximum-key events; status and snapshots elapsed={:?}",
+        start.elapsed()
+    );
+
+    // Keep the old slow handle alive and unread while claiming every available
+    // subscription. The 31st successful ACK proves the server no longer owns
+    // the stalled subscription; the 32nd is still rejected.
+    let mut others = Vec::new();
+    for index in 0..(MAX_SUBSCRIPTIONS - 1) {
+        others.push(subscribe(&namespace, &format!("capacity-{index}"), &stop).unwrap());
+    }
+    assert!(matches!(
+        subscribe(&namespace, "excess", &stop),
+        Err(ReceiveError::Protocol(ErrorCode::ResourceLimit))
+    ));
+    control(&namespace, "status", State::Running);
+    println!(
+        "[PASS] stalled subscription reclaimed before reader close; capacity={MAX_SUBSCRIPTIONS}"
+    );
+
+    // Depending on the native transport, a closed peer may leave a readable
+    // prefix or discard it. Accept only an ordered strict prefix followed by
+    // an explicit overflow or disconnect, never a silent gap or a timeout.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut prefix = 0;
+    let terminal = loop {
+        match slow.receive_next(Some(deadline), &stop) {
+            Ok(SubscriptionEvent::Peer(event)) => {
+                prefix += 1;
+                assert!(prefix < total);
+                assert_eq!(event.event_id, format!("e-{prefix}"));
+                assert_eq!(event.change.kind, ChangeKind::Discovered);
+                assert_eq!(event.change.key.endpoint.port(), prefix);
+            }
+            Err(error) => {
+                assert!(matches!(
+                    error,
+                    ReceiveError::Disconnected
+                        | ReceiveError::Protocol(ErrorCode::SubscriptionOverflow)
+                ));
+                break error;
+            }
+            other => panic!("unexpected stalled subscriber outcome: {other:?}"),
+        }
+    };
+    println!("[PASS] stalled reader terminal={terminal:?} buffered_prefix={prefix}/{total}");
+    drop(slow);
+
+    drop(others);
+    control(&namespace, "status", State::Running);
+    let mut recovered = subscribe(&namespace, "recovered-pressure", &stop).unwrap();
+    step(&mut child, &signals, "discover");
+    let next_id = format!("e-{}", total + 1);
+    let key = next_peer(&mut fast, ChangeKind::Discovered, &next_id);
+    assert_eq!(
+        next_peer(&mut recovered, ChangeKind::Discovered, &next_id),
+        key
+    );
+    assert_eq!(current_snapshot(&namespace).total(), usize::from(total) + 1);
+    control(&namespace, "stop", State::Stopping);
+    child.wait();
+    assert_eq!(
+        recovered.receive_next(Some(Instant::now() + Duration::from_secs(5)), &stop),
+        Err(ReceiveError::Disconnected)
+    );
+    assert!(matches!(
+        Connection::connect(&namespace),
+        Err(ErrorCode::NotRunning)
+    ));
+    println!(
+        "[PASS] native pressure reconnect, fresh event, snapshot and stop elapsed={:?}",
         start.elapsed()
     );
 }
