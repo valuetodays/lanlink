@@ -1,15 +1,15 @@
 # 24 · P02.07 真实 LAN 集中验收
 
-状态：P02.06 已通过 main CI #243；P02.07A 工具与 Win11/Ubuntu 本机预检已通过；P02.07B 双端真实 LAN 与 P02.07C 飞秋待执行。不是正式发行或产品安全验收。
+状态：P02.06 已通过 main CI #243；P02.07A 工具与 Win11/Ubuntu 本机预检已通过；P02.07B1 Windows 路由修复已通过 main CI #249、当前候选待实机复测；P02.07B 双端真实 LAN 与 P02.07C 飞秋尚未验收。不是正式发行或产品安全验收。
 
 ## 1. 固定候选
 
-固定 main push [CI #243](https://github.com/valuetodays/lanlink/actions/runs/51585547074)，commit `674c036f1f56c2e3dbd55e64c41ff1321588d099`。两平台 artifact 未过期（API 显示 2027-01-23 UTC 到期）；A 只修改工具和文档，不换候选。若过期，须正式同时更新 commit/run/两 digest/两 artifact ID。
+当前固定 main push [CI #249](https://github.com/valuetodays/lanlink/actions/runs/51605936870)，commit `e1ccdec2707f083abcad0da9c7c93197f1a58e8f`（P02.07B1 Win10 定向广播路由修复）。两平台 artifact 未过期（API 显示 2027-01-23 UTC 到期）；替换此前 #243 实机候选，旧证据见 §3.1/§6。若过期，须正式同时更新 commit/run/两 digest/两 artifact ID。
 
 | 平台 | Artifact | ZIP SHA256 |
 | --- | --- | --- |
-| Win11 x64 | [17767138821](https://github.com/valuetodays/lanlink/actions/runs/51585547074/artifacts/17767138821) | `978ac8ddffc4714b410368d3f8dbdc9228d54cdadea666e0ddfe28ae0f786329` |
-| Ubuntu x64 | [17768021064](https://github.com/valuetodays/lanlink/actions/runs/51585547074/artifacts/17768021064) | `4b12d8013d263f6a6eb0f0dccc5c5103d29df8c1f82b23596b8a6fbf2d243323` |
+| Windows x64 | [17777080272](https://github.com/valuetodays/lanlink/actions/runs/51605936870/artifacts/17777080272) | `3d41ab4dbebcec3b00c76cf67c66cad911211e15c5c5de3a8a66c0e104af27e6` |
+| Ubuntu x64 | [17776059042](https://github.com/valuetodays/lanlink/actions/runs/51605936870/artifacts/17776059042) | `298b28b0094b02dfca1049dc775f0f0b3ba48d016e79b9e46e35a9a6d8ca9757` |
 
 ## 2. 安全与环境前提
 
@@ -35,7 +35,7 @@ python3 tools/p02-07/verify.py artifact.zip --isolated-account > p02-07-prefligh
 
 ### 3.1 P02.07A 最终验收（2026-12-24）
 
-[PR #77](https://github.com/valuetodays/lanlink/pull/77) 精确 head `8f55fea072bfe7c73462e7180673b1cead8f3391`，[PR CI #244](https://github.com/valuetodays/lanlink/actions/runs/51586824572) 与 [main CI #245](https://github.com/valuetodays/lanlink/actions/runs/51587448867) 双平台 success。main commit `a825f08e645dc03cbb15a4689d59c5f90907dccd`；Windows job 159444268065、Ubuntu job 159444268347 实际日志工具 3 项单测、下载产物默认 disabled、owned stop/absence PASS。固定实机产品候选仍为 §1 #243，不以工具 CI 产物替代。
+[PR #77](https://github.com/valuetodays/lanlink/pull/77) 精确 head `8f55fea072bfe7c73462e7180673b1cead8f3391`，[PR CI #244](https://github.com/valuetodays/lanlink/actions/runs/51586824572) 与 [main CI #245](https://github.com/valuetodays/lanlink/actions/runs/51587448867) 双平台 success。main commit `a825f08e645dc03cbb15a4689d59c5f90907dccd`；Windows job 159444268065、Ubuntu job 159444268347 实际日志工具 3 项单测、下载产物默认 disabled、owned stop/absence PASS。本节历史实机产品候选为 #243，不以工具 CI 产物替代（当前候选见 §1）。
 
 维护者回传完整 stdout，两平台均确认固定 commit/run/target、可信 ZIP 摘要与严格 11 文件、10 内部 SHA256、4 binary identities、manifest、默认 disabled、owned stop/absence PASS。
 
@@ -77,10 +77,16 @@ py -3 tools/p02-07/verify.py artifact.zip --role sample --isolated-account --aut
 
 ## 6. P02.07B 初次 Win10 smoke 与定向广播路由修复（2026-12-24，待验证）
 
-固定 §1 #243 候选；家庭 VMware Workstation NAT，三平台同一测试 IPv4 子网（具体网络映射不公开），未来公司环境可能仅 Win11/Ubuntu，地址和 index 均为当次参数。NAT 本身不是隔离授权。普通专用账号、隔离拓扑、明文确认和第二链路要求不变。
+首次 smoke 使用原固定 #243 候选；家庭 VMware Workstation NAT，三平台同一测试 IPv4 子网（具体网络映射不公开），未来公司环境可能仅 Win11/Ubuntu，地址和 index 均为当次参数。NAT 本身不是隔离授权。普通专用账号、隔离拓扑、明文确认和第二链路要求不变。
 
 维护者 Win10 x64 build 17763 / Python 3.12.7：P01.06 固定 #103 八项脚本 PASS、2.594s、exit=0；P02.07A 固定 #243 四项脚本 PASS、0.328s、exit=0；普通账户前提尚待确认，历史正式验收项不关闭。Ubuntu hold 14:12:01 UTC READY；Win10 sample 14:12:41 UTC 本机预检 PASS 后 `owned daemon exited before READY`，0.282s exit=1，未进入采样。独立排查未见 UDP/2425 占用，选中 IPv4 Preferred、SkipAsSource=false、网卡 Up/Connected；未绑定 Python UDP socket 6 项设置与 6 项读回均成功，无报文发送。
 
 直接使用固定候选 ABI 的只读 IP Helper 探针：GetUnicastIpAddressEntry 与 GetBestRoute2 返回 0；选中地址 DAD=4、skip=0、前缀 /24、有效/首选寿命均正；定向广播匹配选中接口、LUID、首选源，下一跳为 IPv4 零值，路由 /32、两寿命均 u32::MAX、Loopback=1；PowerShell 路由 Protocol=Local。上述证据证明当前 Windows preflight 的无条件 !route.loopback 判据会拒绝此路由，但不能证明这是唯一阻塞点或实际 UDP 出站。微软 [MIB_IPFORWARD_ROW2](https://learn.microsoft.com/en-us/windows/win32/api/netioapi/ns-netioapi-mib_ipforward_row2) 定义 Loopback 为本机网关路由属性、MIB_IPPROTO_LOCAL=2，不据此把任意 local/loopback 视为安全 LAN 路由。
 
 修复仅限 Windows preflight：对 ENTRY/EXIT、固定发现端口、精确所选合法子网定向广播、/32 主机路由、Local 协议允许该标志；原 destination/prefix 匹配、接口 index/LUID、源、本地下一跳、寿命、native 快照/授权及 scoped UDP 全部仍须通过。单播 ANSENTRY、ABSENCE、普通回环/自身地址、其他子网/广播/端口/协议仍拒绝。新增 Windows 合成回归正例和负例；不改变 Linux、默认关闭、CI 矩阵及网络授权。提交中无真实 IP/主机映射。当前本会话无 Rust 工具链，实际编译/测试以精确 PR head 双端 CI、合并后独立 main CI 为准。待通过后同时更新 §1 及工具固定候选两平台摘要/commit/run/ID，重新执行预检和 smoke。新候选验证前不能关闭 P02.07B/C 或 C00/C02/C04/C10，不能继续 30 样本。
+
+### 6.1 CI 与复测候选更新（2026-12-24）
+
+[PR #79](https://github.com/valuetodays/lanlink/pull/79) 精确 head `2e0f854a0d53636307fb69efa34e67b49077432f` [CI #248](https://github.com/valuetodays/lanlink/actions/runs/51603908945) 两端 success；squash main `e1ccdec2707f083abcad0da9c7c93197f1a58e8f` [CI #249](https://github.com/valuetodays/lanlink/actions/runs/51605936870) 两端 success。核对 Windows job 159505922825 实际日志，新增两项 route 正/负例均 ok；Windows 与 Ubuntu job 159505922288 归档校验、4096 快照、31 槽位、默认 disabled preflight 和 owned stop/absence PASS。仅证明自动化回归通过，真实 Win10 网络启动尚未复测。
+
+本次工具/文档 PR 同步 §1 两个 artifact ID、两 ZIP SHA256、commit/run。工具现有三个纯单元测试在本会话实际通过（不发送报文）。待本 PR 双端 CI 通过后合并，再确认独立 main CI；维护者在授权环境内重新下载 #249 两份 ZIP，按 §3 执行本机预检，然后先 Win10 ↔ Ubuntu smoke（若 Win10 不可用，先 Win11 ↔ Ubuntu，保留 Win10 复测遗留）。不混用 #243/#249 ZIP，不根据旧环境 IP 硬编码，不把原先 preflight PASS 当作新候选验证。仅 smoke 双端 PASS 且换角色通过后进入正式样本；账号前提与隔离门槛不变。
