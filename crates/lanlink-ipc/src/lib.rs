@@ -9,6 +9,8 @@ use std::{io, time::Instant};
 pub mod linux;
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 pub mod subscription;
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+pub mod users;
 #[cfg(target_os = "windows")]
 pub mod windows;
 #[cfg(target_os = "linux")]
