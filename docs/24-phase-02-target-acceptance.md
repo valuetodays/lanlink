@@ -1,6 +1,6 @@
 # 24 · P02.07 真实 LAN 集中验收
 
-状态：P02.06 已通过 main CI #243；P02.07A 工具与 Win11/Ubuntu 本机预检已通过；P02.07B1 Windows 路由修复已通过 main CI #249、当前候选 Win10/Ubuntu 及 Win11/Ubuntu 四方向 smoke 与各30样本阶段性通过（Windows 管理员环境；普通专用账户正式验收延期）；P02.07B 其余真实网络项目与 P02.07C 飞秋尚未验收。不是正式发行或产品安全验收。
+状态：P02.06 已通过 main CI #243；P02.07A 工具与 Win11/Ubuntu 本机预检已通过；P02.07B1 Windows 路由修复已通过 main CI #249、当前候选 Win10/Ubuntu 及 Win11/Ubuntu 四方向 smoke 与各30样本阶段性通过（Windows 管理员环境；普通专用账户正式验收延期）；P02.07B2 Windows 宿主独立虚拟双链路隔离阶段性通过（管理员观察、§7.3）；P02.07B 强退及失联恢复、普通账户补验与 P02.07C 飞秋尚未验收。不是正式发行或产品安全验收。
 
 ## 1. 固定候选
 
@@ -67,7 +67,7 @@ py -3 tools/p02-07/verify.py artifact.zip --role sample --isolated-account --aut
 | 项目 | 证据要求 | 状态 |
 | --- | --- | --- |
 | 选中网卡双向发现 | smoke、双向各 30 样本、hold online/offline、p50/p95/失败率 | Win10/Ubuntu、Win11/Ubuntu 家庭环境管理员阶段性 PASS（120/120），普通账户待补验 |
-| 真正排除接口 | 独立授权第二链路上的正刺激与无回包，不能以只看 users 空列表代替；同意拓扑后执行 | 未执行 |
+| 真正排除接口 | 独立授权第二链路上的正刺激与无回包，不能以只看 users 空列表代替 | Windows 双虚拟链路阶段性 PASS（§7.3：正对照、8/8 单播与8/8 广播入站、0 候选协议回包）；Linux 双 NIC 与非管理员产品环境未推广 |
 | 强退及失联恢复 | 对自有测试实例强退/断链，按现有 stale 60s/forget 300s、撤销与重启行为核对；不修改物理/生产链路 | 未执行 |
 | Win11 / Ubuntu 各自与目标飞秋 | 先记录实际版本、可配置合成身份、真实 UDP 双向发现/退出/失联、原始报文编码差异；飞秋不在同机占用端口 | 未执行 |
 | Win10 | 原延期，已补本机及双端阶段性证据（管理员账户） | 普通专用账户正式验收 deferred |
@@ -187,3 +187,18 @@ py -3 tools/p02-07/verify_isolation.py p02-b1-windows.zip --role probe-isolated 
 正向对照通过。第二轮宿主与 Ubuntu 通过、排除链路已实际观察到两类刺激且没有候选协议回包，但 Win10 探针提前退出，**整轮未通过**。不是设备表或产品功能失败已被证实，也不据此宣布隔离验收结束。微软 [recvfrom 文档](https://learn.microsoft.com/windows/win32/api/winsock/nf-winsock-recvfrom) 指出 UDP 上 WSAECONNRESET 可反映此前发送的 ICMP Port Unreachable；现有报告缺具体错误码及发生操作，属于待实机确认的推断，不宣称已经观察到 ICMP 或构成产品回包泄漏。
 
 仅修验收工具：负向探针的 recvfrom 捕获 ConnectionResetError 且 Windows winerror 精确为 10054 时记录计数、继续既定有界接收窗口；不计为 UDP 数据或成功样本。正对照、未知错误码、无 winerror、sendto 错误及其他异常仍失败；不关闭系统 ICMP 或改产品、防火墙、路由、网络授权、16 次发送及实际入站/零回包/快照/owned stop 门槛。脱敏异常报告加入数值 winerror。新增纯单测覆盖该错误后实际 datagram 仍被交给原有检查、正对照与其他错误仍抛出。本地 Python 3.12 六项原测试加一项新增测试与 py_compile PASS，未在本地执行 Windows API/真实 LAN。待本 PR 及独立 main CI 通过后，同一固定产物与同一授权拓扑重新执行第二轮三端测试；不重复已通过的正对照（若拓扑/候选变化，则须重新正对照）。若仍失败保留错误码与原始报告，不继续降低门槛。普通账号、物理 LAN、其他平台双链路、故障恢复和飞秋兼容仍未完成。
+
+
+### 7.3 修正探针后的独立双链路实机验收（2026-12-24 UTC；北京时间 2026-12-25）
+
+[PR #84](https://github.com/valuetodays/lanlink/pull/84) 精确 head `f33a7dff046fb693f3d4d7d4d7b35c4b20d0e37e`，[PR CI #258](https://github.com/valuetodays/lanlink/actions/runs/51619220275) 与 squash main `028cfdc0c387bedeb56a5d605006900ffe2734e6` [main CI #259](https://github.com/valuetodays/lanlink/actions/runs/51619914695) 实际 Windows、Ubuntu jobs 及 P02.07A unit/preflight 均 success。产品固定 #249 两平台 ZIP 不变。Win10 在 Host-only 网络无法直接更新，维护者手工由 Win11 同步单一修改后的 `tools/p02-07/verify_isolation.py`；两端 `sha256sum` 输出均为 `f88c381d70021bc43824645f358473960b9fb8e15119123d925f12dd44f648b8`。此为维护者两端工作树文件摘要一致性记录，不将 Win10 工作树冒充完整新 main checkout；其他依赖来自此前已验收的 `b7d7a3d`（本 PR 不改这些依赖）。同一候选、同一私有 VMware 双链路，沿用 §7.2 已通过正对照，无需重复。三端重新执行 §7.1 隔离角色，原始报告时间 UTC，隐去实际私网映射。
+
+| 实机角色 | UTC 开始–结束 | 耗时 / exit | 观测 |
+| --- | --- | --- | --- |
+| Ubuntu hold | 16:04:44.604917–16:05:54.718977 | 70.114s / 0 | online1、offline1、expected1 |
+| Win11 host-isolated | 16:04:49.144790–16:05:54.366334 | 65.218s / 0 | 单播8、广播8、候选包0、ANSENTRY0；selected online、excluded absent（含 stop）PASS |
+| Win10 probe-isolated | 16:04:55.377195–16:05:07.437824 | 12.062s / 0 | sent16、candidate_received0、candidate_answers0、icmp_port_unreachable_indications8 |
+
+所有三端报告固定候选 ZIP、严格文件集、内部校验、四 binary identities、默认 disabled、owned stop/absence 预检均 PASS。Win10 负向探针实测收到 WSAECONNRESET=10054 提示8次并完成全部原定轮次；这是 Winsock 接收返回的端口不可达指示计数，不是独立 ICMP 原始抓包、不是 LANLINK UDP 回包、也不将这些提示归算成功样本。独立宿主观察确认所有16次合成刺激（8单播+8广播）实际入站，同时选中接口 Ubuntu 正向 online、未选中端设备从未进入快照，观测窗口直到 stop 未出现候选协议出站；Win10 独立接收零候选协议包，Ubuntu 看到明确 online/offline。§7.2 首次失败保留，修正后整组 exit=0，满足 §7.1 实机阶段性断言。无产品 binary 变更、无降低门槛。
+
+结论：P02.07B2 **Windows 宿主授权双虚拟链路阶段性 PASS**；不是全网卡/所有协议/物理 LAN/安全发布证明，也不替代普通专用账户产品运行或 Linux 实机双 NIC 测试。允许维护者将 Win10 恢复原 NAT 配置（恢复结果待维护者确认）；下次实际地址与 index 重新查询，不保留映射。若 Win10 手工同步文件造成 Git 工作树修改，先备份并确认无用户改动，再只处理该验收脚本，禁止全局 reset/clean。下一阶段为固定候选故障注入：仅自有进程强退、stale/forget/重启等有界恢复观察（先设计工具及 CI，未经单独确认不改真实链路）；普通账户及 P02.07C 飞秋兼容仍未完成。不重复本轮网络测试。P02 整体不关闭，能力矩阵原完整 verified 门槛不变。
