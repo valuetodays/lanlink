@@ -1,6 +1,6 @@
-# Exploratory disposable hosted guest only. No guest network adapters.
+# Exploratory disposable hosted guest only. Offline or one exclusive Private switch.
 [CmdletBinding()]
-param([switch]$HostedExperiment, [switch]$SelfTest, [string]$Media)
+param([switch]$HostedExperiment, [switch]$SelfTest, [switch]$PrivateNic, [string]$Media)
 $ErrorActionPreference = "Stop"
 $timingPatterns = (Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot "ubuntu-boot-timing-patterns.json") | ConvertFrom-Json).PSObject.Properties
 function Observe-BootTiming([string]$Text, [long]$ElapsedMs, [hashtable]$First) {
@@ -41,9 +41,26 @@ function Require([bool]$Condition, [string]$Reason) {
         throw $Reason
     }
 }
+function Assert-PrivateLink([string]$Guest, [string]$SwitchName) {
+    $switch = @(Get-VMSwitch | Where-Object { $_.Name -eq $SwitchName })
+    Require ($switch.Count -eq 1 -and $switch[0].SwitchType -eq "Private") "Private switch required"
+    Require (@(Get-VMNetworkAdapter -ManagementOS | Where-Object { $_.SwitchName -eq $SwitchName }).Count -eq 0) "Host vNIC refused"
+    $attached = @(Get-VM | Get-VMNetworkAdapter | Where-Object { $_.SwitchName -eq $SwitchName })
+    Require ($attached.Count -eq 1 -and $attached[0].VMName -eq $Guest) "Unexpected private switch attachment"
+    $nic = @(Get-VMNetworkAdapter -VMName $Guest)
+    Require ($nic.Count -eq 1 -and $nic[0].SwitchName -eq $SwitchName -and $nic[0].MacAddress -eq "020000000201") "Unexpected private guest NIC"
+}
 $timer = [Diagnostics.Stopwatch]::StartNew()
 $name = "lanlink-boot-" + [Guid]::NewGuid().ToString("N")
 $root = Join-Path $env:RUNNER_TEMP $name
+$switchName = $name + "-private"
+$ownSwitch = $false
+$diskName = "guest.vhdx"
+$seedName = "seed.iso"
+if ($PrivateNic) {
+    $diskName = "private-guest.vhdx"
+    $seedName = "private-seed.iso"
+}
 $owned = $false
 $pipe = $null
 $booted = $false
@@ -62,20 +79,21 @@ try {
     Require ($disk.Free -ge 3GB) "Insufficient free host disk"
     Require (-not (Test-Path -LiteralPath $root)) "Unexpected directory collision"
     Require (@(Get-VM | Where-Object Name -eq $name).Count -eq 0) "Unexpected guest collision"
+    Require (@(Get-VMSwitch | Where-Object { $_.Name -eq $switchName }).Count -eq 0) "Unexpected switch collision"
     $stage = "media_verification"
     $mediaPath = (Resolve-Path -LiteralPath $Media).Path
     $items = @(Get-ChildItem -LiteralPath $mediaPath -Force)
-    Require ($items.Count -eq 3 -and @($items | Where-Object { $_.PSIsContainer -or $_.Name -notin @("guest.vhdx","seed.iso","SHA256SUMS") }).Count -eq 0) "Unexpected media entries"
+    Require ($items.Count -eq 3 -and @($items | Where-Object { $_.PSIsContainer -or $_.Name -notin @($diskName,$seedName,"SHA256SUMS") }).Count -eq 0) "Unexpected media entries"
     $lines = @(Get-Content -LiteralPath (Join-Path $mediaPath "SHA256SUMS"))
     Require ($lines.Count -eq 2) "Invalid media manifest"
-    foreach ($file in @("guest.vhdx","seed.iso")) {
+    foreach ($file in @($diskName,$seedName)) {
         $matching = @($lines | Where-Object { $_ -match ("^[a-f0-9]{64}  " + [regex]::Escape($file) + "$") })
         Require ($matching.Count -eq 1) "Missing or duplicate checksum"
         $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $mediaPath $file)).Hash
         Require ($actual -eq $matching[0].Substring(0,64)) "Media digest mismatch"
     }
-    $vhd = Join-Path $mediaPath "guest.vhdx"
-    $iso = Join-Path $mediaPath "seed.iso"
+    $vhd = Join-Path $mediaPath $diskName
+    $iso = Join-Path $mediaPath $seedName
     $info = Get-VHD -Path $vhd
     Require ($info.VhdType -eq "Dynamic" -and $info.Size -le 16GB -and $info.FileSize -lt 2GB) "Invalid VHD bound"
     Write-Output "[PASS] media digests and VHD limits"
@@ -87,10 +105,22 @@ try {
     Set-VMMemory -VMName $name -DynamicMemoryEnabled $false
     Get-VMNetworkAdapter -VMName $name | Remove-VMNetworkAdapter
     Require (@(Get-VMNetworkAdapter -VMName $name).Count -eq 0) "Guest network adapter refused"
+    if ($PrivateNic) {
+        $stage = "private_switch_creation"
+        $ownSwitch = $true
+        New-VMSwitch -Name $switchName -SwitchType Private | Out-Null
+        Require (@(Get-VMSwitch | Where-Object { $_.Name -eq $switchName -and $_.SwitchType -eq "Private" }).Count -eq 1) "Private switch required"
+        Require (@(Get-VMNetworkAdapter -ManagementOS | Where-Object { $_.SwitchName -eq $switchName }).Count -eq 0) "Host vNIC refused"
+        Add-VMNetworkAdapter -VMName $name -Name "private-fixture" -SwitchName $switchName -StaticMacAddress "020000000201"
+        Assert-PrivateLink $name $switchName
+        Write-Output "[PASS] one exclusive Private switch, one guest NIC, no host vNIC"
+    }
     Add-VMDvdDrive -VMName $name -Path $iso
     Set-VMFirmware -VMName $name -EnableSecureBoot Off -FirstBootDevice (Get-VMHardDiskDrive -VMName $name)
     Set-VMComPort -VMName $name -Number 1 -Path ("\\.\pipe\" + $name)
-    Write-Output "[PASS] isolated Gen2 guest created without any NIC"
+    if (-not $PrivateNic) {
+        Write-Output "[PASS] isolated Gen2 guest created without any NIC"
+    }
     $stage = "guest_start"
     Start-VM -Name $name
     $stage = "serial_read"
@@ -98,6 +128,9 @@ try {
     $first = @{}
     $deadline = [DateTime]::UtcNow.AddSeconds(180)
     $expected = "LANLINK_GUEST_BOOT nonce=" + $env:GITHUB_RUN_ID + "-" + $env:GITHUB_RUN_ATTEMPT + " os=ubuntu-24.04 kernel=Linux nic=loopback-only"
+    if ($PrivateNic) {
+        $expected = "LANLINK_PRIVATE_NIC nonce=" + $env:GITHUB_RUN_ID + "-" + $env:GITHUB_RUN_ATTEMPT + " os=ubuntu-24.04 nic=one-static no-default-route wait-online=success"
+    }
     $buffer = New-Object byte[] 4096
     $tail = ""
     $total = 0
@@ -125,6 +158,7 @@ try {
         cloud_local = "cloud-init-local.service"
         cloud_failed = "Failed to start cloud-init"
         cloud_disabled = "cloud-init is disabled"
+        private_check_failed = "LANLINK_PRIVATE_NIC_CHECK_FAILED"
     }
     $observed = @{}
     foreach ($key in $signals.Keys) {
@@ -197,8 +231,13 @@ try {
     $summary = @($signals.Keys | ForEach-Object { $_ + "_text=" + $observed[$_].ToString().ToLowerInvariant() }) -join " "
     Write-Output ("serial_bytes=" + $total + " serial_end=" + $readEnd + " connect_attempts=" + $connectAttempts + " disconnects=" + $disconnects + " vm_state=" + $state + " heartbeat=" + $heartbeat + " " + $summary)
     Require $booted "Guest OS runtime marker not observed"
-    Require (@(Get-VMNetworkAdapter -VMName $name).Count -eq 0) "Unexpected network adapter after boot"
-    Write-Output "[PASS] Ubuntu 24.04 guest runtime marker via COM1; no guest NIC"
+    if ($PrivateNic) {
+        Assert-PrivateLink $name $switchName
+        Write-Output "[PASS] Ubuntu 24.04 private static NIC, no default route, actual wait-online success via COM1"
+    } else {
+        Require (@(Get-VMNetworkAdapter -VMName $name).Count -eq 0) "Unexpected network adapter after boot"
+        Write-Output "[PASS] Ubuntu 24.04 guest runtime marker via COM1; no guest NIC"
+    }
     $rc = 0
 } catch {
     Write-Output ("[FAIL] stage=" + $stage + " category=" + $_.CategoryInfo.Category + " error_type=" + $_.Exception.GetType().Name + " hresult=" + $_.Exception.HResult)
@@ -225,10 +264,27 @@ try {
             Write-Output "[FAIL] cleanup"
         }
     }
+    if ($ownSwitch) {
+        try {
+            $switches = @(Get-VMSwitch | Where-Object { $_.Name -eq $switchName })
+            foreach ($switch in $switches) {
+                Require ($switch.SwitchType -eq "Private") "Refusing non-private switch cleanup"
+                Require (@(Get-VM | Get-VMNetworkAdapter | Where-Object { $_.SwitchName -eq $switchName }).Count -eq 0) "Switch still attached"
+                Require (@(Get-VMNetworkAdapter -ManagementOS | Where-Object { $_.SwitchName -eq $switchName }).Count -eq 0) "Management adapter refused"
+                Remove-VMSwitch -VMSwitch $switch -Force
+            }
+            Require (@(Get-VMSwitch | Where-Object { $_.Name -eq $switchName }).Count -eq 0) "Switch remains"
+            Write-Output "[PASS] exclusive private switch removed"
+        } catch {
+            $clean = $false
+            Write-Output "[FAIL] private switch cleanup"
+        }
+    }
     if (-not $clean) {
         $rc = 1
     }
     Write-Output ("ubuntu_guest_os_booted=" + $booted.ToString().ToLowerInvariant())
+    Write-Output ("private_nic_proven=" + ($PrivateNic -and $booted -and $rc -eq 0).ToString().ToLowerInvariant())
     Write-Output "windows_guest_os_booted=false"
     Write-Output "lan_test_executed=false"
     $timer.Stop()

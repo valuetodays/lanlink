@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
-# Build disposable offline experimental media; never install on the host.
+# Build disposable experimental media; never install on the host.
 set -euo pipefail
 umask 077
 : "${GITHUB_RUN_ID:?}" "${GITHUB_RUN_ATTEMPT:?}"
 [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 out="$1"
+mode="${2:-offline}"
+[[ "$mode" == offline || "$mode" == private-nic ]]
 mkdir -p "$out"
 out="$(realpath "$out")"
 work="$(mktemp -d)"
@@ -42,13 +44,14 @@ echo "[PASS] QCOW2/VHDX logical sectors and virtual lengths match"
 python3 "$script_dir/inspect-ubuntu-media.py" --self-test
 python3 "$script_dir/inspect-ubuntu-media.py" --vhdx "$out/guest.vhdx" --require-hyperv-storage
 
+nonce="$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+if [[ "$mode" == offline ]]; then
 # The signed source has been verified and compared above. Derive only the
 # disposable no-NIC experiment image; never consume this image for LAN tests.
 python3 "$script_dir/derive-offline-guest.py" --self-test
 python3 "$script_dir/derive-offline-guest.py" --source "$out/guest.vhdx" --destination "$out/offline-derived.vhdx"
 mv "$out/offline-derived.vhdx" "$out/guest.vhdx"
 
-nonce="$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
 printf 'instance-id: lanlink-%s\nlocal-hostname: lanlink-guest\n' "$nonce" > meta-data
 printf 'version: 2\nethernets: {}\n' > network-config
 cat > user-data <<EOF
@@ -60,6 +63,10 @@ package_upgrade: false
 runcmd:
   - [sh, -c, 'test "\$(uname -s)" = Linux && . /etc/os-release && test "\$VERSION_ID" = 24.04 && test "\$(ls -1 /sys/class/net | wc -l)" = 1 && test -e /sys/class/net/lo && printf "\\nLANLINK_GUEST_BOOT nonce=${nonce} os=ubuntu-24.04 kernel=Linux nic=loopback-only\\n" > /dev/ttyS0']
 EOF
+else
+    /usr/bin/python3 "$script_dir/private-guest-seed.py" self-test
+    /usr/bin/python3 "$script_dir/private-guest-seed.py" build "$nonce" "$work"
+fi
 genisoimage -quiet -output "$out/seed.iso" -volid cidata -joliet -rock user-data meta-data network-config
 # Verify the actual ISO filesystem, not just the input YAML files.
 isoinfo -d -i "$out/seed.iso" | grep -Eiq '^Volume id: cidata[[:space:]]*$'
@@ -69,6 +76,7 @@ for file in meta-data network-config user-data; do
     isoinfo -R -i "$out/seed.iso" -x "/$file" > "$file.extracted"
     cmp "$file" "$file.extracted"
 done
+if [[ "$mode" == offline ]]; then
 /usr/bin/python3 - "$nonce" <<'PY'
 import subprocess
 import sys
@@ -88,7 +96,16 @@ assert len(command) == 3 and command[:2] == ["sh", "-c"]
 assert "nonce=" + sys.argv[1] + " os=ubuntu-24.04 kernel=Linux nic=loopback-only" in command[2]
 subprocess.run(["sh", "-n", "-c", command[2]], check=True, timeout=5)
 PY
+else
+    /usr/bin/python3 "$script_dir/private-guest-seed.py" verify "$nonce" "$work"
+fi
 echo "[PASS] CIDATA exact entries, byte equality, expected YAML shape and shell syntax"
 cd "$out"
-sha256sum guest.vhdx seed.iso > SHA256SUMS
-echo "[PASS] bounded dynamic VHDX and offline NoCloud seed prepared"
+if [[ "$mode" == private-nic ]]; then
+    mv guest.vhdx private-guest.vhdx
+    mv seed.iso private-seed.iso
+    sha256sum private-guest.vhdx private-seed.iso > SHA256SUMS
+else
+    sha256sum guest.vhdx seed.iso > SHA256SUMS
+fi
+echo "[PASS] bounded dynamic VHDX and NoCloud seed prepared profile=$mode"
