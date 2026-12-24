@@ -686,10 +686,28 @@ C 拆为 C1 严格 wire schema 与 transport-neutral Hub、C2 正式 client/CLI 
 
 **D1 最终验收**：[PR #71](https://github.com/valuetodays/lanlink/pull/71) squash main `e292460fc3314c9b047e464deba8d76a83fa2bed`；精确 head `cb83efe2fc53e89f026dd69c4cec425b2288d20b`，[PR CI #232](https://github.com/valuetodays/lanlink/actions/runs/51562606616) 与 [main CI #233](https://github.com/valuetodays/lanlink/actions/runs/51563267836) Windows/Linux success。main jobs 159363476310 / 159363476806 实际日志均确认 revoked_source_closes_partial_snapshot_and_releases_lease、maximum_snapshot_frozen_across_ticks_and_empty_is_distinct、4096 快照、512 最大 key 事件、31 个订阅容量回收、下载 Release disabled users 通过。[PR 验收记录](https://github.com/valuetodays/lanlink/pull/71#issuecomment-8029372838)。未开启网络。
 
-### 9.13 P02.05D2 单一发现会话生命周期与失效隔离（实现待 CI）
+### 9.13 P02.05D2 单一发现会话生命周期与失效隔离（双平台 CI 通过）
 
 - Daemon 接入 workspace 已存在的 lanlink-network（只增加内部依赖边，不引入第三方 crate）。共享 DiscoveryOwner 持有至多一个已绑定、已授权 Source；生产 Source 实现直接委托 DiscoverySession 的 poll/peers/stop/abort。实际入口在本机 IPC ownership 获取后仍明确构造 None，不枚举或自动选择网卡、不绑定 UDP、不构造身份、不从 IPC 启用。D3 才评审配置及真实 socket 入口。
 - 同一 owner 循环内先用单调 elapsed 调度源，按返回顺序将真实 PeerChange 发布至既有 Hub，再借唯一权威表处理两平台 IPC；不增加线程、队列或第二张表、不改变轮询间隔、分页和传输预算。已存在的网络 Source 限制每 tick 的 receive attempts，不声明 native 路由/地址查询的硬实时上限。
 - Source poll 出错、peers() 不可用或任何发布失败：不可恢复地 abort/drop source，清除 Hub 所有旧订阅队列而保留单调 ID（订阅是混合类型且无跨失效周期连续性）；Session 在写出任何旧 in-flight 数据前检查订阅有效性并关闭。已进入 OS 缓冲的字节不可撤回，客户端可能收到连续前缀然后 DISCONNECTED；不生成伪造离线事件或新 wire 错误码。未完成快照沿用 D1 关闭及 lease 回收；status/stop、后续 disabled users、新订阅仍可用；失败只记录一次固定事件名 discovery_revoked，不记录原始错误、网卡、地址、身份或正文。不自动重试、重新授权或切换网卡。
 - 正常 Daemon stop / Ctrl+C 经原有 owner loop 返回后，尝试一次 source.stop（原 native Session 尝试 EXIT 后必关闭，包括失败）；不发布 shutdown changes、不再轮询 IPC；失败记录固定 discovery_exit_failed。异常 IPC / 日志错误通过 Drop abort，无额外发送，释放本机 IPC 所有权。没有执行 real UDP 的 D2 测试。
 - cfg(test) 原 C3 peer 子进程改用同一 DiscoveryOwner 的私有 stdin 合成 Source，仍由唯一 PeerTable 产生真实 changes，不改变正式客户端；保留 C3a、C3b、4096 snapshot 及 Release disabled 回归。新增普通 workspace native process revoke 测试（事件、快照、旧连接终止、status、disabled 查询、新订阅、stop、端点释放），以及 source stop 成功/失败仅一次、异常 drop abort、source 消失后保留 ID/新队列、丢弃 in-flight frame 单测。精确 PR + 独立 main CI 通过前不标 verified；D3 的实际授权、隐私边界、真实 socket/端口冲突、取消及拓扑变化仍未验证。
+
+
+**D2 最终验收**：[PR #72](https://github.com/valuetodays/lanlink/pull/72) squash main `79ac4af3ec6a7ba72396e9ab08e1378ce7c60615`；精确 head `dc9fa7fb4f2d3de878395c256c89bd031d8394c6`，[PR CI #234](https://github.com/valuetodays/lanlink/actions/runs/51567407331) 与 [main CI #235](https://github.com/valuetodays/lanlink/actions/runs/51568014284) Windows/Linux success。main jobs 159379424915 / 159379425393 实际日志五项 graceful stop/abort、vanished source、revoked snapshot/queued frame、native source revoke 测试通过；4096 快照、六事件、512 最大 key 快读、31 个容量回收及下载 Release disabled users 均通过。[PR 验收记录](https://github.com/valuetodays/lanlink/pull/72#issuecomment-8030126657)。合成 source 验证，不代表实际 UDP。
+
+### 9.14 P02.05D3a 前台显式授权配置与启动失败保护（实现待 CI）
+
+D3 分为 D3a 明确启动参数/隐私边界及原生 bind 接线、D3b 隔离 Linux Daemon + CLI 实际收发与端口占用/取消/拓扑失效负例。Windows Guest 资格仍暂缓，Windows 真实授权发现留 P02.07；不得因 CI 编译或负例通过宣称已验证。普通 CI 禁止选择任何 runner LAN 网卡或发 LAN 报文；正式默认启用、系统身份公开、多网卡、后台持久配置均不是本轮范围，若将来改变需维护者确认。
+
+- D3a 候选语法（仅受控环境，实际正向 D3b 验收前不推荐运行）：
+
+```text
+lanlink-daemon --foreground --discover INDEX IPV4/PREFIX NAME HOST --ack-plaintext
+```
+
+  必须完整且精确顺序；INDEX 非零 u32、IP 为规范 IPv4 host，PREFIX 规范十进制 /16–/30；复用 Core Subnet 校验拒绝 loopback、网络/广播地址及不可用范围。NAME/HOST 两个用户明确给出的非秘密别名（1..64 ASCII 字母数字、点、下划线或连字符），不自动读取系统用户、机器名、IP/硬件标识生成身份。两个别名是明文线上声明并可能出现在进程命令行，不是认证身份，不应填真实个人信息或秘密。必须显式 --ack-plaintext，仅对已获授权的单一受控子网使用；不改变既有 scope、路由、端口或协议。无配置文件、环境变量启用、后台开关、IPC 热启用、自动迁移或自动重试；普通 --foreground、内部 --background 与 lanlink start 仍完全 disabled。用户可用已有 OS 网络管理工具查看 index/address/prefix，不自动选择。
+- 在本机唯一 IPC owner 获取后才调用 DiscoverySession::bind，由既有 native authorization 完整 snapshot、网卡身份、地址状态、路由预检及 scoped UDP 约束；bind 失败无 READY、退出 1、RAII 回收 IPC，不静默降级；非法命令退出 2、不 echo 参数。区分实际 io::ErrorKind::AddrInUse 的 UDP 端口错误与 IPC ownership 错误，其他错误固定 discovery startup rejected（包括可能由 OS 返回 PermissionDenied 的占用情形，不伪造原因）。只记录固定事件名，不记录身份、参数、地址、原始 OS 错误或报文。READY 表示本机服务已成功构造（显式启用时 bind 已完成），不是发现对端的保证；首次 poll 负责 ENTRY，后续运行时失效沿用 D2 fail closed。取消早于首次成功 poll 时 abort 而不发 EXIT。正常退出仍尝试一次 EXIT；不声称送达。
+- 报文 seed 暂用 UNIX epoch 秒数的十进制，不持久化、不是身份、不保证快速重启或回拨序列唯一；会话中原有 checked increment 与单调时钟调度不变，飞秋兼容性留后续实测。CLI users/listen/status/stop 协议不变，仅修正文案说明 default disabled。
+- 新增配置解析正常/边界/隐私负例、取消先于首 poll 的 stop/abort 单测，真实 Daemon binary 非法参数 exit=2、不输出 READY/私密参数（使用零 index/loopback 双保险，不打开 UDP）。已有全量双平台和独立 main gate；本地无 Rust 工具链。实际正向启用、端口冲突、真正 network namespace 的 IPC/UDP 一致性及拓扑撤销仍待 D3b，不在本轮标 verified。

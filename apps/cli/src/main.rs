@@ -23,12 +23,12 @@ Commands:
   start, /start [--json]        Start the local daemon
   status, /status [--json]      Query the local daemon
   stop, /stop [--json]          Stop the local daemon
-  users, /users [--json]        Query discovery status (currently disabled)
+  users, /users [--json]        Query discovery status and devices
   listen, /listen [--jsonl]     Listen for new local events
   receive, /receive [--timeout SECONDS] [--json]  Receive one new event
   /receive /timeout:SECONDS     Windows-style timeout
 
-Network communication is not implemented yet.
+Discovery is disabled by default. Message/file transfer is not implemented yet.
 ";
 
 #[derive(Debug, PartialEq, Eq)]
