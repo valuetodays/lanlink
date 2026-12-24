@@ -22,11 +22,11 @@ spec = importlib.util.spec_from_file_location(
 p01 = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(p01)
 require, report = p01.require, p01.report
-COMMIT = "674c036f1f56c2e3dbd55e64c41ff1321588d099"
-RUN = "51585547074"
+COMMIT = "e1ccdec2707f083abcad0da9c7c93197f1a58e8f"
+RUN = "51605936870"
 DIGESTS = {
-    "x86_64-pc-windows-msvc": "978ac8ddffc4714b410368d3f8dbdc9228d54cdadea666e0ddfe28ae0f786329",
-    "x86_64-unknown-linux-gnu": "4b12d8013d263f6a6eb0f0dccc5c5103d29df8c1f82b23596b8a6fbf2d243323",
+    "x86_64-pc-windows-msvc": "3d41ab4dbebcec3b00c76cf67c66cad911211e15c5c5de3a8a66c0e104af27e6",
+    "x86_64-unknown-linux-gnu": "298b28b0094b02dfca1049dc775f0f0b3ba48d016e79b9e46e35a9a6d8ca9757",
 }
 DEADLINE = 10.0
 
