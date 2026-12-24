@@ -5,6 +5,13 @@ $ErrorActionPreference = "Stop"
 function Require([bool]$Condition, [string]$Reason) {
     if (-not $Condition) { throw $Reason }
 }
+function Get-GuestFailure([string]$Tail, [string]$Role, [string]$Nonce) {
+    $prefix = "LANLINK_DUAL_TOPOLOGY_CHECK_FAILED role=" + $Role + " nonce=" + $Nonce + " reason="
+    $allowed = "interfaces|links|address_interfaces|link|addresses|default_route|route_interface|connected_routes|forwarding|wait_online|os|runtime_error"
+    $result = [regex]::Match($Tail, "(?:^|[\r\n])" + [regex]::Escape($prefix) + "(" + $allowed + ")[\r\n]")
+    if ($result.Success) { return $result.Groups[1].Value }
+    return $null
+}
 function Assert-Layout($Expected, $Observed, $Management, $Types) {
     Require ($Types.Count -eq 2 -and @($Types.Values | Where-Object { $_ -ne "Private" }).Count -eq 0) "Wrong switch type"
     Require ($Management.Count -eq 0) "Host vNIC refused"
@@ -38,7 +45,12 @@ if ($SelfTest) {
         } catch { $rejected++ }
     }
     Require ($rejected -eq 5) "Layout negative cases not rejected"
-    Write-Output "[PASS] topology guard self-test"
+    $failure = "LANLINK_DUAL_TOPOLOGY_CHECK_FAILED role=a nonce=123-1 reason=connected_routes"
+    Require ((Get-GuestFailure ("`n" + $failure + "`n") "a" "123-1") -eq "connected_routes") "Failure marker not parsed"
+    Require (-not (Get-GuestFailure ($failure + "`n") "b" "123-1")) "Wrong role accepted"
+    Require (-not (Get-GuestFailure ($failure + "`n") "a" "123-2")) "Wrong nonce accepted"
+    Require (-not (Get-GuestFailure ($failure + "-raw" + "`n") "a" "123-1")) "Unapproved failure reason accepted"
+    Write-Output "[PASS] topology and diagnostic guard self-test"
     exit 0
 }
 Require ($HostedExperiment -and $Media -and $env:GITHUB_ACTIONS -eq "true" -and
@@ -153,17 +165,28 @@ try {
         $g.Proven = $false
     }
     $stage = "read_markers"
+    $nonce = $env:GITHUB_RUN_ID + "-" + $env:GITHUB_RUN_ATTEMPT
     while (@($guests | Where-Object { -not $_.Proven }).Count -gt 0) {
         foreach ($g in $guests) {
             if ($g.Proven) { continue }
-            Require ($g.Clock.Elapsed.TotalSeconds -lt 180 -and $g.Total -lt 4194304) ("Serial budget exceeded role=" + $g.Role)
+            if ($g.Clock.Elapsed.TotalSeconds -ge 180 -or $g.Total -ge 4194304) {
+                Write-Output ("[FAIL] serial_budget role=" + $g.Role)
+                throw "Serial budget exceeded"
+            }
             if (-not $g.Read.IsCompleted) { continue }
             $count = $g.Read.GetAwaiter().GetResult()
-            Require ($count -gt 0) ("Serial disconnected role=" + $g.Role)
+            if ($count -le 0) {
+                Write-Output ("[FAIL] serial_disconnected role=" + $g.Role)
+                throw "Serial disconnected"
+            }
             $g.Total += $count
             Require ($g.Total -le 4194304) "Serial byte budget exceeded"
             $g.Tail += [Text.Encoding]::ASCII.GetString($g.Buffer, 0, $count)
-            Require (-not $g.Tail.Contains("LANLINK_DUAL_TOPOLOGY_CHECK_FAILED")) ("Guest check failed role=" + $g.Role)
+            $failure = Get-GuestFailure $g.Tail $g.Role $nonce
+            if ($failure) {
+                Write-Output ("[FAIL] guest_check role=" + $g.Role + " reason=" + $failure + " elapsed_ms=" + $g.Clock.ElapsedMilliseconds + " serial_bytes=" + $g.Total)
+                throw "Guest check failed"
+            }
             $expected = "LANLINK_DUAL_TOPOLOGY role=" + $g.Role + " nonce=" + $env:GITHUB_RUN_ID + "-" + $env:GITHUB_RUN_ATTEMPT + " os=ubuntu-24.04 nics=" + $g.NicMarker + " no-default-route forwarding=off wait-online=success"
             if ($g.Tail -match ("(?:^|[\r\n])" + [regex]::Escape($expected) + "[\r\n]")) {
                 $g.Proven = $true
@@ -184,6 +207,11 @@ try {
     Write-Output "[PASS] all three guests running concurrently, exact topology retained and source unchanged"
     $rc = 0
 } catch {
+    foreach ($g in $guests) {
+        if ($g.Clock) {
+            Write-Output ("[INFO] role=" + $g.Role + " elapsed_ms=" + $g.Clock.ElapsedMilliseconds + " serial_bytes=" + $g.Total + " proven=" + [bool]$g.Proven)
+        }
+    }
     Write-Output ("[FAIL] stage=" + $stage + " category=" + $_.CategoryInfo.Category + " error_type=" + $_.Exception.GetType().Name)
 } finally {
     foreach ($g in $guests) {
