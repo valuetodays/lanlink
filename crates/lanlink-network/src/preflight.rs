@@ -147,10 +147,26 @@ mod platform {
 mod platform {
     use super::*;
     use crate::windows_route::{self, AddressState, RouteObservation};
+    use lanlink_core::discovery_policy::{DISCOVERY_PORT, Subnet};
     use lanlink_core::ipmsg_discovery::DiscoveryMode;
+
+    const MIB_IPPROTO_LOCAL: u32 = 2;
 
     fn preferred(action: DiscoveryAction, state: AddressState) -> bool {
         state.selection == action.interface && state.interface_luid != 0 && state.preferred()
+    }
+
+    // Windows can mark the exact subnet broadcast host route as loopback
+    // (gateway on the local host). Do not generalize this to other destinations
+    // or modes. The caller still enforces native scoped UDP restrictions.
+    fn local_broadcast_route(action: DiscoveryAction, route: &RouteObservation) -> bool {
+        matches!(action.mode, DiscoveryMode::Entry | DiscoveryMode::Exit)
+            && action.destination.port() == DISCOVERY_PORT
+            && route.prefix_length == 32
+            && route.protocol == MIB_IPPROTO_LOCAL
+            && route.route_prefix == *action.destination.ip()
+            && Subnet::new(action.interface.address, action.interface.prefix)
+                .is_ok_and(|subnet| subnet.broadcast() == *action.destination.ip())
     }
 
     fn acceptable(action: DiscoveryAction, state: AddressState, route: &RouteObservation) -> bool {
@@ -169,7 +185,7 @@ mod platform {
             && route.interface_luid == state.interface_luid
             && route.best_source == action.interface.address
             && route.next_hop.is_unspecified()
-            && !route.loopback
+            && (!route.loopback || local_broadcast_route(action, route))
             && route.valid_lifetime > 0
             && route.preferred_lifetime > 0
             && route.preferred_lifetime <= route.valid_lifetime
@@ -246,6 +262,72 @@ mod platform {
             let mut changed = state();
             changed.valid_lifetime = 0;
             assert!(!preferred(action, changed));
+        }
+
+        #[test]
+        fn exact_local_broadcast_host_route_may_be_marked_loopback() {
+            for mode in [DiscoveryMode::Entry, DiscoveryMode::Exit] {
+                let action = action(mode);
+                let mut row = route(action);
+                row.loopback = true;
+                row.prefix_length = 32;
+                row.route_prefix = row.destination;
+                row.protocol = MIB_IPPROTO_LOCAL;
+                row.valid_lifetime = u32::MAX;
+                row.preferred_lifetime = u32::MAX;
+                assert!(acceptable(action, state(), &row));
+
+                row.protocol = 3;
+                assert!(!acceptable(action, state(), &row));
+                row.protocol = MIB_IPPROTO_LOCAL;
+                row.next_hop = Ipv4Addr::new(192, 0, 2, 1);
+                assert!(!acceptable(action, state(), &row));
+                row.next_hop = Ipv4Addr::UNSPECIFIED;
+                row.interface_index += 1;
+                assert!(!acceptable(action, state(), &row));
+                row.interface_index -= 1;
+                row.interface_luid += 1;
+                assert!(!acceptable(action, state(), &row));
+                row.interface_luid -= 1;
+                row.best_source = Ipv4Addr::LOCALHOST;
+                assert!(!acceptable(action, state(), &row));
+                row.best_source = action.interface.address;
+                row.preferred_lifetime = 0;
+                assert!(!acceptable(action, state(), &row));
+            }
+        }
+
+        #[test]
+        fn loopback_exception_rejects_other_destinations_ports_and_modes() {
+            let action = action(DiscoveryMode::Entry);
+            let mut row = route(action);
+            row.loopback = true;
+            row.prefix_length = 32;
+            row.route_prefix = row.destination;
+            row.protocol = MIB_IPPROTO_LOCAL;
+            for destination in [
+                Ipv4Addr::LOCALHOST,
+                action.interface.address,
+                Ipv4Addr::new(192, 0, 2, 20),
+                Ipv4Addr::new(192, 0, 3, 255),
+                Ipv4Addr::BROADCAST,
+            ] {
+                let mut changed = action;
+                changed.destination.set_ip(destination);
+                row.destination = destination;
+                row.route_prefix = destination;
+                assert!(!acceptable(changed, state(), &row));
+            }
+            row.destination = *action.destination.ip();
+            row.route_prefix = row.destination;
+            let mut changed = action;
+            changed.destination.set_port(DISCOVERY_PORT - 1);
+            assert!(!acceptable(changed, state(), &row));
+            for mode in [DiscoveryMode::AnswerEntry, DiscoveryMode::Absence] {
+                changed = action;
+                changed.mode = mode;
+                assert!(!acceptable(changed, state(), &row));
+            }
         }
 
         #[test]
