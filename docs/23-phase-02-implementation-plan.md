@@ -616,7 +616,7 @@ B2b 分为 b1 接收/呈现、b2 daemon owner/session 逐页发送及原生 IPC 
 
 **B2b1 最终验收**：PR #63 squash main `78dd079542fa419c8478ec218a44b3d4dc55c787`；精确 PR head `5b2cbd7ca1a6877b1c4ccef8cb03a5d066556117`，[PR CI #214](https://github.com/valuetodays/lanlink/actions/runs/51525581835) Windows/Linux success（jobs 159239419742/159239420060）；[main CI #215](https://github.com/valuetodays/lanlink/actions/runs/51526094449) Windows/Linux success（jobs 159241075788/159241076197），四份实际日志均六项 users client/CLI 测试成功和下载 Release disabled users 查询 PASS。本增量核实 main HEAD；#213 rustfmt 失败修正后全量重跑，无豁免。[PR 验收记录](https://github.com/valuetodays/lanlink/pull/63#issuecomment-8023384678)。未证明实际 enabled IPC 性能。
 
-### 9.6 P02.05B2b2a 单所有者快照发送状态机（实现待 CI）
+### 9.6 P02.05B2b2a 单所有者快照发送状态机（双平台 CI 通过）
 
 为保持小增量，b2a 接入真实 Daemon Session 与平台共同 owner，以可控分片 transport 单测验证状态和资源边界；b2b 再通过独立测试 namespace 的真实 socket/pipe 进程验证 enabled 流、最大快照耗时与回收。产品仍默认 disabled；本步没有网络 enable 参数、环境变量、模拟产品设备或 socket 开启。
 
@@ -624,3 +624,11 @@ B2b 分为 b1 接收/呈现、b2 daemon owner/session 逐页发送及原生 IPC 
 - users 请求解析后，在 owner 同一线程捕获整个 immutable snapshot。一个 Session 独占一个 Rc lease；owner 只保留 Weak，第二个 enabled 查询在 capture 前拒绝 RESOURCE_LIMIT，不排队、不阻塞其他命令。解除订阅/移除 session、异常或实例停机时所有权释放；Windows 最终帧仍保留 lease 至原 drain 关闭，避免在结果未交付前再占用下一份。stream 无缓存、不跨连接续传。
 - 每次 poll 至多生成/写完一个 pager response 或 completion，单次只保留一个 frame，片段 I/O 不阻塞。Windows native overlapped adapter 仍可有一个 owned write buffer 与一字节额外输入 probe。首帧共享原 request 5s deadline，后续 min(5s, 原 accept 时刻+QUERY_BUDGET=20s)，无进展延长；非末帧写完后下次 owner tick 再生成下一帧。Linux 完成后 close，Windows 原 drain 受最终 frame deadline 限制。EOF、额外输入、断连/写失败、超时只关闭该会话，未完整接收不会向客户端发布成功，stop/status 与原订阅流程保留。
 - 合成 transport 测试：4096 行最大长度名称、多页有序与捕获后源表清空不影响结果、空快照；阻塞首帧期间第二查询 RESOURCE_LIMIT、status 正常、断连后新 ID；额外输入、当前帧/整个快照截止失效不睡眠；Windows-style drain 持有 lease、关闭释放、disabled 兼容。实际 native enabled IPC 时延、stop/订阅与慢 reader 并发以及真实 OS 断连清理在 b2b 验证；CI 保持已有 Release disabled 真实进程门禁，不扩大矩阵。
+
+**B2b2a 最终验收**：[PR #64](https://github.com/valuetodays/lanlink/pull/64) squash main `d5965271dc43179e50f5e768528b7b711a75f971`；精确 head `31a59a1b2e00e84a33dd24c3f755b296e7b350cd`，[PR CI #217](https://github.com/valuetodays/lanlink/actions/runs/51531538663) 及 [main CI #219](https://github.com/valuetodays/lanlink/actions/runs/51535980804) Windows/Linux success。核查 main jobs 159273243667 / 159273244129 实际日志，四项 Session 新测试及下载 Release disabled users 回归均 PASS。未验证实际 enabled native IPC。
+
+### 9.7 P02.05B2b2b 原生 IPC 快照进程验证（实现待 CI）
+
+- 不改变正式 Daemon disabled 或 CLI endpoint：仅 cfg(test) 的独立 Daemon test harness 子进程安装合成 PeerTable（0 或 4096 行，最大 255 字节名称及主机、确定稳定 key）；PID 派生独占 test-users namespace。IPC crate 新增 opt-in native-test-fixture feature（Daemon dev-dependency），只允许有界 ASCII test- namespace，复用真实 OS 权限、owner 验证及生产 users collector/时限；无环境变量或命令切换生产 namespace，不增加外部依赖，不打开网络。
+- Release test harness 使用同一平台 Instance、Session、原生适配器及生产客户端 exchange；完整空及最大快照断言内容、顺序和 ID，记录单调耗时。客户端真实收首张 page 后暂停读取，验证第二请求 RESOURCE_LIMIT、status 与订阅 ack 正常，断连回收并重新完整查询；另一个非读客户端持续持有句柄，等待 server 自动释放并再次查询；最后活动传输期间 stop 完成并验证端点消失。状态同步由测试子进程仅打印 ACTIVE/IDLE/READY 事件，等待有界，不固定 sleep 猜测何时 capture。默认 workspace 仍运行普通单测；显式双平台 CI 运行 Release test harness。既有下载真实 Release binary disabled 回归不变。
+- 不将 fixture 结果当作正式 enabled LAN、设备身份或 20 秒预算的最坏情况保证；仅在 native 双平台实际最大名称/数量及指定故障下记录耗时。候选预算不预先延长；如 CI 失败先分析 native poll/IO/资源释放。当前环境无 Rust 工具链，实际 PR 与独立 main CI 尚未通过前不标 verified，不进入 P02.05C。

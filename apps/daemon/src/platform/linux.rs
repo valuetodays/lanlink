@@ -226,6 +226,16 @@ impl Instance {
         }
     }
 
+    #[cfg(test)]
+    pub fn install_snapshot_fixture(&mut self, table: lanlink_core::peer_table::PeerTable) {
+        self.users.install_fixture(table);
+    }
+
+    #[cfg(test)]
+    pub fn snapshot_active(&self) -> bool {
+        self.users.fixture_active()
+    }
+
     pub fn poll(&mut self) -> io::Result<()> {
         // Bound accept work, including rejected peers, to one batch per tick.
         for _ in 0..MAX_CONNECTIONS {

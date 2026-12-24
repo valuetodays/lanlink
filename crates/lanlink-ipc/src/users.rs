@@ -45,10 +45,17 @@ fn exchange(
 
 /// No implicit daemon start, network setup, retry or partial result.
 pub fn query(request_id: &str) -> Result<QueryResult, ErrorCode> {
+    query_with_connect(request_id, native::subscription_connect)
+}
+
+pub(crate) fn query_with_connect(
+    request_id: &str,
+    connect: impl FnOnce(Instant) -> Result<native::Connection, ErrorCode>,
+) -> Result<QueryResult, ErrorCode> {
     let payload = ipc::encode_request(request_id, "users").map_err(protocol_error)?;
     let outer = Instant::now() + ipc::CONNECT_BUDGET + QUERY_BUDGET;
     let connect_deadline = (Instant::now() + ipc::CONNECT_BUDGET).min(outer);
-    let mut connection = native::subscription_connect(connect_deadline)?;
+    let mut connection = connect(connect_deadline)?;
     let deadline = (Instant::now() + QUERY_BUDGET).min(outer);
     let stop = AtomicBool::new(false);
     exchange(request_id, &payload, deadline, |buffer, write, deadline| {

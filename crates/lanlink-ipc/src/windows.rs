@@ -676,6 +676,12 @@ pub(crate) fn subscription_connect(deadline: Instant) -> Result<Connection, Erro
     connect_endpoint(&pipe_name("v1", &sid), &sid, deadline).map_err(connect_error)
 }
 
+#[cfg(feature = "native-test-fixture")]
+pub(crate) fn fixture_connect(namespace: &str, deadline: Instant) -> Result<Connection, ErrorCode> {
+    let sid = current_sid().map_err(|_| ErrorCode::AccessDenied)?;
+    connect_endpoint(&pipe_name(namespace, &sid), &sid, deadline).map_err(connect_error)
+}
+
 pub(crate) fn subscription_transfer(
     handle: &mut Connection,
     buffer: &mut [u8],
