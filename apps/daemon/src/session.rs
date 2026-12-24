@@ -2,8 +2,13 @@
 use crate::control;
 use lanlink_core::ipc::subscription::{SubscribeOutcome, encode_ack};
 use lanlink_core::ipc::{self, ErrorCode, Outcome, State};
+use lanlink_core::ipc::users::{UsersOutcome, encode_response as encode_users_response};
+use lanlink_core::ipc::users_snapshot::{encode_complete, encode_page};
+use lanlink_core::peer_snapshot::{PeerSnapshot, SnapshotSequence};
+use lanlink_core::peer_table::PeerTable;
 use lanlink_core::subscriptions::{Hub, SubscriptionId};
 use std::io;
+use std::rc::{Rc, Weak};
 use std::time::Instant;
 
 pub enum Progress {
@@ -16,6 +21,7 @@ enum After {
     Close,
     Stop,
     Subscribe,
+    UsersNext,
 }
 
 enum Phase {
@@ -32,6 +38,7 @@ enum Phase {
         after: After,
     },
     Subscribe,
+    UsersNext,
     Drain {
         deadline: Instant,
         stop: bool,
@@ -50,6 +57,72 @@ pub struct Session<T> {
     stream: T,
     phase: Phase,
     subscription: Option<(SubscriptionId, String)>,
+    users: Option<SnapshotStream>,
+}
+
+/// One instance-wide owner. Discovery stays disabled until a future authorized
+/// discovery session owns the table. No IPC request can enable it.
+#[derive(Default)]
+pub struct UsersOwner {
+    table: Option<PeerTable>,
+    sequence: SnapshotSequence,
+    active: Weak<()>,
+}
+
+impl UsersOwner {
+    fn begin(
+        &mut self,
+        request_id: String,
+        frame_deadline: Instant,
+    ) -> Result<Option<SnapshotStream>, ErrorCode> {
+        let Some(table) = &self.table else {
+            return Ok(None);
+        };
+        if self.active.strong_count() != 0 {
+            return Err(ErrorCode::ResourceLimit);
+        }
+        let snapshot = self.sequence.capture(table).map_err(|_| ErrorCode::Internal)?;
+        let lease = Rc::new(());
+        self.active = Rc::downgrade(&lease);
+        Ok(Some(SnapshotStream {
+            snapshot,
+            request_id,
+            next_offset: Some(0),
+            deadline: frame_deadline + (lanlink_ipc::users::QUERY_BUDGET - ipc::FRAME_BUDGET),
+            _lease: lease,
+        }))
+    }
+}
+
+/// No shared snapshot cache or queued pages. The session owns its one frozen
+/// copy and lease until it is removed, including the named-pipe drain state.
+struct SnapshotStream {
+    snapshot: PeerSnapshot,
+    request_id: String,
+    next_offset: Option<usize>,
+    deadline: Instant,
+    _lease: Rc<()>,
+}
+
+impl SnapshotStream {
+    fn next(&mut self, deadline: Instant) -> io::Result<Phase> {
+        if let Some(offset) = self.next_offset {
+            let page = self
+                .snapshot
+                .page(offset)
+                .map_err(|_| io::Error::other("invalid snapshot page"))?;
+            let payload = encode_page(&self.request_id, &page)?;
+            self.next_offset = page.next_offset();
+            Ok(output(payload, deadline, After::UsersNext))
+        } else {
+            let payload = encode_complete(
+                &self.request_id,
+                self.snapshot.id(),
+                self.snapshot.total(),
+            )?;
+            Ok(output(payload, deadline, After::Close))
+        }
+    }
 }
 
 fn output(payload: Vec<u8>, deadline: Instant, after: After) -> Phase {
@@ -75,6 +148,7 @@ impl<T: Transport> Session<T> {
                 deadline: Instant::now() + ipc::FRAME_BUDGET,
             },
             subscription: None,
+            users: None,
         }
     }
 
@@ -90,6 +164,7 @@ impl<T: Transport> Session<T> {
         request: ipc::Request,
         deadline: Instant,
         hub: &mut Hub,
+        users: &mut UsersOwner,
     ) -> io::Result<()> {
         if request.method == "subscribe" {
             let (outcome, after) = match hub.subscribe() {
@@ -102,12 +177,26 @@ impl<T: Transport> Session<T> {
             };
             self.phase = output(encode_ack(&request.request_id, outcome)?, deadline, after);
         } else if request.method == "users" {
-            // Discovery is not enabled yet. This path creates no network socket.
-            let payload = ipc::users::encode_response(
-                &request.request_id,
-                ipc::users::UsersOutcome::Disabled,
-            )?;
-            self.phase = output(payload, deadline, After::Close);
+            match users.begin(request.request_id.clone(), deadline) {
+                Ok(Some(mut stream)) => {
+                    self.phase = stream.next(deadline)?;
+                    self.users = Some(stream);
+                }
+                Ok(None) => {
+                    self.phase = output(
+                        encode_users_response(&request.request_id, UsersOutcome::Disabled)?,
+                        deadline,
+                        After::Close,
+                    );
+                }
+                Err(code) => {
+                    self.phase = output(
+                        encode_users_response(&request.request_id, UsersOutcome::Failure(code))?,
+                        deadline,
+                        After::Close,
+                    );
+                }
+            }
         } else {
             let outcome = control::outcome(&request.method);
             let after = if outcome == Outcome::Success(State::Stopping) {
@@ -124,10 +213,12 @@ impl<T: Transport> Session<T> {
         Ok(())
     }
 
-    pub fn poll(&mut self, hub: &mut Hub) -> io::Result<Progress> {
-        // A subscription is receive-only after its one request. EOF (including
+    pub fn poll(&mut self, hub: &mut Hub, users: &mut UsersOwner) -> io::Result<Progress> {
+        // Streaming sessions are receive-only after their one request. EOF (including
         // half-close), extra bytes and I/O failure terminate only this client.
-        if self.subscription.is_some() && !matches!(self.phase, Phase::Drain { .. }) {
+        if (self.subscription.is_some() || self.users.is_some())
+            && !matches!(self.phase, Phase::Drain { .. })
+        {
             let mut extra = [0; 1];
             if self.stream.poll_read(&mut extra)?.is_some() {
                 return Ok(Progress::Close);
@@ -170,7 +261,7 @@ impl<T: Transport> Session<T> {
                     } else {
                         let request = ipc::decode_request(bytes)?;
                         let deadline = *deadline;
-                        self.handle_request(request, deadline, hub)?;
+                        self.handle_request(request, deadline, hub, users)?;
                     }
                 }
                 Phase::Write {
@@ -203,6 +294,7 @@ impl<T: Transport> Session<T> {
                         After::Close => return Ok(Progress::Close),
                         After::Stop => return Ok(Progress::Stop),
                         After::Subscribe => self.phase = Phase::Subscribe,
+                        After::UsersNext => self.phase = Phase::UsersNext,
                     }
                     return Ok(Progress::Pending);
                 }
@@ -218,6 +310,16 @@ impl<T: Transport> Session<T> {
                         });
                     }
                     return Ok(Progress::Pending);
+                }
+                Phase::UsersNext => {
+                    let Some(stream) = &mut self.users else {
+                        return Err(io::Error::other("missing snapshot stream"));
+                    };
+                    let now = Instant::now();
+                    if now >= stream.deadline {
+                        return Ok(Progress::Close);
+                    }
+                    self.phase = stream.next((now + ipc::FRAME_BUDGET).min(stream.deadline))?;
                 }
                 Phase::Subscribe => {
                     let Some((id, request_id)) = &self.subscription else {
@@ -241,5 +343,236 @@ impl<T: Transport> Session<T> {
             }
         }
         Ok(Progress::Pending)
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lanlink_core::ipc::users_snapshot::{UsersRead, UsersReader};
+    use lanlink_core::peer_table::{MAX_PEERS, PeerPolicy};
+    use std::collections::VecDeque;
+    use std::net::{Ipv4Addr, SocketAddrV4};
+    use std::time::Duration;
+
+    struct Fake<const DRAIN: bool> {
+        input: VecDeque<u8>,
+        output: Vec<u8>,
+        closed: bool,
+        blocked: bool,
+    }
+
+    impl<const DRAIN: bool> Fake<DRAIN> {
+        fn request(method: &str) -> Self {
+            let payload = ipc::encode_request("r", method).unwrap();
+            let mut input = (payload.len() as u32).to_be_bytes().to_vec();
+            input.extend(payload);
+            Self {
+                input: input.into(),
+                output: Vec::new(),
+                closed: false,
+                blocked: false,
+            }
+        }
+    }
+
+    impl<const DRAIN: bool> Transport for Fake<DRAIN> {
+        const DRAIN: bool = DRAIN;
+
+        fn poll_read(&mut self, buffer: &mut [u8]) -> io::Result<Option<usize>> {
+            if self.input.is_empty() {
+                return Ok(self.closed.then_some(0));
+            }
+            let count = buffer.len().min(self.input.len());
+            for byte in &mut buffer[..count] {
+                *byte = self.input.pop_front().unwrap();
+            }
+            Ok(Some(count))
+        }
+
+        fn poll_write(&mut self, buffer: &[u8]) -> io::Result<Option<usize>> {
+            if self.blocked {
+                return Ok(None);
+            }
+            // Force fragmentation and require multiple owner ticks.
+            let count = buffer.len().min(4096);
+            self.output.extend_from_slice(&buffer[..count]);
+            Ok(Some(count))
+        }
+    }
+
+    fn owner(total: usize) -> UsersOwner {
+        let mut table = PeerTable::new(PeerPolicy {
+            capacity: MAX_PEERS,
+            ..PeerPolicy::default()
+        })
+        .unwrap();
+        let name = "a".repeat(255);
+        let host = "b".repeat(255);
+        let datagram = format!("1:1:{name}:{host}:1:");
+        for index in 0..total {
+            table
+                .observe(
+                    Duration::ZERO,
+                    1,
+                    SocketAddrV4::new(Ipv4Addr::new(192, 0, 2, 1), index as u16 + 1),
+                    datagram.as_bytes(),
+                )
+                .unwrap();
+        }
+        UsersOwner {
+            table: Some(table),
+            ..UsersOwner::default()
+        }
+    }
+
+    fn finish<const DRAIN: bool>(
+        session: &mut Session<Fake<DRAIN>>,
+        hub: &mut Hub,
+        owner: &mut UsersOwner,
+    ) {
+        for _ in 0..4096 {
+            match session.poll(hub, owner).unwrap() {
+                Progress::Close => return,
+                Progress::Pending => {
+                    if DRAIN && matches!(session.phase, Phase::Drain { .. }) {
+                        return;
+                    }
+                }
+                Progress::Stop => panic!("unexpected stop"),
+            }
+        }
+        panic!("session exceeded test poll budget");
+    }
+
+    fn read_all(mut bytes: &[u8]) -> UsersRead {
+        let mut reader = UsersReader::new("r").unwrap();
+        let mut result = UsersRead::Pending;
+        while !bytes.is_empty() {
+            let count = u32::from_be_bytes(bytes[..4].try_into().unwrap()) as usize;
+            result = reader.push(&bytes[4..4 + count]).unwrap();
+            bytes = &bytes[4 + count..];
+        }
+        result
+    }
+
+    #[test]
+    fn maximum_snapshot_frozen_across_ticks_and_empty_is_distinct() {
+        for count in [0, MAX_PEERS] {
+            let mut owner = owner(count);
+            let mut hub = Hub::default();
+            let mut session = Session::new(Fake::<false>::request("users"));
+            assert!(matches!(session.poll(&mut hub, &mut owner).unwrap(), Progress::Pending));
+            owner.table.as_mut().unwrap().forget_all();
+            finish(&mut session, &mut hub, &mut owner);
+            let stream = session.unsubscribe(&mut hub);
+            let UsersRead::Snapshot(snapshot) = read_all(&stream.output) else {
+                panic!("expected complete snapshot");
+            };
+            assert_eq!(snapshot.total(), count);
+            assert_eq!(snapshot.id(), 1);
+            for (index, row) in snapshot.rows().iter().enumerate() {
+                assert_eq!(row.key.endpoint.port(), index as u16 + 1);
+            }
+            assert_eq!(owner.active.strong_count(), 0);
+        }
+    }
+
+    #[test]
+    fn busy_snapshot_does_not_block_status_and_drop_releases_lease() {
+        let mut owner = owner(33);
+        let mut hub = Hub::default();
+        let mut first = Session::new(Fake::<false>::request("users"));
+        first.stream.blocked = true;
+        assert!(matches!(
+            first.poll(&mut hub, &mut owner).unwrap(),
+            Progress::Pending
+        ));
+        assert_eq!(owner.active.strong_count(), 1);
+        let mut second = Session::new(Fake::<false>::request("users"));
+        finish(&mut second, &mut hub, &mut owner);
+        assert_eq!(read_all(&second.stream.output), UsersRead::Failure(ErrorCode::ResourceLimit));
+
+        let mut status = Session::new(Fake::<false>::request("status"));
+        finish(&mut status, &mut hub, &mut owner);
+        assert_eq!(
+            ipc::decode_response(&status.stream.output[4..], "r").unwrap(),
+            Outcome::Success(State::Running)
+        );
+        first.stream.closed = true;
+        assert!(matches!(
+            first.poll(&mut hub, &mut owner).unwrap(),
+            Progress::Close
+        ));
+        drop(first.unsubscribe(&mut hub));
+        assert_eq!(owner.active.strong_count(), 0);
+        let mut next = Session::new(Fake::<false>::request("users"));
+        finish(&mut next, &mut hub, &mut owner);
+        let UsersRead::Snapshot(snapshot) = read_all(&next.stream.output) else {
+            panic!("expected recovered snapshot");
+        };
+        assert_eq!(snapshot.id(), 2);
+    }
+
+    #[test]
+    fn absolute_deadline_and_unexpected_input_close_snapshot() {
+        for extra_input in [false, true] {
+            let mut owner = owner(33);
+            let mut hub = Hub::default();
+            let mut session = Session::new(Fake::<false>::request("users"));
+            session.stream.blocked = true;
+            assert!(matches!(session.poll(&mut hub, &mut owner).unwrap(), Progress::Pending));
+            if extra_input {
+                session.stream.input.push_back(1);
+            } else {
+                // Force expiration without sleeping or modifying the clock.
+                let Phase::Write { deadline, .. } = &mut session.phase else {
+                    panic!("expected blocked frame");
+                };
+                *deadline = Instant::now();
+            }
+            assert!(matches!(session.poll(&mut hub, &mut owner).unwrap(), Progress::Close));
+            drop(session.unsubscribe(&mut hub));
+            assert_eq!(owner.active.strong_count(), 0);
+        }
+        let mut owner = owner(0);
+        let mut hub = Hub::default();
+        let mut session = Session::new(Fake::<false>::request("users"));
+        assert!(matches!(
+            session.poll(&mut hub, &mut owner).unwrap(),
+            Progress::Pending
+        ));
+        assert!(matches!(session.phase, Phase::UsersNext));
+        session.users.as_mut().unwrap().deadline = Instant::now();
+        assert!(matches!(
+            session.poll(&mut hub, &mut owner).unwrap(),
+            Progress::Close
+        ));
+        assert_eq!(read_all(&session.stream.output), UsersRead::Pending);
+        drop(session.unsubscribe(&mut hub));
+        assert_eq!(owner.active.strong_count(), 0);
+    }
+
+    #[test]
+    fn drain_retains_lease_until_close_and_disabled_preserves_reply() {
+        let mut owner = owner(0);
+        let mut hub = Hub::default();
+        let mut session = Session::new(Fake::<true>::request("users"));
+        finish(&mut session, &mut hub, &mut owner);
+        assert!(matches!(session.phase, Phase::Drain { .. }));
+        assert_eq!(owner.active.strong_count(), 1);
+        assert!(matches!(read_all(&session.stream.output), UsersRead::Snapshot(_)));
+        session.stream.closed = true;
+        assert!(matches!(
+            session.poll(&mut hub, &mut owner).unwrap(),
+            Progress::Close
+        ));
+        drop(session.unsubscribe(&mut hub));
+        assert_eq!(owner.active.strong_count(), 0);
+        let mut disabled = UsersOwner::default();
+        let mut session = Session::new(Fake::<false>::request("users"));
+        finish(&mut session, &mut hub, &mut disabled);
+        assert_eq!(read_all(&session.stream.output), UsersRead::Disabled);
     }
 }
