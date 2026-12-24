@@ -1,0 +1,62 @@
+# 24 · P02.07 真实 LAN 集中验收
+
+状态：P02.06 已通过 main CI #243；P02.07A 工具实现待 CI，真实 Win11/Ubuntu/飞秋未执行。不是正式发行或产品安全验收。
+
+## 1. 固定候选
+
+固定 main push [CI #243](https://github.com/valuetodays/lanlink/actions/runs/51585547074)，commit `674c036f1f56c2e3dbd55e64c41ff1321588d099`。两平台 artifact 未过期（API 显示 2027-01-23 UTC 到期）；A 只修改工具和文档，不换候选。若过期，须正式同时更新 commit/run/两 digest/两 artifact ID。
+
+| 平台 | Artifact | ZIP SHA256 |
+| --- | --- | --- |
+| Win11 x64 | [17767138821](https://github.com/valuetodays/lanlink/actions/runs/51585547074/artifacts/17767138821) | `978ac8ddffc4714b410368d3f8dbdc9228d54cdadea666e0ddfe28ae0f786329` |
+| Ubuntu x64 | [17768021064](https://github.com/valuetodays/lanlink/actions/runs/51585547074/artifacts/17768021064) | `4b12d8013d263f6a6eb0f0dccc5c5103d29df8c1f82b23596b8a6fbf2d243323` |
+
+## 2. 安全与环境前提
+
+先只做本机预检。实际发现必须是维护者明确允许的隔离测试 LAN/私有虚拟交换网络（同一 IPv4 子网，两台机器；不使用办公共享网络、未知 Wi-Fi、VPN、互联网或未授权接口），普通专用账户且同账户没有其它 LanLink 操作。相同机器不能同时启动两个本用户 Daemon；飞秋可能占 UDP/2425，同一台机器只运行当前需要的客户端，不强杀、不修改防火墙/路由/系统账户。测试别名须合成 p02- 前缀且非秘密，旧协议明文且身份未认证。仅明确确认后填 `--authorized-lab --ack-plaintext`，不是自动授权。Windows 命令行可用 `Get-NetIPAddress -AddressFamily IPv4`、Ubuntu `ip -4 addr show` 与 `ip link` 在本地选择 index/IP/prefix；不要把真实完整输出上传。
+
+## 3. A 本机预检
+
+从已合并的 main checkout 运行，Python 3.8+ 标准库，无需 Rust/Cargo/pip。脚本依赖仓库已有 tools/p01-06/verify.py，不单独复制一个文件。下载固定 ZIP（原样保留，不解压），例如命名 artifact.zip 放仓库根。脚本校验可信 ZIP SHA256、严格 11 个文件、十个内层校验、四个 binary identity、commit/run/target；临时解压后仅本机默认关闭 Daemon、users disabled 与正常 stop/absence。不搜索/停止外部实例、不打印 peers、自动清理临时目录。
+
+Windows（PowerShell/CMD 单行）：
+
+```powershell
+py -3 tools/p02-07/verify.py artifact.zip --isolated-account > p02-07-preflight-windows.txt
+```
+
+Ubuntu：
+
+```bash
+python3 tools/p02-07/verify.py artifact.zip --isolated-account > p02-07-preflight-linux.txt 2>&1; echo "exit=$?"; cat p02-07-preflight-linux.txt
+```
+
+预计每台数秒至 30 秒，非实测；先仅回传两份预检报告。若已有实例、端口或 digest 不符，保留失败，不重试强行通过。CI 自测只允许 hosted 的已下载产物 `--ci-extracted` 和 preflight（校验当次 manifest），正常用户必须用固定 ZIP。
+
+## 4. B 双端采样（预检通过、授权后执行）
+
+先使用 1 次 smoke，再换角色各做 30 次（独立程序实例、唯一合成名称），A 端 hold，B 端 sample；两端保留 stdout。以下 IP/index 为占位说明，不是可以直接执行的命令，必须按自己明确授权的隔离网卡填写实际值。以下以 Ubuntu hold、Win11 sample 为例，均仓库根，完整文本记录不包含实际 IP、网卡、别名或原始 IPC。
+
+```bash
+python3 tools/p02-07/verify.py artifact.zip --role hold --isolated-account --authorized-lab --ack-plaintext --index <LINUX_INDEX> --address <LINUX_IP/PREFIX> --peer-ip <WIN_IP> --name p02-linux --peer-name p02-win --samples 1
+```
+
+等 Ubuntu 出现 [READY] hold，再在 Windows 运行（需替换占位）：
+
+```powershell
+py -3 tools/p02-07/verify.py artifact.zip --role sample --isolated-account --authorized-lab --ack-plaintext --index <WIN_INDEX> --address <WIN_IP/PREFIX> --peer-ip <LINUX_IP> --name p02-win --peer-name p02-linux --samples 1
+```
+
+两个方向单次通过后分别将两端 --samples 改为 30（重新启动 hold；换方向时 Win11 hold、Ubuntu sample，name/peer-name 互换对应）。预计每方向约 1–6 分钟，失败/IPC 超时可能更久；hold 默认最长 900 秒，可显式 --hold-seconds 10..1800。sample 单调时钟从创建自有 Daemon 前至本机 CLI users 首次匹配指定 index、peer IP:2425、合成 name/host 十六进制与 online 状态，10 秒观察预算（单次 users 操作有界，预算后观察不计成功），包括进程启动及查询开销，不是纯 UDP RTT。每次成功/失败都计入分母；成功样本 nearest-rank p50/p95、失败率，零成功输出 null。样本少于 30 不作正式性能验收。hold 独立观察 sample 端唯一后缀 01..30 的 online 与 offline，任一缺失记录失败，不把 stale 当明确退出；hold 的轮询可能漏瞬时变化，因此保留所有失败并定位，不偷偷延长门槛。异常 IPC/启动/撤销错误直接终止报告，不伪装成完整样本集。采样只匹配指定的合成观察键，不是身份认证。双方均显式 stop 自建进程；异常清理仅杀自己创建的进程，可能不发送 EXIT。
+
+## 5. 实机剩余验收（下一步明确操作）
+
+| 项目 | 证据要求 | 状态 |
+| --- | --- | --- |
+| 选中网卡双向发现 | smoke、双向各 30 样本、hold online/offline、p50/p95/失败率 | 未执行 |
+| 真正排除接口 | 独立授权第二链路上的正刺激与无回包，不能以只看 users 空列表代替；同意拓扑后执行 | 未执行 |
+| 强退及失联恢复 | 对自有测试实例强退/断链，按现有 stale 60s/forget 300s、撤销与重启行为核对；不修改物理/生产链路 | 未执行 |
+| Win11 / Ubuntu 各自与目标飞秋 | 先记录实际版本、可配置合成身份、真实 UDP 双向发现/退出/失联、原始报文编码差异；飞秋不在同机占用端口 | 未执行 |
+| Win10 | 原延期 | deferred |
+
+真实 LAN 原始抓包、主机映射、报文、完整路径留在本机；GitHub 仅脱敏结果。飞秋版本和可用拓扑当前未知，B/C 在维护者确认后进一步安排。C00/C02/C04/C10 仍未完全 verified，P02 整体不关闭。正式发布安全门槛不变。
