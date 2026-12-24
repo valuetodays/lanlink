@@ -423,3 +423,12 @@ jobs:
         timeout-minutes: 3
         shell: bash
         run: python tools/p01-06/verify.py ci-download --ci-extracted --commit "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID" --isolated-account
+
+      - name: P02.07A target acceptance tool unit tests
+        shell: bash
+        run: python -m unittest discover -s tools/p02-07 -p 'test_*.py' -v
+
+      - name: P02.07A downloaded Release disabled preflight only
+        timeout-minutes: 2
+        shell: bash
+        run: python tools/p02-07/verify.py ci-download --ci-extracted --isolated-account
