@@ -90,6 +90,11 @@ pub enum TableError {
     InvalidEnvelope(EnvelopeError),
 }
 
+pub(crate) fn valid_source(endpoint: SocketAddrV4) -> bool {
+    let ip = endpoint.ip();
+    endpoint.port() != 0 && !ip.is_unspecified() && !ip.is_multicast() && !ip.is_broadcast()
+}
+
 pub struct PeerTable {
     policy: PeerPolicy,
     now: Duration,
@@ -172,8 +177,7 @@ impl PeerTable {
         endpoint: SocketAddrV4,
         datagram: &[u8],
     ) -> Result<Observation, TableError> {
-        let ip = endpoint.ip();
-        if endpoint.port() == 0 || ip.is_unspecified() || ip.is_multicast() || ip.is_broadcast() {
+        if !valid_source(endpoint) {
             return Err(TableError::InvalidSource);
         }
         let envelope = DiscoveryEnvelope::parse(datagram).map_err(TableError::InvalidEnvelope)?;
