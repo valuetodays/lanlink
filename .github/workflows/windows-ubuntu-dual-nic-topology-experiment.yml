@@ -37,6 +37,11 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends qemu-utils genisoimage ubuntu-cloudimage-keyring fdisk e2fsprogs initramfs-tools-core python3-yaml
+      - name: Reproduce kernel route predicate regression in disposable namespace
+        env:
+          LANLINK_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          sudo --preserve-env=GITHUB_ACTIONS,LANLINK_RUNNER_ENVIRONMENT,RUNNER_OS /usr/bin/python3 -B tools/p02-04/dual-nic-guest-seed.py route-self-test
       - name: Prepare verified source disk and three role-specific seed images
         env:
           LANLINK_RUNNER_ENVIRONMENT: ${{ runner.environment }}
