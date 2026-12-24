@@ -675,10 +675,21 @@ C 拆为 C1 严格 wire schema 与 transport-neutral Hub、C2 正式 client/CLI 
 
 **C3b 最终验收**：[PR #70](https://github.com/valuetodays/lanlink/pull/70) squash main `4564f09ec920a98f44d1ad03584a586a45c6cd38`；[PR CI #230](https://github.com/valuetodays/lanlink/actions/runs/51556823749) 与 [main CI #231](https://github.com/valuetodays/lanlink/actions/runs/51557421496) 双平台 success。main jobs 159343985003 / 159343985400 实际日志均完成快读 512 最大名称事件、status 与快照、慢读句柄保持期间回收至 31 个订阅容量、重订阅及 stop。Windows 旧连接 DISCONNECTED 前缀 0/512，整场景 7.2114327s；Ubuntu DISCONNECTED 前缀 93/512，整场景 30.8994261s；C3a、4096 快照及下载正式 Release CLI disabled 回归通过。[PR 验收记录](https://github.com/valuetodays/lanlink/pull/70#issuecomment-8028441701)。仅证明指定 CI 负载，不改变实际 LAN 验收边界。
 
-### 9.12 P02.05D1 权威设备表只读借用与快照授权失效隔离（实现待 CI）
+### 9.12 P02.05D1 权威设备表只读借用与快照授权失效隔离（双平台 CI 通过）
 
 - D 分阶段：D1 调整快照所有权边界；D2 接入单一授权 DiscoverySession 的 owner poll、按序发布、退出与失效生命周期（包括订阅连续性终止）；D3 具体 opt-in 启用配置和隐私边界评审后，才连接实际受控 UDP、端口占用/取消/拓扑变化负例。各增量独立 CI，不提前打开正式网络。
 - P02.05B2b2a 的 UsersOwner 原预留 Option<PeerTable>；现有 network DiscoverySession 已持有 scheduler 唯一权威表，并提供 peers() -> Option<&PeerTable>。D1 移除 UsersOwner 的表所有权，仅保留实例级 SnapshotSequence 与 Weak lease；每次 Session::poll 按需借用调用方提供的 Option<&PeerTable>。None 仍为 disabled，Some(empty) 为真正空快照。只在 capture 时生成既有有界不可变快照；无重复可变设备表、无 clone table、无共享缓存。
 - 两平台 Instance 的合成表迁到 cfg(test) PeerFixture；既有私有测试入口、同表 changes 顺序发布与 native IPC 验收路径不变。正式构建固定传 None，未加入任何配置、网络依赖、UDP 或身份数据。未来 D2 在同一 owner tick 先更新/发布真实 session changes，再将其 peers() 借给各 IPC session；不得将合成 fixture 当生产授权。
 - 若既有未完成快照的 source 在后续 poll 消失，关闭该连接且不再发送完成帧；移除 session 立即回收 snapshot/lease。完成帧已全部交给 transport 时保留既有 bounded pipe drain。普通表变化（包括清空）仍保持冻结快照语义。D2 必须保证失效 tick 可观察、旧 peer 事件订阅终止且无无缝跨授权周期续传；本轮不实现授权会话生命周期。
 - 新增确定性测试：已发送空快照 page、尚未 complete 时 source 消失，返回 Close，客户端只有 Pending，lease 释放；后续 disabled 及恢复后新 ID 验证。原有最大 4096、slow/busy、deadline、drain、native snapshot/peer event 及 Release 回归继续运行。无新依赖；本地无 Rust 工具链，精确 PR 与独立 main CI 通过前不标 verified。
+
+
+**D1 最终验收**：[PR #71](https://github.com/valuetodays/lanlink/pull/71) squash main `e292460fc3314c9b047e464deba8d76a83fa2bed`；精确 head `cb83efe2fc53e89f026dd69c4cec425b2288d20b`，[PR CI #232](https://github.com/valuetodays/lanlink/actions/runs/51562606616) 与 [main CI #233](https://github.com/valuetodays/lanlink/actions/runs/51563267836) Windows/Linux success。main jobs 159363476310 / 159363476806 实际日志均确认 revoked_source_closes_partial_snapshot_and_releases_lease、maximum_snapshot_frozen_across_ticks_and_empty_is_distinct、4096 快照、512 最大 key 事件、31 个订阅容量回收、下载 Release disabled users 通过。[PR 验收记录](https://github.com/valuetodays/lanlink/pull/71#issuecomment-8029372838)。未开启网络。
+
+### 9.13 P02.05D2 单一发现会话生命周期与失效隔离（实现待 CI）
+
+- Daemon 接入 workspace 已存在的 lanlink-network（只增加内部依赖边，不引入第三方 crate）。共享 DiscoveryOwner 持有至多一个已绑定、已授权 Source；生产 Source 实现直接委托 DiscoverySession 的 poll/peers/stop/abort。实际入口在本机 IPC ownership 获取后仍明确构造 None，不枚举或自动选择网卡、不绑定 UDP、不构造身份、不从 IPC 启用。D3 才评审配置及真实 socket 入口。
+- 同一 owner 循环内先用单调 elapsed 调度源，按返回顺序将真实 PeerChange 发布至既有 Hub，再借唯一权威表处理两平台 IPC；不增加线程、队列或第二张表、不改变轮询间隔、分页和传输预算。已存在的网络 Source 限制每 tick 的 receive attempts，不声明 native 路由/地址查询的硬实时上限。
+- Source poll 出错、peers() 不可用或任何发布失败：不可恢复地 abort/drop source，清除 Hub 所有旧订阅队列而保留单调 ID（订阅是混合类型且无跨失效周期连续性）；Session 在写出任何旧 in-flight 数据前检查订阅有效性并关闭。已进入 OS 缓冲的字节不可撤回，客户端可能收到连续前缀然后 DISCONNECTED；不生成伪造离线事件或新 wire 错误码。未完成快照沿用 D1 关闭及 lease 回收；status/stop、后续 disabled users、新订阅仍可用；失败只记录一次固定事件名 discovery_revoked，不记录原始错误、网卡、地址、身份或正文。不自动重试、重新授权或切换网卡。
+- 正常 Daemon stop / Ctrl+C 经原有 owner loop 返回后，尝试一次 source.stop（原 native Session 尝试 EXIT 后必关闭，包括失败）；不发布 shutdown changes、不再轮询 IPC；失败记录固定 discovery_exit_failed。异常 IPC / 日志错误通过 Drop abort，无额外发送，释放本机 IPC 所有权。没有执行 real UDP 的 D2 测试。
+- cfg(test) 原 C3 peer 子进程改用同一 DiscoveryOwner 的私有 stdin 合成 Source，仍由唯一 PeerTable 产生真实 changes，不改变正式客户端；保留 C3a、C3b、4096 snapshot 及 Release disabled 回归。新增普通 workspace native process revoke 测试（事件、快照、旧连接终止、status、disabled 查询、新订阅、stop、端点释放），以及 source stop 成功/失败仅一次、异常 drop abort、source 消失后保留 ID/新队列、丢弃 in-flight frame 单测。精确 PR + 独立 main CI 通过前不标 verified；D3 的实际授权、隐私边界、真实 socket/端口冲突、取消及拓扑变化仍未验证。

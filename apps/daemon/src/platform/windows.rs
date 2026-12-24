@@ -1,7 +1,9 @@
 use crate::STOP;
+use crate::discovery::{DiscoveryOwner, Source};
 #[cfg(test)]
 use crate::session::PeerFixture;
 use crate::session::{Progress, Session, Transport, UsersOwner};
+use lanlink_core::peer_table::PeerTable;
 use lanlink_core::subscriptions::Hub;
 use lanlink_ipc::windows::PipeServer;
 use std::io;
@@ -91,21 +93,28 @@ impl Instance {
     }
 
     #[cfg(test)]
-    pub fn apply_peer_fixture(
-        &mut self,
-        apply: impl FnOnce(
-            &mut lanlink_core::peer_table::PeerTable,
-        ) -> Vec<lanlink_core::peer_table::PeerChange>,
-    ) -> io::Result<()> {
-        self.peer_fixture.apply(&mut self.hub, apply)
-    }
-
-    #[cfg(test)]
     pub fn snapshot_active(&self) -> bool {
         self.users.fixture_active()
     }
 
+    #[cfg(test)]
     pub fn poll(&mut self) -> io::Result<()> {
+        self.poll_sessions(None)
+    }
+
+    pub fn poll_discovery(
+        &mut self,
+        discovery: &mut DiscoveryOwner<impl Source>,
+    ) -> io::Result<bool> {
+        if STOP.load(Ordering::Relaxed) {
+            return Ok(false);
+        }
+        let revoked = discovery.poll(&mut self.hub);
+        self.poll_sessions(discovery.peers())?;
+        Ok(revoked)
+    }
+
+    fn poll_sessions(&mut self, peers: Option<&PeerTable>) -> io::Result<()> {
         if let Some(next) = self.fixture_tick
             && Instant::now() >= next
         {
@@ -115,9 +124,7 @@ impl Instance {
             self.fixture_tick = Some(Instant::now() + Duration::from_millis(50));
         }
         #[cfg(test)]
-        let peers = self.peer_fixture.peers();
-        #[cfg(not(test))]
-        let peers = None;
+        let peers = peers.or_else(|| self.peer_fixture.peers());
         for slot in &mut self.slots {
             if STOP.load(Ordering::Relaxed) {
                 break;
