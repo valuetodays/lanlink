@@ -414,3 +414,14 @@ Hyper-V 宿主仅显式授权 hosted Windows CI，先清除默认 NIC，再创�
 | c | 86.968 | 65464 |
 
 三 guest 同时 Running、实际拓扑不变、源盘哈希不变、VM/switch/临时副本清理通过；`private_topology_proven=true`、`udp_test_executed=false`、`windows_guest_os_booted=false`，脚本 125.208s exit=0。时间是从对应 VM Start-VM 返回后至宿主读到 marker 的观察值，不是来宾精确启动/服务时间。第一轮成功不代表稳定性、双 NIC、UDP 隔离、实际 Windows 来宾或真实 LAN 合格。此提交只追加文档，实验实现不变；最终 head 的双端 CI、独立重复实验及 main 结果仍待核查。
+
+**PR #54 最终验收**：已 squash 到 main `62b71db60c84156c11f1d859ff34035a720aaa20`。精确 PR head `4f3422d91713f100c810c5f0cb114c65c8a5fdc4` [CI #187](https://github.com/valuetodays/lanlink/actions/runs/51481157307) 与 [拓扑 #2](https://github.com/valuetodays/lanlink/actions/runs/51481157319) success。合并后 [main CI #188](https://github.com/valuetodays/lanlink/actions/runs/51483768999) Windows/Linux success，[拓扑 #3](https://github.com/valuetodays/lanlink/actions/runs/51483768991) prepare/Hyper-V success。#2 a/b/c marker 65.239/65.292/64.852s，105.624s exit=0；#3 a/b/c 86.686/85.927/85.117s，124.133s exit=0；两轮均实际并发 Running、精确连接关系、无宿主 vNIC、源盘不变及资源清理通过。三次独立启动通过，180s/4MiB 原预算不变；[最终验收](https://github.com/valuetodays/lanlink/pull/54#issuecomment-8016399288)。仅 Ubuntu 三来宾单 NIC 拓扑资格，非 UDP、Windows guest 或真实 LAN 验收。
+
+### 8.23 d2b2b Ubuntu 来宾 UDP 广播与跨交换机隔离（计划，2026-12-24）
+
+假设：保持 §8.22 的三 Ubuntu guest、两独占 Private switch、A/B 同 X，C 独立 Y（同文档保留 IPv4 子网，不配置网关、桥接、NAT 或宿主 vNIC），A/B 能双向收取指定广播，而 X/Y 间广播不交叉。单次零收包不证明隔离，必须确保所有接收端活跃且发送证据与负例观察窗口重叠。此轮不进入 Windows guest 或双 NIC controller，不改变产品代码。
+
+实施拟分三步：
+1. 基于既有签名源盘与角色 seed 新建 UDP 专用 profile；先检查实际 NIC、MAC、IP、carrier、wait-online、无默认路由、无 IP forwarding，再开启 UDP socket；使用 Linux 标准库 SO_BROADCAST、SO_BINDTODEVICE、固定合成 port 2425、子网广播 192.0.2.255，仅包含 run/attempt nonce、role 与序号的有界合成报文，不扫描、不发送任意地址。保留旧拓扑实验的只启动、不发报文语义。
+2. 引入独立宿主同步控制通道（计划 COM2 对应 guest ttyS1；COM1 仍输出白名单 marker）；三个 guest 各绑定 socket 并报告 READY 后，宿主复查实际拓扑才统一发 GO，限制每角色十枚序号广播和有界发送间隔。各 guest 持续接收至宿主观察全部 SENT 后再观察固定静默窗口，统一 STOP。在无可靠同步或任何控制断连时显式失败，不用单纯延长等待替代证据。每角色报告实际发送数、每个来源 role 的独立序号集合数量、拒绝/错误计数，不输出报文或原始串口。要求 A 收到 B、B 收到 A 的完整指定序号集合（同 switch 正例），C 无 A/B 报文，A/B 无 C 报文（跨 switch 负例）；每角色本地接收自发广播作为接收 socket 活跃性辅助证据，C 没有同 switch 独立 peer，不能宣称 C 的真实链路接收已独立正向证明。源地址、角色、nonce、序号均校验；未知/错误/重复独立记录，正式判据在实际测试前冻结。宿主核查真实布局与源盘哈希不变，清理全部 owned resources。单独控制和收包预算，原启动读取预算 180s/4MiB 不调整。
+3. 单元测试覆盖错误 nonce/源角色/序号、丢失与越界、负例交叉报文、缺失 readiness/SENT/STOP 失败；新独立 hosted workflow，原 topology/offline/private NIC 与 Toolchain gate 不绕过。至少两轮独立 prepare + 实际进程/guest 验证与最终 head 双端 CI 后合并，复查 main；若结果失败，优先定位阶段与证据，不放宽超时或减少判据。后续再验证双 NIC 与 Windows guest 产品真实 scoped UDP；本轮仅是 Ubuntu 私有广播资格，不更新 C00/C02/C04 为 verified，不声称真实 LAN 或 Win10 已验证。当前仅计划，尚未实现、未运行。
