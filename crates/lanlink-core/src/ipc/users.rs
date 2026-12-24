@@ -38,10 +38,7 @@ struct UsersResponse<'a> {
     error: Option<ErrorBody>,
 }
 
-pub fn encode_response(
-    request_id: &str,
-    outcome: UsersOutcome,
-) -> Result<Vec<u8>, ProtocolError> {
+pub fn encode_response(request_id: &str, outcome: UsersOutcome) -> Result<Vec<u8>, ProtocolError> {
     if !identifier(request_id) {
         return Err(ProtocolError::InvalidFrame);
     }
@@ -81,7 +78,7 @@ pub fn decode_response(
     match (response.ok, response.result, response.error) {
         (true, Some(result), None) => {
             let body: DisabledBody = object(result.get().as_bytes())?;
-            if body.total != 0 || !body.peers.is_empty() {
+            if body.total != 0 {
                 return Err(ProtocolError::InvalidFrame);
             }
             Ok(UsersOutcome::Disabled)
