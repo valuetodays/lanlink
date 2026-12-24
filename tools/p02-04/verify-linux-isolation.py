@@ -219,16 +219,231 @@ def verify(binary, host_ns):
             cleanup(process)
 
 
+def cli(binary, *args, code=0):
+    result = subprocess.run([str(binary), *args], capture_output=True, text=True,
+                            timeout=10)
+    require(result.returncode == code, "unexpected CLI exit status")
+    if code == 0:
+        require(not result.stderr, "unexpected CLI stderr")
+        return json.loads(result.stdout)
+    require(not result.stdout, "failed CLI emitted result")
+    return json.loads(result.stderr)
+
+
+def snapshot(binary, discovery, total):
+    result = cli(binary, "users", "--json")
+    require(result["ok"] and result["discovery"] == discovery
+            and result["total"] == total and len(result["peers"]) == total,
+            "unexpected discovery snapshot")
+    return result["peers"]
+
+
+def frame(sock):
+    def exact(length):
+        data = b""
+        while len(data) < length:
+            chunk = sock.recv(length - len(data))
+            require(chunk, "unexpected IPC EOF")
+            data += chunk
+        return data
+    length = int.from_bytes(exact(4), "big")
+    require(0 < length <= 65536, "invalid IPC length")
+    return json.loads(exact(length))
+
+
+def subscribe(sock):
+    sock.settimeout(5)
+    sock.connect("/tmp/lanlink-0/v1.sock")
+    data = json.dumps({"v": 1, "kind": "request", "request_id": "lab",
+                       "method": "subscribe", "params": {}}).encode()
+    sock.sendall(len(data).to_bytes(4, "big") + data)
+    ack = frame(sock)
+    require(ack["ok"] and ack["kind"] == "response" and ack["request_id"] == "lab",
+            "subscription not acknowledged")
+    return ack["result"]["subscription_id"]
+
+
+def wait_disabled(binary):
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        result = cli(binary, "users", "--json")
+        if result["discovery"] == "disabled":
+            require(result["total"] == 0 and result["peers"] == [],
+                    "revoked snapshot not empty")
+            return
+        time.sleep(0.05)
+    raise RuntimeError("daemon discovery not revoked")
+
+
+def verify_daemon(binary, host_ns, host_mount):
+    # Mount only in a fresh, non-propagating mount namespace. The production
+    # Unix socket path is deliberately fixed, not configurable by the test.
+    require(namespace() != host_ns, "host networking refused")
+    require(os.readlink("/proc/self/ns/mnt") != host_mount, "host mounts refused")
+    require(os.geteuid() == 0, "mapped root required")
+    empty_namespace()
+    require(not any(str(path).startswith("/tmp/") for path in (SCRIPT, binary)),
+            "fixture binaries must be outside private tmpfs")
+    # Refuse shared mounts even if called with forged namespace arguments.
+    require(not any("shared:" in line.split(" - ", 1)[0]
+                    for line in Path("/proc/self/mountinfo").read_text().splitlines()),
+            "shared mount propagation refused")
+    before = os.stat("/tmp")
+    run("mount", "-t", "tmpfs", "-o", "mode=1777,nosuid,nodev", "tmpfs", "/tmp")
+    after = os.stat("/tmp")
+    require((before.st_dev, before.st_ino) != (after.st_dev, after.st_ino)
+            and after.st_uid == 0 and after.st_mode & 0o7777 == 0o1777
+            and not Path("/tmp/lanlink-0").exists(), "IPC namespace not fresh")
+    for key in list(os.environ):
+        if key.startswith("LANLINK_"):
+            del os.environ[key]
+    os.environ["LANLINK_LOG_DIR"] = "/tmp/fixture-logs"
+    os.environ["LANLINK_LOG_LEVEL"] = "INFO"
+    # Use the normal Release binaries already built by workspace CI.
+    release = binary.parent.parent.parent / "release"
+    daemon = (release / "lanlink-daemon").resolve(strict=True)
+    client = (release / "lanlink").resolve(strict=True)
+    processes = []
+    try:
+        ip("link", "set", "lo", "up")
+        allowed = add_peer(processes, "chosen", "192.0.2", "allowed", host_ns)
+        denied = add_peer(processes, "excluded", "198.51.100", "excluded", host_ns)
+        require(not json.loads(ip("-j", "-4", "route", "show", "default")),
+                "default route refused")
+        index = json.loads(ip("-j", "link", "show", "dev", "chosen"))[0]["ifindex"]
+        args = [str(daemon), "--foreground", "--discover", str(index),
+                "192.0.2.1/24", "fixture", "host", "--ack-plaintext"]
+
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as occupied:
+            occupied.bind(("", PORT))
+            failed = subprocess.run(args, capture_output=True, text=True, timeout=10)
+            require(failed.returncode == 1 and not failed.stdout
+                    and failed.stderr.strip() == "Error: discovery UDP port unavailable.",
+                    "UDP conflict not rejected distinctly")
+        require(not Path("/tmp/lanlink-0/v1.sock").exists(), "IPC leaked after conflict")
+        require(cli(client, "status", "--json", code=3)["error"] == "NOT_RUNNING",
+                "daemon unexpectedly running after conflict")
+        require(command_line(allowed, "quiet") == "QUIET", "conflict sent ENTRY")
+        require(command_line(denied, "quiet") == "QUIET", "conflict leaked ENTRY")
+        print("[PASS] D3b UDP conflict, no READY, IPC release", flush=True)
+
+        def start_daemon():
+            child = start(*args)
+            processes.append(child)
+            require(command_line(child) == "READY", "daemon not ready")
+            require(command_line(allowed, "announce") == "RECEIVED", "ENTRY missing")
+            require(command_line(denied, "quiet") == "QUIET", "ENTRY leaked")
+            snapshot(client, "enabled", 0)
+            return child
+
+        first = start_daemon()
+        # Explicit ACK avoids racing publication against subscription setup.
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sub:
+            sub_id = subscribe(sub)
+            with socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(3)) as observer:
+                observer.bind(("excluded", 0))
+                observer.settimeout(0.2)
+                require(command_line(denied, "entry") == "SENT", "excluded stimulus failed")
+                deadline = time.monotonic() + 3
+                while True:
+                    require(time.monotonic() < deadline, "excluded stimulus not observed")
+                    try:
+                        raw = observer.recv(65535)
+                    except TimeoutError:
+                        continue
+                    if b"1:1:excluded:host:1:" in raw:
+                        break
+            require(command_line(allowed, "entry") == "SENT", "allowed stimulus failed")
+            require(command_line(allowed, "answer") == "RECEIVED", "ANSENTRY missing")
+            require(command_line(denied, "quiet") == "QUIET", "reply leaked")
+            event = frame(sub)
+            key = {"interface_scope": index, "ipv4": "192.0.2.2", "port": PORT,
+                   "name_hex": b"allowed".hex(), "host_hex": b"host".hex()}
+            require(event["type"] == "peer.discovered" and event["subscription_id"] == sub_id
+                    and event["data"] == key, "unexpected native discovery event")
+            peers = snapshot(client, "enabled", 1)
+            require(all(peers[0][k] == v for k, v in key.items())
+                    and peers[0]["state"] == "online", "snapshot/event mismatch")
+            print("[PASS] D3b real ENTRY/ANSENTRY, CLI snapshot, native event, excluded link quiet",
+                  flush=True)
+            ip("link", "set", "chosen", "down")
+            wait_disabled(client)
+            require(sub.recv(1) == b"", "old subscription survived revocation")
+            ip("link", "set", "chosen", "up")
+            snapshot(client, "disabled", 0)
+            require(cli(client, "status", "--json")["state"] == "running",
+                    "daemon stopped after revoke")
+            # While the daemon remains alive its discovery socket must be free.
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as released:
+                released.bind(("", PORT))
+            require(command_line(allowed, "entry") == "SENT", "post-revoke stimulus failed")
+            require(command_line(allowed, "quiet") == "QUIET", "revoked source replied")
+            require(command_line(denied, "quiet") == "QUIET", "revoked source leaked")
+            snapshot(client, "disabled", 0)
+            require(cli(client, "stop", "--json")["state"] == "stopped", "IPC stop failed")
+            require(first.wait(timeout=5) == 0, "revoked daemon exit failed")
+            require(command_line(allowed, "quiet") == "QUIET", "revoked daemon emitted EXIT")
+        print("[PASS] D3b topology revoke, old subscription EOF, sticky disabled, UDP release",
+              flush=True)
+
+        second = start_daemon()
+        require(cli(client, "stop", "--json")["state"] == "stopped", "normal stop failed")
+        require(second.wait(timeout=5) == 0, "normal daemon exit failed")
+        require(command_line(allowed, "exit") == "RECEIVED", "normal EXIT missing")
+        require(command_line(denied, "quiet") == "QUIET", "EXIT leaked")
+        third = start_daemon()
+        third.send_signal(signal.SIGINT)
+        require(third.wait(timeout=5) == 0, "SIGINT daemon exit failed")
+        require(command_line(allowed, "exit") == "RECEIVED", "SIGINT EXIT missing")
+        require(command_line(denied, "quiet") == "QUIET", "SIGINT EXIT leaked")
+        require(not Path("/tmp/lanlink-0/v1.sock").exists(), "IPC leaked after SIGINT")
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as released:
+            released.bind(("", PORT))
+        logs = "".join(path.read_text() for path in Path("/tmp/fixture-logs").glob("*.log"))
+        require("event=discovery_revoked" in logs and "event=discovery_port_occupied" in logs,
+                "missing fixed diagnostic events")
+        require("192.0.2." not in logs and "198.51.100." not in logs
+                and "name_hex" not in logs and "1:1:allowed:host" not in logs,
+                "network input leaked into logs")
+        print("[PASS] D3b explicit rebind, IPC stop, SIGINT EXIT, cleanup, redacted logs", flush=True)
+    finally:
+        for process in reversed(processes):
+            cleanup(process)
+
+
+def isolated_run(binary, daemon=False):
+    args = ["unshare", "--user", "--map-root-user", "--net"]
+    if daemon:
+        args += ["--mount", "--propagation", "private"]
+    args += ["--", sys.executable, str(SCRIPT),
+             "--daemon-inside" if daemon else "--inside", str(binary), namespace()]
+    if daemon:
+        args += [os.readlink("/proc/self/ns/mnt")]
+    child = subprocess.Popen(args, start_new_session=True)
+    try:
+        return child.wait(timeout=60 if daemon else 40)
+    finally:
+        # Kill only the private process group, including remaining peer helpers.
+        try:
+            os.killpg(child.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        child.wait(timeout=5)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--peer", nargs=3)
     parser.add_argument("--inside", nargs=2)
+    parser.add_argument("--daemon-inside", nargs=3)
     parser.add_argument("binary", nargs="?")
     args = parser.parse_args()
     if args.peer:
         peer(*args.peer)
     elif args.inside:
         verify(Path(args.inside[0]), args.inside[1])
+    elif args.daemon_inside:
+        verify_daemon(Path(args.daemon_inside[0]), *args.daemon_inside[1:])
     else:
         require(args.binary is not None, "compiled fixture path required")
         binary = Path(args.binary).resolve(strict=True)
@@ -236,22 +451,9 @@ def main():
         result = 1
         print("[START]", datetime.datetime.now(datetime.timezone.utc).isoformat(), flush=True)
         try:
-            # New user + network namespace, not sudo; no host NET_ADMIN.
-            child = subprocess.Popen(
-                ["unshare", "--user", "--map-root-user", "--net", "--",
-                 sys.executable, str(SCRIPT), "--inside", str(binary), namespace()],
-                start_new_session=True,
-            )
-            try:
-                result = child.wait(timeout=40)
-            finally:
-                # All fixture subprocesses inherit this private process group.
-                # Kill even if the direct child failed before cleaning up.
-                try:
-                    os.killpg(child.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
-                child.wait(timeout=5)
+            result = isolated_run(binary)
+            if result == 0:
+                result = isolated_run(binary, daemon=True)
         finally:
             print("[END]", datetime.datetime.now(datetime.timezone.utc).isoformat(),
                   f"elapsed={time.monotonic() - started:.3f}s exit={result}", flush=True)
