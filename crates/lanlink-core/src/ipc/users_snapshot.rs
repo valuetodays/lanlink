@@ -3,7 +3,9 @@
 use super::users::{self, UsersOutcome};
 use super::{ErrorCode, ProtocolError, ResponseIn, VERSION, encode, identifier, object, version};
 use crate::ipmsg_discovery::MAX_NAME_BYTES;
-use crate::peer_snapshot::{MAX_PAGE_ROWS, PeerSnapshot, SnapshotCollector, SnapshotPage, SnapshotRow};
+use crate::peer_snapshot::{
+    MAX_PAGE_ROWS, PeerSnapshot, SnapshotCollector, SnapshotPage, SnapshotRow,
+};
 use crate::peer_table::{MAX_PEERS, Peer, PeerKey, PeerState};
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
@@ -197,7 +199,10 @@ pub fn encode_complete(request_id: &str, id: u64, total: usize) -> Result<Vec<u8
     )
 }
 
-pub fn decode_frame(payload: &[u8], expected_request_id: &str) -> Result<UsersFrame, ProtocolError> {
+pub fn decode_frame(
+    payload: &[u8],
+    expected_request_id: &str,
+) -> Result<UsersFrame, ProtocolError> {
     let response: ResponseIn = object(payload)?;
     version(response.v)?;
     if response.kind != "response"
@@ -416,7 +421,8 @@ mod tests {
         let first = SnapshotPage::new(9, 33, 0, rows(1, 32)).unwrap();
         let mut reader = UsersReader::new("r").unwrap();
         reader.push(&encode_page("r", &first).unwrap()).unwrap();
-        let failure = users::encode_response("r", UsersOutcome::Failure(ErrorCode::Timeout)).unwrap();
+        let failure =
+            users::encode_response("r", UsersOutcome::Failure(ErrorCode::Timeout)).unwrap();
         assert_eq!(
             reader.push(&failure),
             Ok(UsersRead::Failure(ErrorCode::Timeout))
@@ -438,10 +444,16 @@ mod tests {
             payload.replace("\"name_hex\":\"ff\"", "\"name_hex\":\"f\""),
             payload.replace("\"name_hex\":\"ff\"", "\"name_hex\":\"00\""),
             payload.replace("\"name_hex\":\"ff\"", "\"name_hex\":\"3a\""),
-            payload.replace("\"name_hex\":\"ff\"", "\"name_hex\":\"ff\",\"name_hex\":\"ff\""),
+            payload.replace(
+                "\"name_hex\":\"ff\"",
+                "\"name_hex\":\"ff\",\"name_hex\":\"ff\"",
+            ),
             payload.replace("\"port\":65535", "\"port\":0"),
             payload.replace("\"ipv4\":\"223.255.255.1\"", "\"ipv4\":\"224.0.0.1\""),
-            payload.replace("\"observed_nanos\":999999999", "\"observed_nanos\":1000000000"),
+            payload.replace(
+                "\"observed_nanos\":999999999",
+                "\"observed_nanos\":1000000000",
+            ),
             payload.replace("\"options\":4294967040", "\"options\":1"),
             payload.replace("\"snapshot_id\":9", "\"snapshot_id\":0"),
             payload.replace("\"total\":1", "\"total\":2"),
