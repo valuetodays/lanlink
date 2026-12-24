@@ -4,6 +4,11 @@ import importlib.util
 import ipaddress
 from pathlib import Path
 import unittest
+import struct
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import verify_isolation as iso
 
 spec = importlib.util.spec_from_file_location("p02_verify", Path(__file__).with_name("verify.py"))
 v = importlib.util.module_from_spec(spec)
@@ -44,6 +49,57 @@ class VerifyTests(unittest.TestCase):
                               p50_ms=200.0, p95_ms=300.0))
         self.assertIsNone(v.metrics([], 30)["p95_ms"])
         self.assertEqual(v.metrics([], 30)["failure_rate"], 1.0)
+
+
+class IsolationTests(unittest.TestCase):
+    def test_scope_and_distinct(self):
+        a, _ = iso.scope(3, "192.168.10.1/24", "192.168.10.2")
+        b, _ = iso.scope(4, "192.168.11.1/24", "192.168.11.2")
+        iso.distinct(3, a, 4, b)
+        for index, address, peer in ((0, "192.168.10.1/24", "192.168.10.2"),
+                                     (3, "192.168.10.1/24", "192.168.11.2"),
+                                     (3, "192.168.10.1/24", "192.168.10.255"),
+                                     (3, "8.8.8.1/24", "8.8.8.2")):
+            with self.assertRaises(iso.p01.Failure):
+                iso.scope(index, address, peer)
+        with self.assertRaises(iso.p01.Failure):
+            iso.distinct(3, a, 3, b)
+        with self.assertRaises(iso.p01.Failure):
+            iso.distinct(3, a, 4, a)
+
+    @staticmethod
+    def packet(src, dst, body, sport=2425, dport=2425):
+        udp = struct.pack("!HHHH", sport, dport, len(body) + 8, 0) + body
+        ip = struct.pack("!BBHHHBBH4s4s", 0x45, 0, 20 + len(udp), 0, 0, 1, 17, 0,
+                         ipaddress.IPv4Address(src).packed, ipaddress.IPv4Address(dst).packed)
+        return ip + udp
+
+    def test_witness_requires_real_stimuli(self):
+        iface, peer = iso.scope(3, "192.168.10.1/24", "192.168.10.2")
+        witness = iso.Witness(iface, peer, False)
+        for dst in ("192.168.10.1", "192.168.10.255"):
+            packet = self.packet(str(peer), dst, iso.entry(1, False))
+            self.assertIsNotNone(iso.udp_ipv4(packet))
+            self.assertIsNone(iso.udp_ipv4(packet[:-1]))
+            witness.observe(packet)
+        witness.verify()
+        witness.observe(self.packet(str(iface.ip), str(peer), b"1:1:p02-iso-host-01:p02-lab:3:"))
+        with self.assertRaises(iso.p01.Failure):
+            witness.verify()
+
+    def test_control_requires_answer_and_correct_port(self):
+        iface, peer = iso.scope(3, "192.168.10.1/24", "192.168.10.2")
+        witness = iso.Witness(iface, peer, True)
+        for dst in ("192.168.10.1", "192.168.10.255"):
+            witness.observe(self.packet(str(peer), dst, iso.entry(1, True), sport=9999))
+        with self.assertRaises(iso.p01.Failure):
+            witness.verify()
+        for dst in ("192.168.10.1", "192.168.10.255"):
+            witness.observe(self.packet(str(peer), dst, iso.entry(1, True)))
+        with self.assertRaises(iso.p01.Failure):
+            witness.verify()
+        witness.observe(self.packet(str(iface.ip), str(peer), b"1:1:p02-iso-host-01:p02-lab:3:"))
+        witness.verify()
 
 
 if __name__ == "__main__":
