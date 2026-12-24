@@ -12,3 +12,4 @@ repository = "https://github.com/valuetodays/lanlink"
 [workspace.dependencies]
 lanlink-core = { path = "crates/lanlink-core" }
 lanlink-ipc = { path = "crates/lanlink-ipc" }
+lanlink-network = { path = "crates/lanlink-network" }

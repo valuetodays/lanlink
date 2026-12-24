@@ -115,24 +115,6 @@ impl PeerFixture {
         self.table = Some(table);
     }
 
-    /// The fixture applies changes to the same authoritative table borrowed for users.
-    /// Publish in table-returned order before the next native session poll.
-    pub fn apply(
-        &mut self,
-        hub: &mut Hub,
-        apply: impl FnOnce(&mut PeerTable) -> Vec<lanlink_core::peer_table::PeerChange>,
-    ) -> io::Result<()> {
-        let table = self
-            .table
-            .as_mut()
-            .ok_or_else(|| io::Error::other("missing peer fixture table"))?;
-        for change in apply(table) {
-            hub.publish_peer(&change)
-                .map_err(|_| io::Error::other("peer fixture event failed"))?;
-        }
-        Ok(())
-    }
-
     pub fn peers(&self) -> Option<&PeerTable> {
         self.table.as_ref()
     }
@@ -261,6 +243,12 @@ impl<T: Transport> Session<T> {
         users: &mut UsersOwner,
         peers: Option<&PeerTable>,
     ) -> io::Result<Progress> {
+        // A revoked subscriber must not flush a previously popped frame.
+        if let Some((id, _)) = &self.subscription
+            && !hub.is_subscribed(*id)
+        {
+            return Ok(Progress::Close);
+        }
         // Revocation invalidates an unfinished snapshot. A completed reply
         // already handed to the transport may still be draining.
         if self.users.is_some() && peers.is_none() && !matches!(self.phase, Phase::Drain { .. }) {
@@ -617,6 +605,34 @@ mod tests {
         assert_eq!(read_all(&session.stream.output), UsersRead::Pending);
         drop(session.unsubscribe(&mut hub));
         assert_eq!(owner.active.strong_count(), 0);
+    }
+
+    #[test]
+    fn revoked_subscription_does_not_flush_inflight_frame() {
+        let mut hub = Hub::default();
+        let mut owner = UsersOwner::default();
+        let mut session = Session::new(Fake::<false>::request("subscribe"));
+        assert!(matches!(
+            session.poll(&mut hub, &mut owner, None).unwrap(),
+            Progress::Pending
+        ));
+        let ack_bytes = session.stream.output.len();
+        assert!(ack_bytes > 0);
+        hub.publish_fixture("old").unwrap();
+        session.stream.blocked = true;
+        assert!(matches!(
+            session.poll(&mut hub, &mut owner, None).unwrap(),
+            Progress::Pending
+        ));
+        assert!(matches!(session.phase, Phase::Write { .. }));
+        hub.invalidate_subscriptions();
+        session.stream.blocked = false;
+        assert!(matches!(
+            session.poll(&mut hub, &mut owner, None).unwrap(),
+            Progress::Close
+        ));
+        assert_eq!(session.stream.output.len(), ack_bytes);
+        drop(session.unsubscribe(&mut hub));
     }
 
     #[test]

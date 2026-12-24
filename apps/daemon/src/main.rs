@@ -1,5 +1,6 @@
 //! Foreground lifecycle and local control service.
 use lanlink_core::logging::{Event, Level, LogConfig, Logger, Role};
+use lanlink_network::discovery_session::DiscoverySession;
 use std::io::{self, Write};
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -7,6 +8,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 mod control;
+mod discovery;
 mod platform;
 mod session;
 #[cfg(test)]
@@ -55,7 +57,18 @@ fn run_daemon(background: bool) -> io::Result<()> {
         writeln!(stdout, "READY")?;
         stdout.flush()?;
     }
-    run_until(&STOP, || guard.poll())?;
+    // D3 will supply an explicitly authorized bound source only after owner
+    // acquisition. Until configuration review, no network is opened.
+    let mut discovery = discovery::DiscoveryOwner::<DiscoverySession>::new(None);
+    run_until(&STOP, || {
+        if guard.poll_discovery(&mut discovery)? {
+            record(&logger, "discovery_revoked", 1, start.elapsed())?;
+        }
+        Ok(())
+    })?;
+    if discovery.stop().is_err() {
+        record(&logger, "discovery_exit_failed", 1, start.elapsed())?;
+    }
     drop(guard);
     record(&logger, "stopped", 0, start.elapsed())
 }

@@ -1,5 +1,6 @@
 //! Native snapshot validation in a separate test namespace and process.
 use super::*;
+use crate::discovery::{DiscoveryOwner, Source};
 use lanlink_core::ipc::subscription::{SubscribeOutcome, decode_ack};
 use lanlink_core::ipc::users_snapshot::{UsersFrame, decode_frame};
 use lanlink_core::ipc::{self, ErrorCode, Outcome, State};
@@ -10,9 +11,11 @@ use lanlink_core::subscriptions::MAX_SUBSCRIPTIONS;
 use lanlink_ipc::subscription::{ReceiveError, Subscription, SubscriptionEvent};
 use lanlink_ipc::test_fixture::{Connection, query, subscribe};
 use lanlink_ipc::users::QueryResult;
+use std::cell::RefCell;
 use std::io::{BufRead, BufReader};
 use std::net::{Ipv4Addr, SocketAddrV4};
 use std::process::{Child, Command, Stdio};
+use std::rc::Rc;
 use std::sync::mpsc::{self, Receiver};
 
 struct Guard(Child);
@@ -301,6 +304,38 @@ fn peer_step(table: &mut PeerTable, command: &str) -> Vec<PeerChange> {
         .changes
 }
 
+// No socket or real identity: the test drives the same DiscoveryOwner as
+// production, with actual PeerTable transitions supplied by private stdin.
+struct CommandSource {
+    table: Option<PeerTable>,
+    pending: Rc<RefCell<Option<String>>>,
+}
+
+impl Source for CommandSource {
+    fn poll(&mut self, _: Duration) -> io::Result<Vec<PeerChange>> {
+        let Some(command) = self.pending.borrow_mut().take() else {
+            return Ok(Vec::new());
+        };
+        if command == "revoke" {
+            return Err(io::Error::other("synthetic source failure"));
+        }
+        Ok(peer_step(self.table.as_mut().unwrap(), &command))
+    }
+
+    fn peers(&self) -> Option<&PeerTable> {
+        self.table.as_ref()
+    }
+
+    fn stop(&mut self, _: Duration) -> io::Result<()> {
+        self.table = None;
+        Ok(())
+    }
+
+    fn abort(&mut self) {
+        self.table = None;
+    }
+}
+
 #[test]
 fn native_peer_child() {
     let Ok(namespace) = std::env::var("LANLINK_TEST_PEER_NAMESPACE") else {
@@ -314,13 +349,17 @@ fn native_peer_child() {
                 .all(|b| b.is_ascii_alphanumeric() || b == b'-')
     );
     let mut instance = platform::Instance::acquire(&namespace).unwrap();
-    instance.install_snapshot_fixture(
-        PeerTable::new(PeerPolicy {
-            stale_after: Duration::from_secs(10),
-            ..PeerPolicy::default()
-        })
-        .unwrap(),
-    );
+    let pending = Rc::new(RefCell::new(None));
+    let mut discovery = DiscoveryOwner::new(Some(CommandSource {
+        table: Some(
+            PeerTable::new(PeerPolicy {
+                stale_after: Duration::from_secs(10),
+                ..PeerPolicy::default()
+            })
+            .unwrap(),
+        ),
+        pending: Rc::clone(&pending),
+    }));
     let (tx, rx) = mpsc::sync_channel(1);
     thread::spawn(move || {
         for line in io::stdin().lock().lines().map_while(Result::ok) {
@@ -334,21 +373,25 @@ fn native_peer_child() {
     let deadline = Instant::now() + Duration::from_secs(90);
     run_until(&STOP, || {
         assert!(Instant::now() < deadline, "peer fixture deadline");
-        instance.poll()?;
-        match rx.try_recv() {
-            Ok(command) => {
-                instance.apply_peer_fixture(|table| peer_step(table, &command))?;
-                println!("PEER_DONE");
-                io::stdout().flush()?;
-            }
-            Err(mpsc::TryRecvError::Empty) => {}
+        let command = match rx.try_recv() {
+            Ok(command) => Some(command),
+            Err(mpsc::TryRecvError::Empty) => None,
             Err(mpsc::TryRecvError::Disconnected) => {
                 return Err(io::Error::other("peer fixture stdin closed"));
             }
+        };
+        let expected_revoke = command.as_deref() == Some("revoke");
+        let done = command.is_some();
+        *pending.borrow_mut() = command;
+        assert_eq!(instance.poll_discovery(&mut discovery)?, expected_revoke);
+        if done {
+            println!("PEER_DONE");
+            io::stdout().flush()?;
         }
         Ok(())
     })
     .unwrap();
+    discovery.stop().unwrap();
 }
 
 fn peer_fixture(namespace: &str) -> (Guard, Receiver<String>) {
@@ -412,6 +455,36 @@ fn current_snapshot(namespace: &str) -> lanlink_core::peer_snapshot::PeerSnapsho
         panic!("expected enabled snapshot");
     };
     snapshot
+}
+
+#[test]
+fn native_discovery_source_revocation() {
+    let namespace = format!("test-peers-{}-revoke", std::process::id());
+    let (mut child, signals) = peer_fixture(&namespace);
+    let stop = AtomicBool::new(false);
+    let mut old = subscribe(&namespace, "old", &stop).unwrap();
+    step(&mut child, &signals, "discover");
+    let key = next_peer(&mut old, ChangeKind::Discovered, "e-1");
+    assert_eq!(current_snapshot(&namespace).rows()[0].key, key);
+
+    step(&mut child, &signals, "revoke");
+    assert_eq!(
+        old.receive_next(Some(Instant::now() + Duration::from_secs(5)), &stop),
+        Err(ReceiveError::Disconnected)
+    );
+    control(&namespace, "status", State::Running);
+    assert_eq!(query(&namespace, "disabled"), Ok(QueryResult::Disabled));
+    let mut fresh = subscribe(&namespace, "fresh", &stop).unwrap();
+    control(&namespace, "stop", State::Stopping);
+    child.wait();
+    assert_eq!(
+        fresh.receive_next(Some(Instant::now() + Duration::from_secs(5)), &stop),
+        Err(ReceiveError::Disconnected)
+    );
+    assert!(matches!(
+        Connection::connect(&namespace),
+        Err(ErrorCode::NotRunning)
+    ));
 }
 
 #[test]

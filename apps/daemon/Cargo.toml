@@ -11,6 +11,7 @@ publish = false
 [dependencies]
 lanlink-core.workspace = true
 lanlink-ipc.workspace = true
+lanlink-network.workspace = true
 
 [dev-dependencies]
 lanlink-ipc = { workspace = true, features = ["native-test-fixture"] }

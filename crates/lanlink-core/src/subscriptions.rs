@@ -84,6 +84,16 @@ impl Hub {
         self.subscriptions.remove(&id).is_some()
     }
 
+    /// Revoke continuity without resetting daemon-local subscription/event IDs.
+    /// Session owners must close revoked connections, including in-flight frames.
+    pub fn invalidate_subscriptions(&mut self) {
+        self.subscriptions.clear();
+    }
+
+    pub fn is_subscribed(&self, id: SubscriptionId) -> bool {
+        self.subscriptions.contains_key(&id)
+    }
+
     /// Publish to subscribers present at this call; no replay/history.
     /// Returns the daemon-local event ID even with zero subscribers.
     pub fn publish_fixture(&mut self, text: &str) -> Result<String, ErrorCode> {
