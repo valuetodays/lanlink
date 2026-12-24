@@ -518,3 +518,32 @@ READY 宿主首次观察 a/b/c 65.730/33.377/64.722s；RESULT 71.662/71.297/70.9
 2. 空白硬件通过后，维护者确认合法 Windows Guest 来源及许可、校验摘要/版本/最大资源预算、隔离且无自动激活规避，必要时自托管或维护者提供已合法配置 guest；不承诺 GitHub-hosted 可实际安装 Win11。Windows Server 如获批准仅作为服务端跨 OS fixture，不替代 Win11 实机。先无 NIC 启动和 PowerShell Direct 控制证据，再按四 attachment 两 Private switch 双 NIC 进行跨 OS scoped UDP 与正式产品验证；不用 host vNIC、External/Internal/NAT，不改变 C00/C02/C04、Win10 延期安排。不影响现有工具链或实验。此阶段仅实现步骤1，实际结果待 CI。
 
 **首次真实 Windows 11-class 空白硬件 fixture 证据（2026-12-24）**：[PR #58](https://github.com/valuetodays/lanlink/pull/58) head `f22f2a6ae0f943157e430d82974413c9b8bf00b2`，[必需 CI #199](https://github.com/valuetodays/lanlink/actions/runs/51511852764) Windows/Linux success；[硬件实验 #1](https://github.com/valuetodays/lanlink/actions/runs/51511853026) success（job 159194895905）。硬件 guard 14 个负例全部拒绝，host 可用 RAM 13894MiB/磁盘225158MiB；实际 Gen2、4GiB 静态 RAM、2 vCPU、Windows Secure Boot、vTPM、64GiB dynamic blank VHDX、零 NIC/DVD 查询通过，Start-VM 后 Running 且配置再检相同；owned VM 和空盘目录清理通过。脚本 15.170s exit=0，`windows_guest_hardware_fixture_proven=true`、`windows_guest_os_booted=false`、`windows_media_downloaded=false`、`udp_test_executed=false`。仅证明本次 hosted runner 空白硬件条件，不证明 Win11 可安装、TPM 版本、Guest OS 启动或跨 OS UDP，不改变产品能力矩阵。此提交仅文档变化；第二轮独立 fixture、最终 head 双端 CI、main 待验证。
+
+**PR #58 最终验收（2026-12-24）**：已 squash 到 main `8fe2d012ab533bbc6d59e335fc4667b8bf064ba0`；最终 head `3092f7c6579a739f56a061f366ccd76c2744795a` [CI #200](https://github.com/valuetodays/lanlink/actions/runs/51512290555) 双端 success、[硬件 #2](https://github.com/valuetodays/lanlink/actions/runs/51512290566/job/159196329534) success；合并后 [main CI #201](https://github.com/valuetodays/lanlink/actions/runs/51513758640) 双端 success、[硬件 #3](https://github.com/valuetodays/lanlink/actions/runs/51513758591/job/159201131304) success。#2 host free RAM 13943MiB/disk 225158MiB，14.003s exit=0；#3 RAM 13883MiB/disk 225158MiB，15.582s exit=0。三轮 14 个 guard 负例、精确空白 Gen2 硬件配置、Running 与 owned cleanup 均通过，未延长超时；`windows_guest_hardware_fixture_proven=true`、`windows_guest_os_booted=false`、`windows_media_downloaded=false`、`udp_test_executed=false`。[最终验收评论](https://github.com/valuetodays/lanlink/pull/58#issuecomment-8021331834)。基线 main HEAD 和两个 push run 于本增量再次核实。未证明真实 Win11、跨 OS UDP、真实 LAN 或产品能力。
+
+### 8.27 d2b2b Windows Guest 实际启动准入与实施设计（2026-12-24；blocked，未执行）
+
+维护者确认优先研究微软官方 Windows 11 Enterprise 90 天评估版，Win10 仍延期。此方向确认不等于替维护者接受评估条款、确认具备托管虚拟化/自动部署/复制权或授予对第三方存储的访问权。产品测试目标是 Win11 x64，而非 Windows Server；不把 hosted Windows Server 2022 CI 或空白固件运行视为 Win11 验收。
+
+**官方资料复核**：
+- [Microsoft Evaluation Center](https://www.microsoft.com/en-us/evalcenter/evaluate-windows-11-enterprise) 与 [官方 ISO 入口](https://www.microsoft.com/en-us/evalcenter/download-windows-11-enterprise)：评估面向 IT 专业人员组织评估，需注册、90 天评估、安装后激活且页面说明 Microsoft 账户登录。未查到公开页面明确授权 LanLink 的临时托管 Runner 自动安装或重复创建评估实例；以该版本实际适用软件条款及必要的微软授权确认而非一般商业许可指引为准。
+- [Windows 11 OOBE](https://learn.microsoft.com/en-us/windows-hardware/customize/desktop/customize-oobe-in-windows-11) 说明许可协议、联网、账户配置等初次设置，具体流程因 SKU 等条件变化；不能假设无 NIC 初次安装能完成，也不以隐藏 OOBE、无人值守接受许可、激活绕过或重置评估周期解决这一问题。
+- [Windows 11 VM requirements](https://learn.microsoft.com/en-us/windows/whats-new/windows-11-requirements)、[PowerShell Direct](https://learn.microsoft.com/en-us/virtualization/hyper-v-on-windows/user-guide/powershell-direct)：配置至少符合 §8.26，并需真实运行、已配置用户及合法凭证。后者可在无需 Guest 网络的条件下验证命令执行，但不替代初次安装与授权流程。
+- [GitHub-hosted runner](https://docs.github.com/en/actions/concepts/runners/github-hosted-runners) 明确嵌套虚拟化不属官方支持范围。三轮硬件成功不是 OS 安装可用承诺。
+
+**准入 G0（当前未满足）**：
+1. 维护者实际核对并接受该评估发行版的条款，确认用途、云端/虚拟实例及复制限制、激活方式和期限；若不明确则先向微软核实。不通过则不部署。仅在相应权利明确后才考虑托管 CI 内临时实例。
+2. 明确合法来源与镜像形态：优先官方 x64 Win11 Enterprise ISO（具体 edition/build/language、官方来源及预期 SHA256、字节数、获得日期、许可期限，核对可信摘要；不可只信同次下载计算的 hash）。若需已配置的 Guest，由维护者在授权环境完成安装、账户、必要激活，提供该实例的合规使用方案与镜像具体验证记录；不默认允许拷贝该实例。不得公开上传 ISO/VHDX、OS 盘、授权凭证或第三方下载令牌，不用 runner 系统盘复制。
+3. 如初次配置必须联网，先在维护者自己的授权环境完成；当前 hosted 实验不增加 External/Internal/Default Switch、host vNIC、NAT 或互联网连接来完成安装；不跳过配置。已配置合法 Guest 的无 NIC 启动才进入本实验；若没有合规且可访问的介质和凭证，停止 G0，不为缺失材料消耗实际 OS CI。优先保留正常双平台工具链及已通过的 Ubuntu 隔离实验。
+
+**G1：实际单 Guest 启动及控制（G0 通过后再实施，不是当前代码）**
+- 独立手动触发实验，固定审核后的 commit，最小 contents:read 权限，不提供 fork/PR 自动取用介质或凭证。不得把媒体或凭证写入仓库、日志、artifact 或 cache。以本机已授权 Guest 为候选（托管临时实例仅在 G0 满足时可行）；拒绝未经授权的镜像、摘要/大小/版本不匹配、过期许可、不可用主机或未知资源。单 Guest Gen2、4GiB 静态 RAM、2 vCPU、64GiB 容量动态系统盘、Secure Boot Windows template、vTPM，无 NIC、无 DVD；不降低硬件要求。
+- 资源预算（实施前复核）：宿主空闲 RAM≥6GiB、空闲磁盘≥70GiB 且另预留实际媒体/临时副本大小与至少 10GiB 宿主裕量，按实测文件体积计算，不预分配或下载不明大文件。仅一个实验实例，独立目录与唯一名称，以 VM Id/owned 路径做清理校验；不得删除原始授权介质、未知资源或全局配置。
+- 采用已完成正常安装与用户配置的合法 Guest；对合法已配置且可复用的盘先校验来源和 SHA256，再按获准方式使用；可复制时先校验副本与源、使用后核对源摘要不变。封闭网络启动；host Running 只是前提，不是成功判据。通过 PowerShell Direct 用短期专用测试凭证发出 run/attempt 关联随机挑战，在 Guest 实际读取 OS caption/edition、版本/build、x64、系统启动状态及 NIC 数=0，并返回精确角色/nonce；凭证经受控环境提供、不得明文记录。不读取用户名、产品密钥、机器 ID、账号或令牌。返回内容采用 allowlist，不信任任意串口输出或仅宿主 Running 状态。
+- 候选预算：G1 preflight ≤30s，合法本地媒体验证/准备 ≤300s（记录单独速率和字节数），已配置 OS 启动/Direct ready ≤300s、挑战 ≤30s，清理 ≤60s；独立 workflow 上限 15min，首次实测前仅设计阈值，不承诺完成时长。失败输出阶段/固定原因/耗时，区分 prerequisite、media、boot、Direct、identity、cleanup；不自动重试改变介质或扩大超时。不自动安装 OS，安装耗时不包含在此已配置 Guest 预算内。
+- 正例为真实 Windows 11 x64 身份、实际命令挑战、零网络、配置复验及资源清理；负例至少覆盖许可/摘要/大小/版本缺失或不符、未知资源/额外 NIC/DVD、错误 nonce、Runner Running 但 Guest 无响应、错误 OS、Direct 失败/超时、清理失败。实施时用合成测试输入验证 fail-closed 及 bounded deadlines，真实验证至少两次独立且合规允许的实验，最终 head 双端必需 CI 后才合并，再验 main。若使用同一已授权实例重复重启，不冒充两个独立 hosted 实例；实际运行身份与媒介模式必须如实记录。
+- 独立结果旗标：`windows_guest_os_booted`、`powershell_direct_proven`、`guest_zero_nic_proven`、`cleanup_proven`、`udp_test_executed=false`；硬件与系统实际验证分开，任何一项未执行保持未验证。此时不发送 UDP，不接入正式产品。
+
+**G2 / G3（后续，不提前研发）**：G1 合格后按 §8.25 正例/排除侧 witness 三阶段拓扑，使用真实 Windows 与 Ubuntu guest；先验证网卡、路由、无默认路由/转发、真实 Windows IP_PKTINFO 及色散矩阵，再用当次正式 Rust 下载产物作受控测试。保持两 Private switch、四 attachment、无宿主 vNIC、不改变宿主防火墙和系统路由。待 P02.07 才由维护者完成真实 LAN/目标飞秋，不扩展 Win10 验收。
+
+**当前结论与备选**：G0 尚未满足，未下载/安装任何 Windows 介质，未接受条款、未启动 Guest OS、未创建额外 workflow、未运行跨 OS UDP；本增量仅正式设计与已有验收证据。若评估版许可/配置不适合 hosted runner，维护者可选择已获授权的真实 Win11 测试机或专用自托管环境（隔离方案另行审核），也可明确将跨 OS Guest 资格延期至 P02.07、经维护者确认后推进 P02.05 默认关闭网络的 Daemon 集成；不悄悄改变 P02.04 的验收条件。C00/C02/C04 保持现状，不提前开发 GUI、文本/图片/文件或真实 LAN；已有双平台门禁不变。
