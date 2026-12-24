@@ -1,7 +1,7 @@
 //! Immutable, bounded local views of unauthenticated discovery observations.
 //! No socket, clock advance, IPC session, persistent identity or character-set guess.
-use crate::ipmsg_discovery::MAX_NAME_BYTES;
-use crate::peer_table::{MAX_PEERS, Peer, PeerKey, PeerTable};
+use crate::ipmsg_discovery::valid_name;
+use crate::peer_table::{MAX_PEERS, Peer, PeerKey, PeerTable, valid_source};
 
 pub const MAX_PAGE_ROWS: usize = 32;
 
@@ -19,20 +19,8 @@ pub enum SnapshotError {
     Incomplete,
 }
 
-fn valid_name(name: &[u8]) -> bool {
-    !name.is_empty()
-        && name.len() <= MAX_NAME_BYTES
-        && name
-            .iter()
-            .all(|byte| !byte.is_ascii_control() && *byte != b':')
-}
-
 fn valid_row(row: &SnapshotRow) -> bool {
-    let ip = row.key.endpoint.ip();
-    row.key.endpoint.port() != 0
-        && !ip.is_unspecified()
-        && !ip.is_multicast()
-        && !ip.is_broadcast()
+    valid_source(row.key.endpoint)
         && valid_name(&row.key.sender_name)
         && valid_name(&row.key.sender_host)
         && row.peer.options & 0xff == 0
@@ -260,6 +248,7 @@ impl SnapshotCollector {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ipmsg_discovery::MAX_NAME_BYTES;
     use crate::peer_table::{PeerPolicy, PeerState};
     use std::net::{Ipv4Addr, SocketAddrV4};
     use std::time::Duration;
@@ -320,10 +309,7 @@ mod tests {
                 .collect();
             assert_eq!(ends, (1..=count).collect::<Vec<_>>());
             assert_eq!(snapshot.page(1), Err(SnapshotError::InvalidPage));
-            assert_eq!(
-                snapshot.page(usize::MAX),
-                Err(SnapshotError::InvalidPage)
-            );
+            assert_eq!(snapshot.page(usize::MAX), Err(SnapshotError::InvalidPage));
         }
     }
 
@@ -335,17 +321,15 @@ mod tests {
         let first_page = first.page(0).unwrap();
         let endpoint = first.rows()[32].key.endpoint;
         table
-            .observe(
-                Duration::from_secs(1),
-                1,
-                endpoint,
-                b"1:2:user:host:2:",
-            )
+            .observe(Duration::from_secs(1), 1, endpoint, b"1:2:user:host:2:")
             .unwrap();
         let second = sequence.capture(&table).unwrap();
         assert_ne!(first.id(), second.id());
         assert_eq!(first.page(0).unwrap(), first_page);
-        assert_eq!(first.page(32).unwrap().rows()[0].peer.state, PeerState::Online);
+        assert_eq!(
+            first.page(32).unwrap().rows()[0].peer.state,
+            PeerState::Online
+        );
         assert_eq!(
             second.page(32).unwrap().rows()[0].peer.state,
             PeerState::Offline
@@ -371,10 +355,7 @@ mod tests {
         ] {
             let mut collector = SnapshotCollector::default();
             collector.push(first.page(0).unwrap()).unwrap();
-            assert_eq!(
-                collector.push(wrong),
-                Err(SnapshotError::InconsistentPage)
-            );
+            assert_eq!(collector.push(wrong), Err(SnapshotError::InconsistentPage));
             assert_eq!(
                 collector.push(first.page(32).unwrap()),
                 Err(SnapshotError::InconsistentPage)
@@ -385,10 +366,7 @@ mod tests {
         collector.push(first.page(0).unwrap()).unwrap();
         let overlap =
             SnapshotPage::new(first.id(), first.total(), 32, first.rows()[..32].to_vec()).unwrap();
-        assert_eq!(
-            collector.push(overlap),
-            Err(SnapshotError::InconsistentPage)
-        );
+        assert_eq!(collector.push(overlap), Err(SnapshotError::InconsistentPage));
         let empty = sequence.capture(&table(0)).unwrap();
         let mut collector = SnapshotCollector::default();
         collector.push(empty.page(0).unwrap()).unwrap();
@@ -429,10 +407,7 @@ mod tests {
             );
         }
         let mut sequence = SnapshotSequence { last_id: u64::MAX };
-        assert_eq!(
-            sequence.capture(&table(1)),
-            Err(SnapshotError::IdExhausted)
-        );
+        assert_eq!(sequence.capture(&table(1)), Err(SnapshotError::IdExhausted));
     }
 
     #[test]
