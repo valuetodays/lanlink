@@ -138,7 +138,16 @@ fn pause(deadline: Instant) {
 }
 
 fn connect_endpoint(directory: &Path, uid: u32, deadline: Instant) -> io::Result<UnixStream> {
-    let path = directory.join("v1.sock");
+    connect_named_endpoint(directory, uid, "v1", deadline)
+}
+
+fn connect_named_endpoint(
+    directory: &Path,
+    uid: u32,
+    namespace: &str,
+    deadline: Instant,
+) -> io::Result<UnixStream> {
+    let path = directory.join(format!("{namespace}.sock"));
     loop {
         if Instant::now() >= deadline {
             return Err(io::ErrorKind::TimedOut.into());
@@ -176,6 +185,13 @@ pub(crate) fn subscription_connect(deadline: Instant) -> Result<Connection, Erro
     let uid = effective_uid();
     let directory = runtime_path(uid).map_err(connect_error)?;
     connect_endpoint(&directory, uid, deadline).map_err(connect_error)
+}
+
+#[cfg(feature = "native-test-fixture")]
+pub(crate) fn fixture_connect(namespace: &str, deadline: Instant) -> Result<Connection, ErrorCode> {
+    let uid = effective_uid();
+    let directory = runtime_path(uid).map_err(connect_error)?;
+    connect_named_endpoint(&directory, uid, namespace, deadline).map_err(connect_error)
 }
 
 pub(crate) fn subscription_transfer(

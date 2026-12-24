@@ -9,6 +9,11 @@ use std::{io, time::Instant};
 pub mod linux;
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 pub mod subscription;
+#[cfg(all(
+    feature = "native-test-fixture",
+    any(target_os = "linux", target_os = "windows")
+))]
+pub mod test_fixture;
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 pub mod users;
 #[cfg(target_os = "windows")]

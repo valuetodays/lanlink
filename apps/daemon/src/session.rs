@@ -70,6 +70,16 @@ pub struct UsersOwner {
 }
 
 impl UsersOwner {
+    #[cfg(test)]
+    pub fn install_fixture(&mut self, table: PeerTable) {
+        self.table = Some(table);
+    }
+
+    #[cfg(test)]
+    pub fn fixture_active(&self) -> bool {
+        self.active.strong_count() != 0
+    }
+
     fn begin(
         &mut self,
         request_id: String,
