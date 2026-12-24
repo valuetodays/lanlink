@@ -594,7 +594,7 @@ B 拆为 B1 纯核心（本增量）及 B2 IPC/CLI 快照传输与所有者接�
 
 **B1 最终验收**：PR #61 squash main `eafbc9591aa2861003a201e40863fcaf6aa794f0`；精确 PR head `ed2e984b09ca38765dcfeede4b41f29f0a017e6e`，[PR CI #207](https://github.com/valuetodays/lanlink/actions/runs/51521484773) 及 [main CI #208](https://github.com/valuetodays/lanlink/actions/runs/51521966339) 均 Windows/Linux success，查验两平台日志均七个 snapshot 测试通过、下载 Release 的 disabled users 真实进程回归通过。首次 #206 格式门禁失败，修正后重新执行，未跳过。详见[最终记录](https://github.com/valuetodays/lanlink/pull/61#issuecomment-8022701391)。仅证明 B1，不证明 live IPC 或真实 LAN。
 
-### 9.4 P02.05B2a 分页 wire codec 与显式结束帧（实现待 CI）
+### 9.4 P02.05B2a 分页 wire codec 与显式结束帧（双平台 CI 通过）
 
 将 B2 划分为 B2a 纯 IPC codec/完整性校验、B2b 实际 session/client/CLI 接入；B2a 不改变 disabled 用户查询的实际行为，不启用发现、不开 socket，不增加依赖。
 
@@ -602,3 +602,14 @@ B 拆为 B1 纯核心（本增量）及 B2 IPC/CLI 快照传输与所有者接�
 - 最后另发 success result 对象 discovery="enabled"、stage="complete"、snapshot_id、total。仅最后一页并不代表完成，结束帧必须与完整 collector 的 ID 和 total 一致；拒绝缺页、重复、混合代、逆序、畸形对象、未知字段、非规范 hex、错误来源和超界。旧 disabled 与结构化 error 完全沿用 §9.2；中途 error 丢弃已接收页面，不输出部分结果。解析错误为终止状态，不能继续拼接。
 - B2b 同一经本机权限门禁的连接仅允许一个 users 请求，终止后关闭，不支持持久 cursor、跨连接恢复或重启后复用。拟全 daemon 仅一个 active snapshot stream（同一刻至多一份不可变快照、逐页生成，不预先排队所有 frame），并明确一次查询绝对时间预算、每帧剩余预算及取消/断连释放；预算待 B2b 依据实际 transport 调度与 worst-case CI 确定，不修改现有生命周期 IPC 超时。客户端仅保留一个 collector，发送端不可长期阻塞 Daemon owner；实际并发限制、Windows pipe 正常结束和资源回收是 B2b 门禁，不是 B2a 已验证能力。
 - 本增量测试：最大名称/数字/页及 request_id 序列化确实满足 65536-byte 上限；空/多页必须显式结束；混合/缺失/重复/错误结束、严格行和 envelope、旧 disabled/error 与中途 failure。现有双平台 Release disabled users 实际进程回归继续执行；尚未接入 live users IPC、未验证真实跨机器设备列表。
+
+**B2a 最终验收**：PR #62 squash main `2328c9812caf5a212103fa710942723314508e34`；精确 PR head `085be27cb64d7077f2cf9c7d132d40bbd3bf0e0e`，[PR CI #211](https://github.com/valuetodays/lanlink/actions/runs/51523289023) Windows/Linux success（jobs 159231943037/159231943524），两个日志五项 codec 测试及下载 Release disabled users 回归通过；[main CI #212](https://github.com/valuetodays/lanlink/actions/runs/51523809908) 双平台 success（jobs 159233598197/159233598585），main HEAD 与 run 已核验。#209 rustfmt、#210 strict Clippy 失败，修正后完整重跑，无豁免。[最终 PR 记录](https://github.com/valuetodays/lanlink/pull/62#issuecomment-8023005302)。无实际 live IPC。
+
+### 9.5 P02.05B2b1 正式查询客户端与 CLI 完整快照输出（实现待 CI）
+
+B2b 分为 b1 接收/呈现、b2 daemon owner/session 逐页发送及原生 IPC 验证；本次只改变客户端与呈现层，Daemon 仍回 disabled，不能从非产品 fixture 假造实际发现状态。
+
+- 使用原已认证本机 native connection，一次发送 users，逐帧解码到 UsersReader，只有匹配完整结束帧才返回 QueryResult::Snapshot；disabled 与 error 保持现有契约。IO 截断、超时、解析错误、中途结构化失败丢弃 collector，CLI 不写部分成功 stdout。完成/失败后 connection 随所有权释放，不追加请求、重连或自动启动。
+- 原 Daemon poll loop Linux 50ms、Windows 10ms，最多 128 页仅每页一轮在 Linux 就需约 6.4s，现有 5s 一次交换不能直接套用。候选查询连接 3s、exchange 20s 绝对截止（总计最多 23s），请求写与首次响应共享原 5s，后续每帧 min(5s, 总剩余)，收到数据不延长总截止；解码后再次检查帧 deadline。止于完成 marker 不读 EOF（避免 Windows drain 与 client 等待互锁）。此值待 b2 实际 worst-case native IPC 验证，不是已测传输耗时；不修改 status/stop 或 subscription 时限，不延长 disabled 首帧期限。
+- CLI enabled JSON 单对象：ok, discovery="enabled", snapshot_id, total, peers；行字段与 §9.4 wire row 相同，省略 stage/offset，原始 name/host 只输出规范 lowercase hex。文本使用固定状态、scope/endpoint 和安全可逆 byte escape，标明 observations 非认证身份。空 enabled 与 disabled 不混同。无原始名字、地址或正文写入默认日志；只有 stdout 可呈现结果。JSON 每行只使用规范 IPv4、数字、固定 enum 与 hex，不插入任意原始字符串；收集完成后逐行序列化，不额外复制整份快照。输出 IO 故障仍按原 CLI 规则失败。
+- client 单测覆盖片段化、空/33/4096 行完整与缺失结束、原始顺序、中途 error 及已过期 deadline；CLI 测试 disabled/not-running、空 enabled、非 UTF8/引号/反斜杠/双向控制字节展示及精确 JSON。现有 Release 实际进程 disabled 回归仍全量执行。最大快照仅内存传输单测，不证明 native socket/pipe 时延或 active-stream 资源回收；b2 负责这两项，仍不启用网络。
