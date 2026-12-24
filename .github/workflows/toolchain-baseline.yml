@@ -165,15 +165,6 @@ jobs:
             sha256sum --check SHA256SUMS
             cat BUILD-MANIFEST.txt SHA256SUMS
           )
-      - name: P02.04 isolated Linux discovery
-        if: runner.os == 'Linux'
-        timeout-minutes: 2
-        shell: bash
-        run: |
-          set -euo pipefail
-          cargo build -p lanlink-network --example isolated_discovery --locked
-          python tools/p02-04/verify-linux-isolation.py target/debug/examples/isolated_discovery
-
       - name: P02.04 private Windows lab fixture unit tests
         shell: bash
         run: python -m unittest discover -s tools/p02-04 -p 'test_windows_isolation.py' -v
@@ -263,6 +254,15 @@ jobs:
           grep -Fx "git_commit=$GITHUB_SHA" verified-build-info.txt
           grep -Fx "target=$TARGET" verified-build-info.txt
           grep -Fx "profile=release" verified-build-info.txt
+
+      - name: P02.06A isolated Linux discovery with downloaded Release
+        if: runner.os == 'Linux'
+        timeout-minutes: 2
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build -p lanlink-network --example isolated_discovery --locked
+          python tools/p02-04/verify-linux-isolation.py target/debug/examples/isolated_discovery --release-dir ci-download/release
 
       - name: Verify P00.07 Linux acceptance script
         if: runner.os == 'Linux'
