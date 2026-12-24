@@ -1,5 +1,5 @@
 use crate::STOP;
-use crate::session::{Progress, Session, Transport};
+use crate::session::{Progress, Session, Transport, UsersOwner};
 use lanlink_core::subscriptions::Hub;
 use lanlink_ipc::windows::PipeServer;
 use std::io;
@@ -57,6 +57,7 @@ pub struct Instance {
     // A connected slot owns its pending operations and session.
     slots: Vec<Option<Slot>>,
     hub: Hub,
+    users: UsersOwner,
     fixture_tick: Option<Instant>,
 }
 
@@ -71,6 +72,7 @@ impl Instance {
         Ok(Self {
             slots,
             hub: Hub::default(),
+            users: UsersOwner::default(),
             fixture_tick: (std::env::var_os("LANLINK_TEST_FIXTURE_EVENTS").as_deref()
                 == Some(std::ffi::OsStr::new("1")))
             .then(Instant::now),
@@ -101,7 +103,7 @@ impl Instance {
                         Slot::Accept(pipe)
                     }
                 }
-                Slot::Connected(mut session) => match session.poll(&mut self.hub) {
+                Slot::Connected(mut session) => match session.poll(&mut self.hub, &mut self.users) {
                     Ok(Progress::Pending) => Slot::Connected(session),
                     Ok(Progress::Stop) => {
                         STOP.store(true, Ordering::Relaxed);
