@@ -265,7 +265,7 @@ mod tests {
     }
 
     #[test]
-    fn empty_disabled_observation_is_not_a_missing_page() {
+    fn empty_snapshot_is_not_a_missing_page() {
         let snapshot = SnapshotSequence::default().capture(&table(0)).unwrap();
         let page = snapshot.page(0).unwrap();
         assert_eq!(page.total(), 0);
@@ -367,7 +367,10 @@ mod tests {
         collector.push(first.page(0).unwrap()).unwrap();
         let overlap =
             SnapshotPage::new(first.id(), first.total(), 32, first.rows()[..32].to_vec()).unwrap();
-        assert_eq!(collector.push(overlap), Err(SnapshotError::InconsistentPage));
+        assert_eq!(
+            collector.push(overlap),
+            Err(SnapshotError::InconsistentPage)
+        );
         let empty = sequence.capture(&table(0)).unwrap();
         let mut collector = SnapshotCollector::default();
         collector.push(empty.page(0).unwrap()).unwrap();
