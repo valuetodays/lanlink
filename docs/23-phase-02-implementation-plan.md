@@ -666,8 +666,19 @@ C 拆为 C1 严格 wire schema 与 transport-neutral Hub、C2 正式 client/CLI 
 
 **C3a 最终验收**：[PR #69](https://github.com/valuetodays/lanlink/pull/69) squash main `46d4b6b525601a1a1355526c9c502c56978e8f8c`；精确 head `cb3eedb8facc95b5a21e7b174583710d484f644b`，[PR CI #228](https://github.com/valuetodays/lanlink/actions/runs/51555195170) 与 [main CI #229](https://github.com/valuetodays/lanlink/actions/runs/51555795732) Windows/Linux success。main jobs 159338617324 / 159338617664 实际日志原生 peer 六变化、快照一致性、确定性 batch overflow、重新查询/订阅及 stop PASS（整场景 Ubuntu 2.319076053s / Windows 678.1937ms，非单事件延迟），4096 快照、原 CLI/disabled users 回归通过。#227 两处 rustfmt 换行修复后完整重跑；[PR 验收记录](https://github.com/valuetodays/lanlink/pull/69#issuecomment-8028189687)。
 
-### 9.11 P02.05C3b 原生慢读隔离、容量回收与重订阅（实现待 CI）
+### 9.11 P02.05C3b 原生慢读隔离、容量回收与重订阅（双平台 CI 通过）
 
 - 在 C3a 独立 cfg(test) test-peers namespace、同一 owner PeerTable、Hub 与实际 native Session 上增加独立 Release 压力测试，不修改任何生产队列、超时或网络开关。16 批各 32 个最大名称/主机 255 字节的实际 table discovered 变化（总 512，合成时间 0，避免时钟老化干扰）。每批快客户端经正式 typed client 完整校验连续 event_id、key 与原字节才发下一批；慢客户端握手后持有句柄不读取事件；每四批 status，中途及最终一致性快照。单批小于 64-frame 队列，区分 C3a 的确定性瞬时溢出与真实 OS 背压。
 - 慢连接保持未读句柄时，必须能够补入 30 个新订阅与原快客户端合计 31，32nd 返回 RESOURCE_LIMIT；status 仍可用，证明服务端已自动回收慢订阅占用。随后读旧句柄，只接受连续严格前缀及明确 SUBSCRIPTION_OVERFLOW 或 DISCONNECTED 终止；不接受缺口、静默续传或 TIMEOUT。OS 可能保留未读缓冲或丢弃，明确记录实际终止、前缀数及耗时，不断言跨平台缓冲语义相同或把断连归因于单一内部错误。
 - 释放新增订阅后新建 recovered，快订阅与 recovered 收同一新增 event_id，无历史，完整快照 513 行，stop 和 EOF 正常。保留原有 C3a、4096 快照及下载正式 Release CLI 回归。此为指定负载实际 CI 隔离及容量验证，非任意 OS 负载下性能 SLA、不证明真实 LAN。无新增依赖；本地无 Rust 工具链，精确 PR 和独立 main CI 前不标 verified。
+
+
+**C3b 最终验收**：[PR #70](https://github.com/valuetodays/lanlink/pull/70) squash main `4564f09ec920a98f44d1ad03584a586a45c6cd38`；[PR CI #230](https://github.com/valuetodays/lanlink/actions/runs/51556823749) 与 [main CI #231](https://github.com/valuetodays/lanlink/actions/runs/51557421496) 双平台 success。main jobs 159343985003 / 159343985400 实际日志均完成快读 512 最大名称事件、status 与快照、慢读句柄保持期间回收至 31 个订阅容量、重订阅及 stop。Windows 旧连接 DISCONNECTED 前缀 0/512，整场景 7.2114327s；Ubuntu DISCONNECTED 前缀 93/512，整场景 30.8994261s；C3a、4096 快照及下载正式 Release CLI disabled 回归通过。[PR 验收记录](https://github.com/valuetodays/lanlink/pull/70#issuecomment-8028441701)。仅证明指定 CI 负载，不改变实际 LAN 验收边界。
+
+### 9.12 P02.05D1 权威设备表只读借用与快照授权失效隔离（实现待 CI）
+
+- D 分阶段：D1 调整快照所有权边界；D2 接入单一授权 DiscoverySession 的 owner poll、按序发布、退出与失效生命周期（包括订阅连续性终止）；D3 具体 opt-in 启用配置和隐私边界评审后，才连接实际受控 UDP、端口占用/取消/拓扑变化负例。各增量独立 CI，不提前打开正式网络。
+- P02.05B2b2a 的 UsersOwner 原预留 Option<PeerTable>；现有 network DiscoverySession 已持有 scheduler 唯一权威表，并提供 peers() -> Option<&PeerTable>。D1 移除 UsersOwner 的表所有权，仅保留实例级 SnapshotSequence 与 Weak lease；每次 Session::poll 按需借用调用方提供的 Option<&PeerTable>。None 仍为 disabled，Some(empty) 为真正空快照。只在 capture 时生成既有有界不可变快照；无重复可变设备表、无 clone table、无共享缓存。
+- 两平台 Instance 的合成表迁到 cfg(test) PeerFixture；既有私有测试入口、同表 changes 顺序发布与 native IPC 验收路径不变。正式构建固定传 None，未加入任何配置、网络依赖、UDP 或身份数据。未来 D2 在同一 owner tick 先更新/发布真实 session changes，再将其 peers() 借给各 IPC session；不得将合成 fixture 当生产授权。
+- 若既有未完成快照的 source 在后续 poll 消失，关闭该连接且不再发送完成帧；移除 session 立即回收 snapshot/lease。完成帧已全部交给 transport 时保留既有 bounded pipe drain。普通表变化（包括清空）仍保持冻结快照语义。D2 必须保证失效 tick 可观察、旧 peer 事件订阅终止且无无缝跨授权周期续传；本轮不实现授权会话生命周期。
+- 新增确定性测试：已发送空快照 page、尚未 complete 时 source 消失，返回 Close，客户端只有 Pending，lease 释放；后续 disabled 及恢复后新 ID 验证。原有最大 4096、slow/busy、deadline、drain、native snapshot/peer event 及 Release 回归继续运行。无新依赖；本地无 Rust 工具链，精确 PR 与独立 main CI 通过前不标 verified。

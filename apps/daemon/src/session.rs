@@ -60,40 +60,15 @@ pub struct Session<T> {
     users: Option<SnapshotStream>,
 }
 
-/// One instance-wide owner. Discovery stays disabled until a future authorized
-/// discovery session owns the table. No IPC request can enable it.
+/// Instance-wide snapshot sequence and lease, not a mutable peer table.
+/// The caller borrows the authoritative discovery table for each poll.
 #[derive(Default)]
 pub struct UsersOwner {
-    table: Option<PeerTable>,
     sequence: SnapshotSequence,
     active: Weak<()>,
 }
 
 impl UsersOwner {
-    #[cfg(test)]
-    pub fn install_fixture(&mut self, table: PeerTable) {
-        self.table = Some(table);
-    }
-
-    /// The fixture applies changes to the same owner table used for users.
-    /// Publish in table-returned order before the next native session poll.
-    #[cfg(test)]
-    pub fn apply_peer_fixture(
-        &mut self,
-        hub: &mut Hub,
-        apply: impl FnOnce(&mut PeerTable) -> Vec<lanlink_core::peer_table::PeerChange>,
-    ) -> io::Result<()> {
-        let table = self
-            .table
-            .as_mut()
-            .ok_or_else(|| io::Error::other("missing peer fixture table"))?;
-        for change in apply(table) {
-            hub.publish_peer(&change)
-                .map_err(|_| io::Error::other("peer fixture event failed"))?;
-        }
-        Ok(())
-    }
-
     #[cfg(test)]
     pub fn fixture_active(&self) -> bool {
         self.active.strong_count() != 0
@@ -103,8 +78,9 @@ impl UsersOwner {
         &mut self,
         request_id: String,
         frame_deadline: Instant,
+        peers: Option<&PeerTable>,
     ) -> Result<Option<SnapshotStream>, ErrorCode> {
-        let Some(table) = &self.table else {
+        let Some(table) = peers else {
             return Ok(None);
         };
         if self.active.strong_count() != 0 {
@@ -123,6 +99,42 @@ impl UsersOwner {
             deadline: frame_deadline + (lanlink_ipc::users::QUERY_BUDGET - ipc::FRAME_BUDGET),
             _lease: lease,
         }))
+    }
+}
+
+/// Synthetic authoritative source, compiled only in test harnesses.
+#[cfg(test)]
+#[derive(Default)]
+pub struct PeerFixture {
+    table: Option<PeerTable>,
+}
+
+#[cfg(test)]
+impl PeerFixture {
+    pub fn install(&mut self, table: PeerTable) {
+        self.table = Some(table);
+    }
+
+    /// The fixture applies changes to the same authoritative table borrowed for users.
+    /// Publish in table-returned order before the next native session poll.
+    pub fn apply(
+        &mut self,
+        hub: &mut Hub,
+        apply: impl FnOnce(&mut PeerTable) -> Vec<lanlink_core::peer_table::PeerChange>,
+    ) -> io::Result<()> {
+        let table = self
+            .table
+            .as_mut()
+            .ok_or_else(|| io::Error::other("missing peer fixture table"))?;
+        for change in apply(table) {
+            hub.publish_peer(&change)
+                .map_err(|_| io::Error::other("peer fixture event failed"))?;
+        }
+        Ok(())
+    }
+
+    pub fn peers(&self) -> Option<&PeerTable> {
+        self.table.as_ref()
     }
 }
 
@@ -194,6 +206,7 @@ impl<T: Transport> Session<T> {
         deadline: Instant,
         hub: &mut Hub,
         users: &mut UsersOwner,
+        peers: Option<&PeerTable>,
     ) -> io::Result<()> {
         if request.method == "subscribe" {
             let (outcome, after) = match hub.subscribe() {
@@ -206,7 +219,7 @@ impl<T: Transport> Session<T> {
             };
             self.phase = output(encode_ack(&request.request_id, outcome)?, deadline, after);
         } else if request.method == "users" {
-            match users.begin(request.request_id.clone(), deadline) {
+            match users.begin(request.request_id.clone(), deadline, peers) {
                 Ok(Some(mut stream)) => {
                     self.phase = stream.next(deadline)?;
                     self.users = Some(stream);
@@ -242,7 +255,17 @@ impl<T: Transport> Session<T> {
         Ok(())
     }
 
-    pub fn poll(&mut self, hub: &mut Hub, users: &mut UsersOwner) -> io::Result<Progress> {
+    pub fn poll(
+        &mut self,
+        hub: &mut Hub,
+        users: &mut UsersOwner,
+        peers: Option<&PeerTable>,
+    ) -> io::Result<Progress> {
+        // Revocation invalidates an unfinished snapshot. A completed reply
+        // already handed to the transport may still be draining.
+        if self.users.is_some() && peers.is_none() && !matches!(self.phase, Phase::Drain { .. }) {
+            return Ok(Progress::Close);
+        }
         // Streaming sessions are receive-only after their one request. EOF (including
         // half-close), extra bytes and I/O failure terminate only this client.
         if (self.subscription.is_some() || self.users.is_some())
@@ -290,7 +313,7 @@ impl<T: Transport> Session<T> {
                     } else {
                         let request = ipc::decode_request(bytes)?;
                         let deadline = *deadline;
-                        self.handle_request(request, deadline, hub, users)?;
+                        self.handle_request(request, deadline, hub, users, peers)?;
                     }
                 }
                 Phase::Write {
@@ -430,7 +453,7 @@ mod tests {
         }
     }
 
-    fn owner(total: usize) -> UsersOwner {
+    fn table(total: usize) -> PeerTable {
         let mut table = PeerTable::new(PeerPolicy {
             capacity: MAX_PEERS,
             ..PeerPolicy::default()
@@ -449,19 +472,17 @@ mod tests {
                 )
                 .unwrap();
         }
-        UsersOwner {
-            table: Some(table),
-            ..UsersOwner::default()
-        }
+        table
     }
 
     fn finish<const DRAIN: bool>(
         session: &mut Session<Fake<DRAIN>>,
         hub: &mut Hub,
         owner: &mut UsersOwner,
+        peers: Option<&PeerTable>,
     ) {
         for _ in 0..4096 {
-            match session.poll(hub, owner).unwrap() {
+            match session.poll(hub, owner, peers).unwrap() {
                 Progress::Close => return,
                 Progress::Pending => {
                     if DRAIN && matches!(session.phase, Phase::Drain { .. }) {
@@ -488,15 +509,16 @@ mod tests {
     #[test]
     fn maximum_snapshot_frozen_across_ticks_and_empty_is_distinct() {
         for count in [0, MAX_PEERS] {
-            let mut owner = owner(count);
+            let mut table = table(count);
+            let mut owner = UsersOwner::default();
             let mut hub = Hub::default();
             let mut session = Session::new(Fake::<false>::request("users"));
             assert!(matches!(
-                session.poll(&mut hub, &mut owner).unwrap(),
+                session.poll(&mut hub, &mut owner, Some(&table)).unwrap(),
                 Progress::Pending
             ));
-            owner.table.as_mut().unwrap().forget_all();
-            finish(&mut session, &mut hub, &mut owner);
+            table.forget_all();
+            finish(&mut session, &mut hub, &mut owner, Some(&table));
             let stream = session.unsubscribe(&mut hub);
             let UsersRead::Snapshot(snapshot) = read_all(&stream.output) else {
                 panic!("expected complete snapshot");
@@ -512,37 +534,38 @@ mod tests {
 
     #[test]
     fn busy_snapshot_does_not_block_status_and_drop_releases_lease() {
-        let mut owner = owner(33);
+        let table = table(33);
+        let mut owner = UsersOwner::default();
         let mut hub = Hub::default();
         let mut first = Session::new(Fake::<false>::request("users"));
         first.stream.blocked = true;
         assert!(matches!(
-            first.poll(&mut hub, &mut owner).unwrap(),
+            first.poll(&mut hub, &mut owner, Some(&table)).unwrap(),
             Progress::Pending
         ));
         assert_eq!(owner.active.strong_count(), 1);
         let mut second = Session::new(Fake::<false>::request("users"));
-        finish(&mut second, &mut hub, &mut owner);
+        finish(&mut second, &mut hub, &mut owner, Some(&table));
         assert_eq!(
             read_all(&second.stream.output),
             UsersRead::Failure(ErrorCode::ResourceLimit)
         );
 
         let mut status = Session::new(Fake::<false>::request("status"));
-        finish(&mut status, &mut hub, &mut owner);
+        finish(&mut status, &mut hub, &mut owner, Some(&table));
         assert_eq!(
             ipc::decode_response(&status.stream.output[4..], "r").unwrap(),
             Outcome::Success(State::Running)
         );
         first.stream.closed = true;
         assert!(matches!(
-            first.poll(&mut hub, &mut owner).unwrap(),
+            first.poll(&mut hub, &mut owner, Some(&table)).unwrap(),
             Progress::Close
         ));
         drop(first.unsubscribe(&mut hub));
         assert_eq!(owner.active.strong_count(), 0);
         let mut next = Session::new(Fake::<false>::request("users"));
-        finish(&mut next, &mut hub, &mut owner);
+        finish(&mut next, &mut hub, &mut owner, Some(&table));
         let UsersRead::Snapshot(snapshot) = read_all(&next.stream.output) else {
             panic!("expected recovered snapshot");
         };
@@ -552,12 +575,13 @@ mod tests {
     #[test]
     fn absolute_deadline_and_unexpected_input_close_snapshot() {
         for extra_input in [false, true] {
-            let mut owner = owner(33);
+            let table = table(33);
+            let mut owner = UsersOwner::default();
             let mut hub = Hub::default();
             let mut session = Session::new(Fake::<false>::request("users"));
             session.stream.blocked = true;
             assert!(matches!(
-                session.poll(&mut hub, &mut owner).unwrap(),
+                session.poll(&mut hub, &mut owner, Some(&table)).unwrap(),
                 Progress::Pending
             ));
             if extra_input {
@@ -570,23 +594,24 @@ mod tests {
                 *deadline = Instant::now();
             }
             assert!(matches!(
-                session.poll(&mut hub, &mut owner).unwrap(),
+                session.poll(&mut hub, &mut owner, Some(&table)).unwrap(),
                 Progress::Close
             ));
             drop(session.unsubscribe(&mut hub));
             assert_eq!(owner.active.strong_count(), 0);
         }
-        let mut owner = owner(0);
+        let table = table(0);
+        let mut owner = UsersOwner::default();
         let mut hub = Hub::default();
         let mut session = Session::new(Fake::<false>::request("users"));
         assert!(matches!(
-            session.poll(&mut hub, &mut owner).unwrap(),
+            session.poll(&mut hub, &mut owner, Some(&table)).unwrap(),
             Progress::Pending
         ));
         assert!(matches!(session.phase, Phase::UsersNext));
         session.users.as_mut().unwrap().deadline = Instant::now();
         assert!(matches!(
-            session.poll(&mut hub, &mut owner).unwrap(),
+            session.poll(&mut hub, &mut owner, Some(&table)).unwrap(),
             Progress::Close
         ));
         assert_eq!(read_all(&session.stream.output), UsersRead::Pending);
@@ -595,11 +620,45 @@ mod tests {
     }
 
     #[test]
+    fn revoked_source_closes_partial_snapshot_and_releases_lease() {
+        let table = table(0);
+        let mut owner = UsersOwner::default();
+        let mut hub = Hub::default();
+        let mut session = Session::new(Fake::<false>::request("users"));
+        assert!(matches!(
+            session.poll(&mut hub, &mut owner, Some(&table)).unwrap(),
+            Progress::Pending
+        ));
+        assert!(matches!(session.phase, Phase::UsersNext));
+        assert_eq!(owner.active.strong_count(), 1);
+        assert!(matches!(
+            session.poll(&mut hub, &mut owner, None).unwrap(),
+            Progress::Close
+        ));
+        let stream = session.unsubscribe(&mut hub);
+        assert!(!stream.output.is_empty());
+        assert_eq!(read_all(&stream.output), UsersRead::Pending);
+        assert_eq!(owner.active.strong_count(), 0);
+
+        let mut disabled = Session::new(Fake::<false>::request("users"));
+        finish(&mut disabled, &mut hub, &mut owner, None);
+        assert_eq!(read_all(&disabled.stream.output), UsersRead::Disabled);
+
+        let mut recovered = Session::new(Fake::<false>::request("users"));
+        finish(&mut recovered, &mut hub, &mut owner, Some(&table));
+        let UsersRead::Snapshot(snapshot) = read_all(&recovered.stream.output) else {
+            panic!("expected recovered snapshot");
+        };
+        assert_eq!(snapshot.id(), 2);
+    }
+
+    #[test]
     fn drain_retains_lease_until_close_and_disabled_preserves_reply() {
-        let mut owner = owner(0);
+        let table = table(0);
+        let mut owner = UsersOwner::default();
         let mut hub = Hub::default();
         let mut session = Session::new(Fake::<true>::request("users"));
-        finish(&mut session, &mut hub, &mut owner);
+        finish(&mut session, &mut hub, &mut owner, Some(&table));
         assert!(matches!(session.phase, Phase::Drain { .. }));
         assert_eq!(owner.active.strong_count(), 1);
         assert!(matches!(
@@ -608,14 +667,14 @@ mod tests {
         ));
         session.stream.closed = true;
         assert!(matches!(
-            session.poll(&mut hub, &mut owner).unwrap(),
+            session.poll(&mut hub, &mut owner, Some(&table)).unwrap(),
             Progress::Close
         ));
         drop(session.unsubscribe(&mut hub));
         assert_eq!(owner.active.strong_count(), 0);
         let mut disabled = UsersOwner::default();
         let mut session = Session::new(Fake::<false>::request("users"));
-        finish(&mut session, &mut hub, &mut disabled);
+        finish(&mut session, &mut hub, &mut disabled, None);
         assert_eq!(read_all(&session.stream.output), UsersRead::Disabled);
     }
 }
