@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 mod control;
 mod discovery;
+mod discovery_config;
 mod platform;
 mod session;
 #[cfg(test)]
@@ -40,7 +41,21 @@ fn record(logger: &Logger, name: &'static str, result: u8, elapsed: Duration) ->
     })
 }
 
-fn run_daemon(background: bool) -> io::Result<()> {
+enum RunFailure {
+    Ownership,
+    DiscoveryPort,
+    DiscoveryRejected,
+    Lifecycle,
+}
+
+impl From<io::Error> for RunFailure {
+    fn from(_: io::Error) -> Self {
+        Self::Lifecycle
+    }
+}
+
+fn run_daemon(startup: discovery_config::Startup) -> Result<(), RunFailure> {
+    let background = startup.background;
     let start = Instant::now();
     let logger = Logger::new(LogConfig::from_env()?, Role::Daemon)?;
     platform::prepare(background)?;
@@ -48,18 +63,37 @@ fn run_daemon(background: bool) -> io::Result<()> {
         Ok(guard) => guard,
         Err(error) => {
             record(&logger, "ownership_rejected", 1, start.elapsed())?;
-            return Err(error);
+            return Err(if error.kind() == io::ErrorKind::AddrInUse {
+                RunFailure::Ownership
+            } else {
+                RunFailure::Lifecycle
+            });
         }
     };
+    // Do not bind before the authenticated local owner is acquired. A failed
+    // explicit request never silently falls back to disabled discovery.
+    let source = match startup.discovery {
+        None => None,
+        Some(config) => match config.bind() {
+            Ok(source) => Some(source),
+            Err(error) => {
+                let (failure, event) = if error.kind() == io::ErrorKind::AddrInUse {
+                    (RunFailure::DiscoveryPort, "discovery_port_occupied")
+                } else {
+                    (RunFailure::DiscoveryRejected, "discovery_start_rejected")
+                };
+                record(&logger, event, 1, start.elapsed())?;
+                return Err(failure);
+            }
+        },
+    };
+    let mut discovery = discovery::DiscoveryOwner::<DiscoverySession>::new(source);
     record(&logger, "started", 0, start.elapsed())?;
     if !background {
         let mut stdout = io::stdout().lock();
         writeln!(stdout, "READY")?;
         stdout.flush()?;
     }
-    // D3 will supply an explicitly authorized bound source only after owner
-    // acquisition. Until configuration review, no network is opened.
-    let mut discovery = discovery::DiscoveryOwner::<DiscoverySession>::new(None);
     run_until(&STOP, || {
         if guard.poll_discovery(&mut discovery)? {
             record(&logger, "discovery_revoked", 1, start.elapsed())?;
@@ -70,31 +104,40 @@ fn run_daemon(background: bool) -> io::Result<()> {
         record(&logger, "discovery_exit_failed", 1, start.elapsed())?;
     }
     drop(guard);
-    record(&logger, "stopped", 0, start.elapsed())
+    record(&logger, "stopped", 0, start.elapsed())?;
+    Ok(())
 }
 
 fn main() -> ExitCode {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     if args.len() == 1 && args[0] == "--help" {
-        println!("Usage: lanlink-daemon --foreground | --build-info");
+        println!(
+            "Usage: lanlink-daemon --foreground | --build-info\n\
+             Explicit experimental discovery (foreground only):\n\
+             lanlink-daemon --foreground --discover INDEX IPV4/PREFIX NAME HOST --ack-plaintext\n\
+             NAME and HOST must be nonsecret aliases; discovery is unauthenticated plaintext.\n\
+             Only enable on a network you are authorized to use. Default: disabled."
+        );
         return ExitCode::SUCCESS;
     }
     if args.len() == 1 && args[0] == "--build-info" {
         println!("{}", lanlink_core::build_info_for("lanlink-daemon"));
         return ExitCode::SUCCESS;
     }
-    if args.len() != 1 || (args[0] != "--foreground" && args[0] != "--background") {
-        eprintln!("Error: expected --foreground, --build-info or --help.");
+    let Some(startup) = discovery_config::Startup::parse(&args) else {
+        eprintln!("Error: invalid daemon arguments. See --help.");
         return ExitCode::from(2);
-    }
-    match run_daemon(args[0] == "--background") {
+    };
+    match run_daemon(startup) {
         Ok(()) => ExitCode::SUCCESS,
-        Err(error) => {
-            if error.kind() == io::ErrorKind::AddrInUse {
-                eprintln!("Error: daemon ownership unavailable.");
-            } else {
-                eprintln!("Error: daemon startup or lifecycle failed.");
-            }
+        Err(failure) => {
+            let message = match failure {
+                RunFailure::Ownership => "Error: daemon ownership unavailable.",
+                RunFailure::DiscoveryPort => "Error: discovery UDP port unavailable.",
+                RunFailure::DiscoveryRejected => "Error: discovery startup rejected.",
+                RunFailure::Lifecycle => "Error: daemon startup or lifecycle failed.",
+            };
+            eprintln!("{message}");
             ExitCode::FAILURE
         }
     }

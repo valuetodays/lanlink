@@ -35,6 +35,7 @@ impl Source for DiscoverySession {
 pub struct DiscoveryOwner<S: Source> {
     source: Option<S>,
     start: Instant,
+    started: bool,
 }
 
 impl<S: Source> DiscoveryOwner<S> {
@@ -42,6 +43,7 @@ impl<S: Source> DiscoveryOwner<S> {
         Self {
             source,
             start: Instant::now(),
+            started: false,
         }
     }
 
@@ -59,6 +61,7 @@ impl<S: Source> DiscoveryOwner<S> {
             _ => false,
         };
         if valid {
+            self.started = true;
             return false;
         }
         self.abort();
@@ -74,7 +77,12 @@ impl<S: Source> DiscoveryOwner<S> {
     /// once by the source; there is no publication or further session polling.
     pub fn stop(&mut self) -> io::Result<()> {
         if let Some(mut source) = self.source.take() {
-            source.stop(self.start.elapsed())?;
+            if self.started {
+                source.stop(self.start.elapsed())?;
+            } else {
+                // Cancellation before the first successful poll: no EXIT.
+                source.abort();
+            }
         }
         Ok(())
     }
@@ -159,6 +167,19 @@ mod tests {
         let stops = Rc::clone(&source.stops);
         let aborts = Rc::clone(&source.aborts);
         drop(DiscoveryOwner::new(Some(source)));
+        assert_eq!(stops.get(), 0);
+        assert_eq!(aborts.get(), 1);
+    }
+
+    #[test]
+    fn cancellation_before_first_poll_aborts_without_exit() {
+        let source = fake(false);
+        let stops = Rc::clone(&source.stops);
+        let aborts = Rc::clone(&source.aborts);
+        let mut owner = DiscoveryOwner::new(Some(source));
+        owner.stop().unwrap();
+        owner.stop().unwrap();
+        assert!(owner.peers().is_none());
         assert_eq!(stops.get(), 0);
         assert_eq!(aborts.get(), 1);
     }
