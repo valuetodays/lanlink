@@ -341,7 +341,9 @@ mod tests {
             let event_id = hub.publish_peer(&change).unwrap();
             let payload = hub.pop(fast).unwrap().unwrap();
             assert_eq!(
-                decode_peer_event(&payload, &fast.wire_id()).unwrap().event_id,
+                decode_peer_event(&payload, &fast.wire_id())
+                    .unwrap()
+                    .event_id,
                 event_id
             );
         }
