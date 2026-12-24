@@ -3,7 +3,9 @@ use super::*;
 use lanlink_core::ipc::subscription::{SubscribeOutcome, decode_ack};
 use lanlink_core::ipc::users_snapshot::{UsersFrame, decode_frame};
 use lanlink_core::ipc::{self, ErrorCode, Outcome, State};
-use lanlink_core::peer_table::{ChangeKind, MAX_PEERS, PeerChange, PeerPolicy, PeerState, PeerTable};
+use lanlink_core::peer_table::{
+    ChangeKind, MAX_PEERS, PeerChange, PeerPolicy, PeerState, PeerTable,
+};
 use lanlink_ipc::subscription::{ReceiveError, Subscription, SubscriptionEvent};
 use lanlink_ipc::test_fixture::{Connection, query, subscribe};
 use lanlink_ipc::users::QueryResult;
@@ -327,7 +329,11 @@ fn native_peer_child() {
 fn peer_fixture(namespace: &str) -> (Guard, Receiver<String>) {
     let mut child = Guard(
         Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "snapshot_tests::native_peer_child", "--nocapture"])
+            .args([
+                "--exact",
+                "snapshot_tests::native_peer_child",
+                "--nocapture",
+            ])
             .env("LANLINK_TEST_PEER_NAMESPACE", namespace)
             .env_remove("LANLINK_TEST_FIXTURE_EVENTS")
             .stdin(Stdio::piped())
