@@ -1,9 +1,9 @@
 //! Shared nonblocking connection state; at most one incomplete frame per direction.
 use crate::control;
 use lanlink_core::ipc::subscription::{SubscribeOutcome, encode_ack};
-use lanlink_core::ipc::{self, ErrorCode, Outcome, State};
 use lanlink_core::ipc::users::{UsersOutcome, encode_response as encode_users_response};
 use lanlink_core::ipc::users_snapshot::{encode_complete, encode_page};
+use lanlink_core::ipc::{self, ErrorCode, Outcome, State};
 use lanlink_core::peer_snapshot::{PeerSnapshot, SnapshotSequence};
 use lanlink_core::peer_table::PeerTable;
 use lanlink_core::subscriptions::{Hub, SubscriptionId};
@@ -81,7 +81,10 @@ impl UsersOwner {
         if self.active.strong_count() != 0 {
             return Err(ErrorCode::ResourceLimit);
         }
-        let snapshot = self.sequence.capture(table).map_err(|_| ErrorCode::Internal)?;
+        let snapshot = self
+            .sequence
+            .capture(table)
+            .map_err(|_| ErrorCode::Internal)?;
         let lease = Rc::new(());
         self.active = Rc::downgrade(&lease);
         Ok(Some(SnapshotStream {
@@ -115,11 +118,8 @@ impl SnapshotStream {
             self.next_offset = page.next_offset();
             Ok(output(payload, deadline, After::UsersNext))
         } else {
-            let payload = encode_complete(
-                &self.request_id,
-                self.snapshot.id(),
-                self.snapshot.total(),
-            )?;
+            let payload =
+                encode_complete(&self.request_id, self.snapshot.id(), self.snapshot.total())?;
             Ok(output(payload, deadline, After::Close))
         }
     }
@@ -346,7 +346,6 @@ impl<T: Transport> Session<T> {
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -463,7 +462,10 @@ mod tests {
             let mut owner = owner(count);
             let mut hub = Hub::default();
             let mut session = Session::new(Fake::<false>::request("users"));
-            assert!(matches!(session.poll(&mut hub, &mut owner).unwrap(), Progress::Pending));
+            assert!(matches!(
+                session.poll(&mut hub, &mut owner).unwrap(),
+                Progress::Pending
+            ));
             owner.table.as_mut().unwrap().forget_all();
             finish(&mut session, &mut hub, &mut owner);
             let stream = session.unsubscribe(&mut hub);
@@ -492,7 +494,10 @@ mod tests {
         assert_eq!(owner.active.strong_count(), 1);
         let mut second = Session::new(Fake::<false>::request("users"));
         finish(&mut second, &mut hub, &mut owner);
-        assert_eq!(read_all(&second.stream.output), UsersRead::Failure(ErrorCode::ResourceLimit));
+        assert_eq!(
+            read_all(&second.stream.output),
+            UsersRead::Failure(ErrorCode::ResourceLimit)
+        );
 
         let mut status = Session::new(Fake::<false>::request("status"));
         finish(&mut status, &mut hub, &mut owner);
@@ -522,7 +527,10 @@ mod tests {
             let mut hub = Hub::default();
             let mut session = Session::new(Fake::<false>::request("users"));
             session.stream.blocked = true;
-            assert!(matches!(session.poll(&mut hub, &mut owner).unwrap(), Progress::Pending));
+            assert!(matches!(
+                session.poll(&mut hub, &mut owner).unwrap(),
+                Progress::Pending
+            ));
             if extra_input {
                 session.stream.input.push_back(1);
             } else {
@@ -532,7 +540,10 @@ mod tests {
                 };
                 *deadline = Instant::now();
             }
-            assert!(matches!(session.poll(&mut hub, &mut owner).unwrap(), Progress::Close));
+            assert!(matches!(
+                session.poll(&mut hub, &mut owner).unwrap(),
+                Progress::Close
+            ));
             drop(session.unsubscribe(&mut hub));
             assert_eq!(owner.active.strong_count(), 0);
         }
@@ -562,7 +573,10 @@ mod tests {
         finish(&mut session, &mut hub, &mut owner);
         assert!(matches!(session.phase, Phase::Drain { .. }));
         assert_eq!(owner.active.strong_count(), 1);
-        assert!(matches!(read_all(&session.stream.output), UsersRead::Snapshot(_)));
+        assert!(matches!(
+            read_all(&session.stream.output),
+            UsersRead::Snapshot(_)
+        ));
         session.stream.closed = true;
         assert!(matches!(
             session.poll(&mut hub, &mut owner).unwrap(),
