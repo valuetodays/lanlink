@@ -1,0 +1,92 @@
+name: Windows Ubuntu private UDP experiment
+
+# Independent, exploratory, not a required Toolchain check.
+on:
+  pull_request:
+    paths:
+      - 'tools/p02-04/prepare-ubuntu-guest.sh'
+      - 'tools/p02-04/inspect-ubuntu-media.py'
+      - 'tools/p02-04/probe-hyperv-ubuntu-udp.ps1'
+      - 'tools/p02-04/udp-guest-runtime.py'
+      - 'tools/p02-04/udp-guest-seed.py'
+      - 'tools/p02-04/topology-guest-seed.py'
+      - 'tools/p02-04/private-guest-seed.py'
+      - '.github/workflows/windows-ubuntu-private-udp-experiment.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'tools/p02-04/prepare-ubuntu-guest.sh'
+      - 'tools/p02-04/inspect-ubuntu-media.py'
+      - 'tools/p02-04/probe-hyperv-ubuntu-udp.ps1'
+      - 'tools/p02-04/udp-guest-runtime.py'
+      - 'tools/p02-04/udp-guest-seed.py'
+      - 'tools/p02-04/topology-guest-seed.py'
+      - 'tools/p02-04/private-guest-seed.py'
+      - '.github/workflows/windows-ubuntu-private-udp-experiment.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Install distro-signed image tooling
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-utils genisoimage ubuntu-cloudimage-keyring fdisk e2fsprogs initramfs-tools-core python3-yaml
+      - name: Prepare verified source disk and three role-specific seed images
+        env:
+          LANLINK_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          export PYTHONDONTWRITEBYTECODE=1
+          out="$RUNNER_TEMP/guest-media"
+          bash tools/p02-04/prepare-ubuntu-guest.sh "$out" private-nic
+          (cd "$out" && sha256sum --check SHA256SUMS)
+          /usr/bin/python3 tools/p02-04/topology-guest-seed.py self-test
+          /usr/bin/python3 tools/p02-04/udp-guest-seed.py self-test
+          /usr/bin/python3 tools/p02-04/udp-guest-seed.py build "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" "$out"
+          cd "$out"
+          mv private-guest.vhdx udp-source.vhdx
+          rm private-seed.iso SHA256SUMS
+          sha256sum udp-source.vhdx udp-a.iso udp-b.iso udp-c.iso > SHA256SUMS
+          sha256sum --check SHA256SUMS
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        with:
+          name: ubuntu-private-udp-media-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/guest-media/
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+  boot:
+    needs: prepare
+    name: Hyper-V Ubuntu private UDP isolation (experimental)
+    runs-on: windows-2022
+    timeout-minutes: 9
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+        with:
+          name: ubuntu-private-udp-media-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/guest-media
+      - name: Topology and UDP result guard self-test
+        shell: powershell
+        run: |
+          & .\tools\p02-04\probe-hyperv-ubuntu-udp.ps1 -SelfTest
+          exit $LASTEXITCODE
+      - name: Synchronize three private guests and verify UDP broadcast inventory
+        shell: powershell
+        env:
+          LANLINK_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          & .\tools\p02-04\probe-hyperv-ubuntu-udp.ps1 -HostedExperiment -Media "$env:RUNNER_TEMP\guest-media"
+          exit $LASTEXITCODE

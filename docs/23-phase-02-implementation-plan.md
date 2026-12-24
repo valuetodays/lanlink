@@ -414,3 +414,34 @@ Hyper-V 宿主仅显式授权 hosted Windows CI，先清除默认 NIC，再创�
 | c | 86.968 | 65464 |
 
 三 guest 同时 Running、实际拓扑不变、源盘哈希不变、VM/switch/临时副本清理通过；`private_topology_proven=true`、`udp_test_executed=false`、`windows_guest_os_booted=false`，脚本 125.208s exit=0。时间是从对应 VM Start-VM 返回后至宿主读到 marker 的观察值，不是来宾精确启动/服务时间。第一轮成功不代表稳定性、双 NIC、UDP 隔离、实际 Windows 来宾或真实 LAN 合格。此提交只追加文档，实验实现不变；最终 head 的双端 CI、独立重复实验及 main 结果仍待核查。
+
+**PR #54 最终验收**：已 squash 到 main `62b71db60c84156c11f1d859ff34035a720aaa20`。精确 PR head `4f3422d91713f100c810c5f0cb114c65c8a5fdc4` [CI #187](https://github.com/valuetodays/lanlink/actions/runs/51481157307) 与 [拓扑 #2](https://github.com/valuetodays/lanlink/actions/runs/51481157319) success。合并后 [main CI #188](https://github.com/valuetodays/lanlink/actions/runs/51483768999) Windows/Linux success，[拓扑 #3](https://github.com/valuetodays/lanlink/actions/runs/51483768991) prepare/Hyper-V success。#2 a/b/c marker 65.239/65.292/64.852s，105.624s exit=0；#3 a/b/c 86.686/85.927/85.117s，124.133s exit=0；两轮均实际并发 Running、精确连接关系、无宿主 vNIC、源盘不变及资源清理通过。三次独立启动通过，180s/4MiB 原预算不变；[最终验收](https://github.com/valuetodays/lanlink/pull/54#issuecomment-8016399288)。仅 Ubuntu 三来宾单 NIC 拓扑资格，非 UDP、Windows guest 或真实 LAN 验收。
+
+### 8.23 d2b2b Ubuntu 来宾 UDP 广播与跨交换机隔离（计划，2026-12-24）
+
+假设：保持 §8.22 的三 Ubuntu guest、两独占 Private switch、A/B 同 X，C 独立 Y（同文档保留 IPv4 子网，不配置网关、桥接、NAT 或宿主 vNIC），A/B 能双向收取指定广播，而 X/Y 间广播不交叉。单次零收包不证明隔离，必须确保所有接收端活跃且发送证据与负例观察窗口重叠。此轮不进入 Windows guest 或双 NIC controller，不改变产品代码。
+
+实施拟分三步：
+1. 基于既有签名源盘与角色 seed 新建 UDP 专用 profile；先检查实际 NIC、MAC、IP、carrier、wait-online、无默认路由、无 IP forwarding，再开启 UDP socket；使用 Linux 标准库 SO_BROADCAST、SO_BINDTODEVICE、固定合成 port 2425、子网广播 192.0.2.255，仅包含 run/attempt nonce、role 与序号的有界合成报文，不扫描、不发送任意地址。保留旧拓扑实验的只启动、不发报文语义。
+2. 引入独立宿主同步控制通道（计划 COM2 对应 guest ttyS1；COM1 仍输出白名单 marker）；三个 guest 各绑定 socket 并报告 READY 后，宿主复查实际拓扑才统一发 GO，限制每角色十枚序号广播和有界发送间隔。各 guest 持续接收至宿主观察全部 SENT 后再观察固定静默窗口，统一 STOP。在无可靠同步或任何控制断连时显式失败，不用单纯延长等待替代证据。每角色报告实际发送数、每个来源 role 的独立序号集合数量、拒绝/错误计数，不输出报文或原始串口。要求 A 收到 B、B 收到 A 的完整指定序号集合（同 switch 正例），C 无 A/B 报文，A/B 无 C 报文（跨 switch 负例）；每角色本地接收自发广播作为接收 socket 活跃性辅助证据，C 没有同 switch 独立 peer，不能宣称 C 的真实链路接收已独立正向证明。源地址、角色、nonce、序号均校验；未知/错误/重复独立记录，正式判据在实际测试前冻结。宿主核查真实布局与源盘哈希不变，清理全部 owned resources。单独控制和收包预算，原启动读取预算 180s/4MiB 不调整。
+3. 单元测试覆盖错误 nonce/源角色/序号、丢失与越界、负例交叉报文、缺失 readiness/SENT/STOP 失败；新独立 hosted workflow，原 topology/offline/private NIC 与 Toolchain gate 不绕过。至少两轮独立 prepare + 实际进程/guest 验证与最终 head 双端 CI 后合并，复查 main；若结果失败，优先定位阶段与证据，不放宽超时或减少判据。后续再验证双 NIC 与 Windows guest 产品真实 scoped UDP；本轮仅是 Ubuntu 私有广播资格，不更新 C00/C02/C04 为 verified，不声称真实 LAN 或 Win10 已验证。当前仅计划，尚未实现、未运行。
+
+**实现判据冻结（待 CI）**：新增 `udp-guest-runtime.py`、`udp-guest-seed.py`、`probe-hyperv-ubuntu-udp.ps1` 与独立 workflow `.github/workflows/windows-ubuntu-private-udp-experiment.yml`；旧拓扑功能、代码和工作流未改。复用原签名 VHDX、单 NIC runtime 校验与 role-specific seed；另加 IPv4/IPv6 forwarding=0，精确五件 UDP 介质清单，COM2/ttyS1 raw 控制。报文固定 `LLUDP1 <nonce> <role> <seq>`，UDP 源端口 2425，十个序号 0–9，200ms 间隔，socket 限定 lanlink0，禁止未知目标。宿主 READY 后复查拓扑，每角色发送 GO，再等待全部 SENT（15s），静默观察 2s 后复查拓扑、发送 STOP，10s 内收齐结果；每次控制写入 5s 上限。guest READY 控制 180s，GO 后 30s，收包最多 128 件、单件最多读取 256 字节；宿主每角色启动读取 180s、累计 4MiB 上限不变。任何格式/来源/nonce/序号错误、重复、丢失或越界交叉来源均失败。
+
+| 接收角色 | a 唯一序号数 | b 唯一序号数 | c 唯一序号数 |
+| --- | ---: | ---: | ---: |
+| a | 10（自发） | 10 | 0 |
+| b | 10 | 10（自发） | 0 |
+| c | 0 | 0 | 10（自发） |
+
+每角色必须 tx=10、rejected=0、duplicates=0，guest 与宿主双重判据；日志仅限角色、计数、阶段、耗时，不打印原始报文或串口。C 的同链路独立正向接收仍无证据；自身广播接收只验证 socket 处于活动状态。单测覆盖正例/交叉报文、错误身份/源地址/端口/序号/非规范编码、重复与丢失、乱序或断开控制、宿主结果错误；真实同步与隔离必须经 hosted CI 运行证明。状态 implemented / 待验证，未变更生产模块或能力矩阵。
+
+**首次真实 UDP 资格证据**：[PR #55](https://github.com/valuetodays/lanlink/pull/55) head `f950ab51ab30b1502ef94aa5d8171a4503fe3d7f`，[必需 CI #189](https://github.com/valuetodays/lanlink/actions/runs/51485448915) 双端 success；[独立 UDP #1](https://github.com/valuetodays/lanlink/actions/runs/51485448929) prepare/Hyper-V success（jobs 159108043396/159108984688）。官方签名、QCOW2/VHDX 逻辑扇区与存储门禁、原 single-NIC/role 自测、新 UDP 四项单测、三个 CIDATA 精确条目/内容及四件介质 SHA256 全通过；Windows topology/result guard 自测通过。可用内存 13885MiB，磁盘 223294MiB。精确两 Private switch/三 guest/无宿主 vNIC，三 READY 先于任何 GO；三个 SENT、静默观察、三个 STOP 和三个 RESULT 均通过。
+
+| 实际接收角色 | tx | a | b | c | rejected | duplicates |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| a | 10 | 10 | 10 | 0 | 0 | 0 |
+| b | 10 | 10 | 10 | 0 | 0 | 0 |
+| c | 10 | 0 | 0 | 10 | 0 | 0 |
+
+READY 宿主首次观察 a/b/c 65.730/33.377/64.722s；RESULT 71.662/71.297/70.972s，脚本总耗时 111.209s exit=0。三个 guest 同时 Running、精确拓扑不变、源盘哈希不变、owned VM/switch/副本清理成功，`private_topology_proven=true`、`udp_isolation_proven=true`、`windows_guest_os_booted=false`。固定十枚广播、200ms 间隔与 2s 观察不变；C 的独立同链路接收正例仍未验证，不能扩大为正式产品、任意报文隔离、Windows guest、双 NIC、真实 LAN 或 Win10 合格。此提交仅追加文档，实验实现不变，最终 head 双端 CI、第二轮独立实验和 main 仍待核验。
