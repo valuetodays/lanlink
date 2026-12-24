@@ -1,6 +1,6 @@
 # 24 · P02.07 真实 LAN 集中验收
 
-状态：P02.06 已通过 main CI #243；P02.07A 工具实现待 CI，真实 Win11/Ubuntu/飞秋未执行。不是正式发行或产品安全验收。
+状态：P02.06 已通过 main CI #243；P02.07A 工具与 Win11/Ubuntu 本机预检已通过；P02.07B 双端真实 LAN 与 P02.07C 飞秋待执行。不是正式发行或产品安全验收。
 
 ## 1. 固定候选
 
@@ -32,6 +32,19 @@ python3 tools/p02-07/verify.py artifact.zip --isolated-account > p02-07-prefligh
 ```
 
 预计每台数秒至 30 秒，非实测；先仅回传两份预检报告。若已有实例、端口或 digest 不符，保留失败，不重试强行通过。CI 自测只允许 hosted 的已下载产物 `--ci-extracted` 和 preflight（校验当次 manifest），正常用户必须用固定 ZIP。
+
+### 3.1 P02.07A 最终验收（2026-12-24）
+
+[PR #77](https://github.com/valuetodays/lanlink/pull/77) 精确 head `8f55fea072bfe7c73462e7180673b1cead8f3391`，[PR CI #244](https://github.com/valuetodays/lanlink/actions/runs/51586824572) 与 [main CI #245](https://github.com/valuetodays/lanlink/actions/runs/51587448867) 双平台 success。main commit `a825f08e645dc03cbb15a4689d59c5f90907dccd`；Windows job 159444268065、Ubuntu job 159444268347 实际日志工具 3 项单测、下载产物默认 disabled、owned stop/absence PASS。固定实机产品候选仍为 §1 #243，不以工具 CI 产物替代。
+
+维护者回传完整 stdout，两平台均确认固定 commit/run/target、可信 ZIP 摘要与严格 11 文件、10 内部 SHA256、4 binary identities、manifest、默认 disabled、owned stop/absence PASS。
+
+| 目标机 | Python | 开始 UTC | 结束 UTC | 耗时 / exit |
+| --- | --- | --- | --- | --- |
+| Windows 11 x64 | 3.12.7 | 12:54:35.587970 | 12:54:37.345377 | 1.766s / 0 |
+| Ubuntu x64（kernel 6.8.0-124-generic） | 3.12.3 | 13:01:43.132710 | 13:01:43.598510 | 0.466s / 0 |
+
+以上仅本机预检用时，不是发现性能。双端网络、接口隔离、故障恢复、飞秋均未验证。P02.07A 当前范围通过；P02.07B 先确认隔离网络与各自授权网卡，再执行单次 smoke。保留 Win10 延期。
 
 ## 4. B 双端采样（预检通过、授权后执行）
 
