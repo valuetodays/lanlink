@@ -404,3 +404,13 @@ Hyper-V 宿主仅显式授权 hosted Windows CI，先清除默认 NIC，再创�
 `probe-hyperv-ubuntu-topology.ps1` 仅授权 hosted Windows CI，预检 4GiB 可用内存、8GiB 磁盘，无同名资源；每台使用校验过的独立磁盘副本、1GiB 静态内存/1 vCPU、一个独立 COM1 pipe。精确检查两交换机类型、全部连接、每 guest NIC 数及固定 MAC、无宿主连接（合成正常/缺失连接/重复连接/错误 switch 类型/宿主连接拒绝测试）；三个角色并发读取，每个 180s/4MiB 上限，验证独立 role/run/attempt marker，实际系统网卡/carrier/静态地址/无默认路由及 wait-online 成功。全部 marker 后再次检查全部 VM Running、拓扑未变、源盘哈希未变；finally 清理本次创建的 VM、交换机、临时副本，不破坏原 artifact 以外资源，失败不降级。原无盘探针与单 guest/offline 工作流不变。独立 workflow `.github/workflows/windows-ubuntu-private-topology-experiment.yml`，prepare 8min、boot 9min（包含下载、三 VM 创建、验证、清理；来宾读取 180s 不变）；原双平台 Toolchain 必需 CI 与规则不变。
 
 验证方式：精确 PR head 的双平台 CI、独立 prepare + 三 guest 实验；至少两轮独立执行（如需重跑必须重新 prepare），均成功后合并，复查 main CI 与实验。实际日志只输出合成 role、宿主首次观测耗时、资源检查，不打印原始串口。未运行前状态 implemented / 待验证；不改变 C00/C02/C04，P02.04 仍 in-progress。下一步：该拓扑资格通过后再独立验证同 switch UDP 与隔离 switch 负例，随后双 NIC 与合法 Windows guest；不提前实施真实 LAN/GUI。
+
+**首次实际拓扑资格证据**：[PR #54](https://github.com/valuetodays/lanlink/pull/54) head `c1c1067ec95fc3f61fa0f961ba6d7e5051459947`，[必需 CI #186](https://github.com/valuetodays/lanlink/actions/runs/51480398559) Windows/Linux success；[独立实验 #1](https://github.com/valuetodays/lanlink/actions/runs/51480398678) prepare/Hyper-V success（jobs 159091280644/159091870592）。准备阶段官方签名、镜像逻辑扇区与 storage gate、原 single-NIC 自测、新角色交叉 MAC/IP 负例、三份 CIDATA 精确检查及四件介质 SHA256 全部通过；Windows topology guard 自测通过，可用内存 13739MiB、磁盘 148686MiB。两 Private switch 的 A/B、C 连接关系与无宿主 vNIC 检查通过。
+
+| role | 宿主首次观察完整 runtime marker (s) | 串口读取字节 |
+| --- | ---: | ---: |
+| a | 86.908 | 65489 |
+| b | 85.794 | 65504 |
+| c | 86.968 | 65464 |
+
+三 guest 同时 Running、实际拓扑不变、源盘哈希不变、VM/switch/临时副本清理通过；`private_topology_proven=true`、`udp_test_executed=false`、`windows_guest_os_booted=false`，脚本 125.208s exit=0。时间是从对应 VM Start-VM 返回后至宿主读到 marker 的观察值，不是来宾精确启动/服务时间。第一轮成功不代表稳定性、双 NIC、UDP 隔离、实际 Windows 来宾或真实 LAN 合格。此提交只追加文档，实验实现不变；最终 head 的双端 CI、独立重复实验及 main 结果仍待核查。
