@@ -46,11 +46,11 @@ impl SnapshotRow {
     }
 
     pub fn display_name(&self) -> String {
-        escaped(&self.key.sender_name)
+        escape_name_bytes(&self.key.sender_name)
     }
 
     pub fn display_host(&self) -> String {
-        escaped(&self.key.sender_host)
+        escape_name_bytes(&self.key.sender_host)
     }
 }
 
@@ -62,7 +62,8 @@ pub(crate) fn hex(bytes: &[u8]) -> String {
     output
 }
 
-fn escaped(bytes: &[u8]) -> String {
+/// Reversible ASCII presentation of untrusted peer name or host bytes.
+pub fn escape_name_bytes(bytes: &[u8]) -> String {
     let mut output = String::new();
     for &byte in bytes {
         if (b' '..=b'~').contains(&byte) && byte != b'\\' && byte != b'"' {
