@@ -1,7 +1,7 @@
 //! Bounded, correlated users snapshot wire frames. No transport or discovery
 //! socket is opened by this module. A page alone is never a successful query.
-use super::{ErrorCode, ProtocolError, ResponseIn, VERSION, encode, identifier, object, version};
 use super::users::{self, UsersOutcome};
+use super::{ErrorCode, ProtocolError, ResponseIn, VERSION, encode, identifier, object, version};
 use crate::ipmsg_discovery::MAX_NAME_BYTES;
 use crate::peer_snapshot::{MAX_PAGE_ROWS, PeerSnapshot, SnapshotCollector, SnapshotPage, SnapshotRow};
 use crate::peer_table::{MAX_PEERS, Peer, PeerKey, PeerState};
@@ -182,11 +182,7 @@ pub fn encode_page(request_id: &str, page: &SnapshotPage) -> Result<Vec<u8>, Pro
     )
 }
 
-pub fn encode_complete(
-    request_id: &str,
-    id: u64,
-    total: usize,
-) -> Result<Vec<u8>, ProtocolError> {
+pub fn encode_complete(request_id: &str, id: u64, total: usize) -> Result<Vec<u8>, ProtocolError> {
     if id == 0 || total > MAX_PEERS {
         return Err(ProtocolError::InvalidFrame);
     }
@@ -421,7 +417,10 @@ mod tests {
         let mut reader = UsersReader::new("r").unwrap();
         reader.push(&encode_page("r", &first).unwrap()).unwrap();
         let failure = users::encode_response("r", UsersOutcome::Failure(ErrorCode::Timeout)).unwrap();
-        assert_eq!(reader.push(&failure), Ok(UsersRead::Failure(ErrorCode::Timeout)));
+        assert_eq!(
+            reader.push(&failure),
+            Ok(UsersRead::Failure(ErrorCode::Timeout))
+        );
         assert_eq!(
             reader.push(&encode_complete("r", 9, 33).unwrap()),
             Err(ProtocolError::InvalidFrame)
