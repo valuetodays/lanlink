@@ -51,7 +51,7 @@ pub struct DiscoveryEnvelope<'a> {
     pub extension: &'a [u8],
 }
 
-fn valid_name(name: &[u8]) -> bool {
+pub(crate) fn valid_name(name: &[u8]) -> bool {
     !name.is_empty()
         && name.len() <= MAX_NAME_BYTES
         && name
