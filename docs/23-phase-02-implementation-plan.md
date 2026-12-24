@@ -445,3 +445,21 @@ Hyper-V 宿主仅显式授权 hosted Windows CI，先清除默认 NIC，再创�
 | c | 10 | 0 | 0 | 10 | 0 | 0 |
 
 READY 宿主首次观察 a/b/c 65.730/33.377/64.722s；RESULT 71.662/71.297/70.972s，脚本总耗时 111.209s exit=0。三个 guest 同时 Running、精确拓扑不变、源盘哈希不变、owned VM/switch/副本清理成功，`private_topology_proven=true`、`udp_isolation_proven=true`、`windows_guest_os_booted=false`。固定十枚广播、200ms 间隔与 2s 观察不变；C 的独立同链路接收正例仍未验证，不能扩大为正式产品、任意报文隔离、Windows guest、双 NIC、真实 LAN 或 Win10 合格。此提交仅追加文档，实验实现不变，最终 head 双端 CI、第二轮独立实验和 main 仍待核验。
+
+**PR #55 最终验收**：已 squash 到 main `833d45e76ddad5e44995cbaccdaf8f3c4a5b562b`。精确 PR head `df594d1bbee29bba8dad830852c9c0b2cb0379d3` [CI #190](https://github.com/valuetodays/lanlink/actions/runs/51486267998) 双端 success、[UDP #2](https://github.com/valuetodays/lanlink/actions/runs/51486268007) prepare/Hyper-V success（job 159111325990）；合并后 [main CI #191](https://github.com/valuetodays/lanlink/actions/runs/51487861217) Windows/Linux success、[UDP #3](https://github.com/valuetodays/lanlink/actions/runs/51487861169) prepare/Hyper-V success（job 159116656198）。#2/#3 均三 READY 先于 GO、全部 SENT 后静默观察与 STOP，A/B 各 tx10 a10 b10 c0，C tx10 a0 b0 c10；所有 rejected=0 duplicates=0。#2 READY a/b/c 83.520/83.297/82.301s，RESULT 90.642/90.024/89.665s，137.565s exit=0；#3 READY 73.384/72.171/71.202s，RESULT 79.405/79.074/78.736s，133.906s exit=0。两轮三 guest 并发 Running、精确拓扑与源盘不变、全部 owned resource 清理成功，`udp_isolation_proven=true`，Windows guest false；[最终记录](https://github.com/valuetodays/lanlink/pull/55#issuecomment-8017080056)。三轮独立实验通过，无改变阈值。证据仅限该 Ubuntu 单 NIC 拓扑广播矩阵，不证明任意网络隔离或真实 LAN，不改变 C00/C02/C04。
+
+### 8.24 d2b2b 双 NIC Ubuntu controller 私有拓扑与作用域资格（计划，2026-12-24）
+
+目的：为后续实际 Windows 双 NIC controller 产品 scoped UDP 验收先验证可复现的四连接拓扑，并补齐 §8.23 C 侧缺少同 switch 独立接收正例的局限。使用已有三 Ubuntu guest 与两独占 Private switch，不增加 VM 数；controller 同时连 X/Y，peer-x 仅 X、peer-y 仅 Y。禁止 host vNIC、External/Internal/NAT、桥接、默认路由、IP forwarding、额外 NIC；仅授权 disposable GitHub-hosted Windows 实验，不变更宿主路由、防火墙和正式产品配置。
+
+| guest role | switch | guest interface | synthetic MAC | static IPv4 |
+| --- | --- | --- | --- | --- |
+| controller | X | lanlink0 | 02:00:00:00:04:01 | 192.0.2.1/24 |
+| controller | Y | lanlink1 | 02:00:00:00:04:02 | 198.51.100.1/24 |
+| peer-x | X | lanlink0 | 02:00:00:00:04:03 | 192.0.2.2/24 |
+| peer-y | Y | lanlink0 | 02:00:00:00:04:04 | 198.51.100.2/24 |
+
+分步实施：
+1. 复用已验证官方签名源盘、逻辑扇区、存储门禁及独立 role seed/精确 SHA256。先实现实际双 NIC 启动资格：guest 按 MAC 匹配、两个静态子网/无额外地址、双 carrier、每接口直连路由、无默认路由与 IPv4/IPv6 forwarding、wait-online 真实成功。host 核查实际 4 attachment、精确 MAC/switch/VM 归属、无 management vNIC；同时 Running、源盘不变、清理成功。保持单 NIC 实验不变；独立 workflow、180s/4MiB 单 guest 启动读取预算不变。单测缺失、额外 NIC、错 MAC/子网/接口、默认路由、forwarding。该增量先不发送 UDP，实际两轮 + 双端 required CI 成功方可合并，再确认 main。
+2. 资格通过后新增独立 scoped UDP 实验；显式绑定 controller 的 X/Y 两个 socket，分别对 192.0.2.255/198.51.100.255 固定端口 2425 广播。保留 COM1 marker、COM2 GO/SENT/STOP 同步机制、有限收包/唯一序号与源验证。两条链路均先做独立 peer 双向真实正例；再进行 X selected 正例及 Y excluded 负例（Y 对端仍与 Y socket 正向收发，证明监听窗口活跃）；方向交换另测。每个阶段以不同 nonce/phase 区分，预先冻结精确矩阵、失败条件与时间预算。只有实际数据、源地址/接口、拓扑、资源清理全部合格才记录 scope 资格；不能把控制端 socket 隔离视为产品实现验证。不能以 self receive 代替两端正例，不能仅以双子网不同证明隔离。
+3. 后续才进入合法 Windows guest 启动资格及实际跨 OS scoped UDP 产品测试；不未经确认引入受限 OS 介质、不扩展 Win10/真实 LAN 验收或 GUI、不改变原 Toolchain 门禁及 C00/C02/C04 状态。若出现失败，依据阶段测量定位，不单纯扩大超时。当前仅计划，尚未实现、未运行。
