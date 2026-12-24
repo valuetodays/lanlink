@@ -5,6 +5,7 @@ pub mod discovery_policy;
 pub mod ipc;
 pub mod ipmsg_discovery;
 pub mod logging;
+pub mod peer_snapshot;
 pub mod peer_table;
 pub mod subscriptions;
 pub mod udp_transport;
