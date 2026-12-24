@@ -352,6 +352,7 @@ mod tests {
             second.page(32).unwrap(),
             first.page(64).unwrap(),
             first.page(0).unwrap(),
+            SnapshotPage::new(first.id(), 64, 32, first.rows()[32..64].to_vec()).unwrap(),
         ] {
             let mut collector = SnapshotCollector::default();
             collector.push(first.page(0).unwrap()).unwrap();
@@ -411,6 +412,25 @@ mod tests {
     }
 
     #[test]
+    fn maximum_page_names_and_table_count_are_bounded() {
+        let snapshot = SnapshotSequence::default().capture(&table(32)).unwrap();
+        let mut rows = snapshot.rows().to_vec();
+        for row in &mut rows {
+            row.key.sender_name = vec![0xff; MAX_NAME_BYTES];
+            row.key.sender_host = vec![0xfe; MAX_NAME_BYTES];
+        }
+        let page = SnapshotPage::new(1, MAX_PEERS, 0, rows).unwrap();
+        assert_eq!(page.rows().len(), MAX_PAGE_ROWS);
+        assert_eq!(page.next_offset(), Some(MAX_PAGE_ROWS));
+        for row in page.rows() {
+            assert_eq!(row.name_hex().len(), MAX_NAME_BYTES * 2);
+            assert_eq!(row.host_hex().len(), MAX_NAME_BYTES * 2);
+            assert_eq!(row.display_name().len(), MAX_NAME_BYTES * 4);
+            assert_eq!(row.display_host().len(), MAX_NAME_BYTES * 4);
+        }
+    }
+
+    #[test]
     fn raw_names_preserved_and_terminal_output_escaped_without_guessing() {
         let mut table = PeerTable::new(PeerPolicy::default()).unwrap();
         table
@@ -423,7 +443,7 @@ mod tests {
             .unwrap();
         let snapshot = SnapshotSequence::default().capture(&table).unwrap();
         let row = &snapshot.rows()[0];
-        assert_eq!(row.key.sender_name, b"a\\\"\xff");
+        assert_eq!(row.key.sender_name.as_slice(), b"a\\\"\xff");
         assert_eq!(row.name_hex(), "615c22ff");
         assert_eq!(row.display_name(), "a\\x5c\\x22\\xff");
         assert_eq!(row.host_hex(), "e280ae");
