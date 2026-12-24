@@ -43,8 +43,16 @@ mod tests {
         let request = ipc::encode_request("r", "users").unwrap();
         for (id, outcome, expected) in [
             ("r", UsersOutcome::Disabled, Ok(())),
-            ("r", UsersOutcome::Failure(ErrorCode::AccessDenied), Err(ErrorCode::AccessDenied)),
-            ("other", UsersOutcome::Disabled, Err(ErrorCode::InvalidFrame)),
+            (
+                "r",
+                UsersOutcome::Failure(ErrorCode::AccessDenied),
+                Err(ErrorCode::AccessDenied),
+            ),
+            (
+                "other",
+                UsersOutcome::Disabled,
+                Err(ErrorCode::InvalidFrame),
+            ),
         ] {
             let response = users::encode_response(id, outcome).unwrap();
             let mut wire = (response.len() as u32).to_be_bytes().to_vec();
