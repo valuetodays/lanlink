@@ -1,5 +1,6 @@
 use crate::STOP;
 use crate::session::{Progress, Session, Transport};
+use crate::snapshots::SnapshotOwner;
 use lanlink_core::subscriptions::Hub;
 use lanlink_ipc::linux::{
     denied, effective_uid, private_dir, probe_connect, runtime_path, socket_metadata,
@@ -167,6 +168,7 @@ pub struct Instance {
     // Close connections and listener before removing socket and releasing lock.
     sessions: Vec<Session<UnixStream>>,
     hub: Hub,
+    snapshots: SnapshotOwner,
     fixture_tick: Option<Instant>,
     listener: UnixListener,
     _socket_path: SocketPath,
@@ -202,6 +204,7 @@ impl Instance {
         Ok(Self {
             sessions: Vec::new(),
             hub: Hub::default(),
+            snapshots: SnapshotOwner::default(),
             fixture_tick: (std::env::var_os("LANLINK_TEST_FIXTURE_EVENTS").as_deref()
                 == Some(std::ffi::OsStr::new("1")))
             .then(Instant::now),
@@ -222,6 +225,16 @@ impl Instance {
             Err(error) if error.kind() == io::ErrorKind::WouldBlock => Ok(None),
             Err(error) => Err(error),
         }
+    }
+
+    #[cfg(test)]
+    pub fn install_snapshot_fixture(&mut self, count: usize) {
+        self.snapshots.install(crate::snapshots::fixture_table(count));
+    }
+
+    #[cfg(test)]
+    pub fn snapshot_active(&self) -> bool {
+        self.snapshots.active()
     }
 
     pub fn poll(&mut self) -> io::Result<()> {
@@ -253,7 +266,7 @@ impl Instance {
             if STOP.load(Ordering::Relaxed) {
                 break;
             }
-            match self.sessions[index].poll(&mut self.hub) {
+            match self.sessions[index].poll(&mut self.hub, &mut self.snapshots) {
                 Ok(Progress::Pending) => index += 1,
                 Ok(Progress::Stop) => {
                     STOP.store(true, Ordering::Relaxed);

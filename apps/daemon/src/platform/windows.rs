@@ -1,5 +1,6 @@
 use crate::STOP;
 use crate::session::{Progress, Session, Transport};
+use crate::snapshots::SnapshotOwner;
 use lanlink_core::subscriptions::Hub;
 use lanlink_ipc::windows::PipeServer;
 use std::io;
@@ -57,6 +58,7 @@ pub struct Instance {
     // A connected slot owns its pending operations and session.
     slots: Vec<Option<Slot>>,
     hub: Hub,
+    snapshots: SnapshotOwner,
     fixture_tick: Option<Instant>,
 }
 
@@ -71,10 +73,21 @@ impl Instance {
         Ok(Self {
             slots,
             hub: Hub::default(),
+            snapshots: SnapshotOwner::default(),
             fixture_tick: (std::env::var_os("LANLINK_TEST_FIXTURE_EVENTS").as_deref()
                 == Some(std::ffi::OsStr::new("1")))
             .then(Instant::now),
         })
+    }
+
+    #[cfg(test)]
+    pub fn install_snapshot_fixture(&mut self, count: usize) {
+        self.snapshots.install(crate::snapshots::fixture_table(count));
+    }
+
+    #[cfg(test)]
+    pub fn snapshot_active(&self) -> bool {
+        self.snapshots.active()
     }
 
     pub fn poll(&mut self) -> io::Result<()> {
@@ -101,7 +114,7 @@ impl Instance {
                         Slot::Accept(pipe)
                     }
                 }
-                Slot::Connected(mut session) => match session.poll(&mut self.hub) {
+                Slot::Connected(mut session) => match session.poll(&mut self.hub, &mut self.snapshots) {
                     Ok(Progress::Pending) => Slot::Connected(session),
                     Ok(Progress::Stop) => {
                         STOP.store(true, Ordering::Relaxed);

@@ -9,6 +9,9 @@ use std::time::{Duration, Instant};
 mod control;
 mod platform;
 mod session;
+mod snapshots;
+#[cfg(test)]
+mod snapshot_tests;
 
 static STOP: AtomicBool = AtomicBool::new(false);
 

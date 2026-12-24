@@ -1,5 +1,6 @@
 //! Shared nonblocking connection state; at most one incomplete frame per direction.
 use crate::control;
+use crate::snapshots::{SnapshotOwner, SnapshotStream};
 use lanlink_core::ipc::subscription::{SubscribeOutcome, encode_ack};
 use lanlink_core::ipc::{self, ErrorCode, Outcome, State};
 use lanlink_core::subscriptions::{Hub, SubscriptionId};
@@ -16,6 +17,7 @@ enum After {
     Close,
     Stop,
     Subscribe,
+    Snapshot,
 }
 
 enum Phase {
@@ -32,6 +34,9 @@ enum Phase {
         after: After,
     },
     Subscribe,
+    SnapshotNext {
+        deadline: Instant,
+    },
     Drain {
         deadline: Instant,
         stop: bool,
@@ -50,6 +55,8 @@ pub struct Session<T> {
     stream: T,
     phase: Phase,
     subscription: Option<(SubscriptionId, String)>,
+    snapshot: Option<SnapshotStream>,
+    query_deadline: Instant,
 }
 
 fn output(payload: Vec<u8>, deadline: Instant, after: After) -> Phase {
@@ -66,15 +73,18 @@ fn output(payload: Vec<u8>, deadline: Instant, after: After) -> Phase {
 
 impl<T: Transport> Session<T> {
     pub fn new(stream: T) -> Self {
+        let now = Instant::now();
         Self {
             stream,
             phase: Phase::Read {
                 bytes: vec![0; 4],
                 used: 0,
                 header: true,
-                deadline: Instant::now() + ipc::FRAME_BUDGET,
+                deadline: now + ipc::FRAME_BUDGET,
             },
             subscription: None,
+            snapshot: None,
+            query_deadline: now + lanlink_ipc::users::QUERY_BUDGET,
         }
     }
 
@@ -90,6 +100,7 @@ impl<T: Transport> Session<T> {
         request: ipc::Request,
         deadline: Instant,
         hub: &mut Hub,
+        snapshots: &mut SnapshotOwner,
     ) -> io::Result<()> {
         if request.method == "subscribe" {
             let (outcome, after) = match hub.subscribe() {
@@ -102,11 +113,15 @@ impl<T: Transport> Session<T> {
             };
             self.phase = output(encode_ack(&request.request_id, outcome)?, deadline, after);
         } else if request.method == "users" {
-            // Discovery is not enabled yet. This path creates no network socket.
-            let payload = ipc::users::encode_response(
-                &request.request_id,
-                ipc::users::UsersOutcome::Disabled,
-            )?;
+            let outcome = match snapshots.begin(request.request_id.clone()) {
+                Ok(Some(stream)) => {
+                    self.snapshot = Some(stream);
+                    return self.next_snapshot_frame(deadline.min(self.query_deadline));
+                }
+                Ok(None) => ipc::users::UsersOutcome::Disabled,
+                Err(code) => ipc::users::UsersOutcome::Failure(code),
+            };
+            let payload = ipc::users::encode_response(&request.request_id, outcome)?;
             self.phase = output(payload, deadline, After::Close);
         } else {
             let outcome = control::outcome(&request.method);
@@ -124,10 +139,26 @@ impl<T: Transport> Session<T> {
         Ok(())
     }
 
-    pub fn poll(&mut self, hub: &mut Hub) -> io::Result<Progress> {
+    fn next_snapshot_frame(&mut self, deadline: Instant) -> io::Result<()> {
+        let stream = self
+            .snapshot
+            .as_mut()
+            .ok_or_else(|| io::Error::other("missing snapshot"))?;
+        let (payload, complete) = stream.next_frame()?;
+        self.phase = output(
+            payload,
+            deadline,
+            if complete { After::Close } else { After::Snapshot },
+        );
+        Ok(())
+    }
+
+    pub fn poll(&mut self, hub: &mut Hub, snapshots: &mut SnapshotOwner) -> io::Result<Progress> {
         // A subscription is receive-only after its one request. EOF (including
         // half-close), extra bytes and I/O failure terminate only this client.
-        if self.subscription.is_some() && !matches!(self.phase, Phase::Drain { .. }) {
+        if (self.subscription.is_some() || self.snapshot.is_some())
+            && !matches!(self.phase, Phase::Drain { .. })
+        {
             let mut extra = [0; 1];
             if self.stream.poll_read(&mut extra)?.is_some() {
                 return Ok(Progress::Close);
@@ -170,7 +201,7 @@ impl<T: Transport> Session<T> {
                     } else {
                         let request = ipc::decode_request(bytes)?;
                         let deadline = *deadline;
-                        self.handle_request(request, deadline, hub)?;
+                        self.handle_request(request, deadline, hub, snapshots)?;
                     }
                 }
                 Phase::Write {
@@ -203,6 +234,12 @@ impl<T: Transport> Session<T> {
                         After::Close => return Ok(Progress::Close),
                         After::Stop => return Ok(Progress::Stop),
                         After::Subscribe => self.phase = Phase::Subscribe,
+                        After::Snapshot => {
+                            self.phase = Phase::SnapshotNext {
+                                deadline: (Instant::now() + ipc::FRAME_BUDGET)
+                                    .min(self.query_deadline),
+                            };
+                        }
                     }
                     return Ok(Progress::Pending);
                 }
@@ -218,6 +255,13 @@ impl<T: Transport> Session<T> {
                         });
                     }
                     return Ok(Progress::Pending);
+                }
+                Phase::SnapshotNext { deadline } => {
+                    if Instant::now() >= *deadline {
+                        return Ok(Progress::Close);
+                    }
+                    let deadline = *deadline;
+                    self.next_snapshot_frame(deadline)?;
                 }
                 Phase::Subscribe => {
                     let Some((id, request_id)) = &self.subscription else {
@@ -241,5 +285,144 @@ impl<T: Transport> Session<T> {
             }
         }
         Ok(Progress::Pending)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lanlink_core::ipc::users_snapshot::{UsersRead, UsersReader};
+    use std::collections::VecDeque;
+
+    #[derive(Default)]
+    struct Memory {
+        input: VecDeque<u8>,
+        output: Vec<u8>,
+        stalled: bool,
+        closed: bool,
+    }
+
+    impl Transport for Memory {
+        const DRAIN: bool = false;
+
+        fn poll_read(&mut self, buffer: &mut [u8]) -> io::Result<Option<usize>> {
+            if self.closed {
+                return Ok(Some(0));
+            }
+            let count = buffer.len().min(self.input.len());
+            if count == 0 {
+                return Ok(None);
+            }
+            for byte in &mut buffer[..count] {
+                *byte = self.input.pop_front().unwrap();
+            }
+            Ok(Some(count))
+        }
+
+        fn poll_write(&mut self, buffer: &[u8]) -> io::Result<Option<usize>> {
+            if self.stalled {
+                return Ok(None);
+            }
+            self.output.extend_from_slice(buffer);
+            Ok(Some(buffer.len()))
+        }
+    }
+
+    fn session(id: &str) -> Session<Memory> {
+        let payload = ipc::encode_request(id, "users").unwrap();
+        let mut wire = (payload.len() as u32).to_be_bytes().to_vec();
+        wire.extend(payload);
+        Session::new(Memory {
+            input: wire.into(),
+            ..Memory::default()
+        })
+    }
+
+    fn finish(mut session: Session<Memory>, owner: &mut SnapshotOwner) -> UsersRead {
+        let mut hub = Hub::default();
+        for _ in 0..200 {
+            if matches!(session.poll(&mut hub, owner).unwrap(), Progress::Close) {
+                let wire = session.unsubscribe(&mut hub).output;
+                let mut reader = UsersReader::new("r").unwrap();
+                let mut offset = 0;
+                let mut result = UsersRead::Pending;
+                while offset < wire.len() {
+                    let count = u32::from_be_bytes(
+                        wire[offset..offset + 4].try_into().unwrap(),
+                    ) as usize;
+                    offset += 4;
+                    result = reader.push(&wire[offset..offset + count]).unwrap();
+                    offset += count;
+                }
+                return result;
+            }
+        }
+        panic!("snapshot not finished");
+    }
+
+    #[test]
+    fn disabled_busy_and_frozen_snapshot() {
+        let mut owner = SnapshotOwner::default();
+        assert_eq!(finish(session("r"), &mut owner), UsersRead::Disabled);
+        owner.install(crate::snapshots::fixture_table(33));
+        let mut first = session("r");
+        let mut hub = Hub::default();
+        assert!(matches!(
+            first.poll(&mut hub, &mut owner).unwrap(),
+            Progress::Pending
+        ));
+        assert!(owner.active());
+        assert_eq!(
+            finish(session("r"), &mut owner),
+            UsersRead::Failure(ErrorCode::ResourceLimit)
+        );
+        owner.install(crate::snapshots::fixture_table(0));
+        let UsersRead::Snapshot(snapshot) = finish(first, &mut owner) else {
+            panic!("missing frozen snapshot");
+        };
+        assert_eq!(snapshot.total(), 33);
+        assert!(!owner.active());
+        let UsersRead::Snapshot(empty) = finish(session("r"), &mut owner) else {
+            panic!("missing empty snapshot");
+        };
+        assert_eq!(empty.total(), 0);
+        assert!(empty.id() > snapshot.id());
+        assert!(!owner.active());
+    }
+
+    #[test]
+    fn stalled_disconnect_timeout_and_extra_byte_release_lease() {
+        let mut owner = SnapshotOwner::default();
+        owner.install(crate::snapshots::fixture_table(33));
+        let mut hub = Hub::default();
+        for case in 0..3 {
+            let mut first = session("r");
+            first.stream.stalled = true;
+            assert!(matches!(
+                first.poll(&mut hub, &mut owner).unwrap(),
+                Progress::Pending
+            ));
+            assert!(owner.active());
+            match case {
+                0 => first.stream.closed = true,
+                1 => {
+                    let Phase::Write { deadline, .. } = &mut first.phase else {
+                        panic!("not writing");
+                    };
+                    *deadline = Instant::now();
+                }
+                _ => first.stream.input.push_back(1),
+            }
+            assert!(matches!(
+                first.poll(&mut hub, &mut owner).unwrap(),
+                Progress::Close
+            ));
+            drop(first.unsubscribe(&mut hub));
+            assert!(!owner.active());
+        }
+        assert!(matches!(
+            finish(session("r"), &mut owner),
+            UsersRead::Snapshot(_)
+        ));
     }
 }
