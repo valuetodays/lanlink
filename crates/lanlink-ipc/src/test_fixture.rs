@@ -1,4 +1,5 @@
 //! Opt-in test-only namespace client; never targets the canonical product endpoint.
+use crate::subscription::{ReceiveError, Subscription};
 use crate::{native, users};
 use lanlink_core::ipc::{self, ErrorCode};
 use std::io;
@@ -22,6 +23,18 @@ fn validate(namespace: &str) -> Result<(), ErrorCode> {
 pub fn query(namespace: &str, request_id: &str) -> Result<users::QueryResult, ErrorCode> {
     validate(namespace)?;
     users::query_with_connect(request_id, |deadline| {
+        native::fixture_connect(namespace, deadline)
+    })
+}
+
+/// Same authenticated handshake and typed receive path as the product.
+pub fn subscribe(
+    namespace: &str,
+    request_id: &str,
+    stop: &AtomicBool,
+) -> Result<Subscription, ReceiveError> {
+    validate(namespace)?;
+    Subscription::connect_with(request_id, stop, |deadline| {
         native::fixture_connect(namespace, deadline)
     })
 }

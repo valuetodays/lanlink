@@ -232,6 +232,16 @@ impl Instance {
     }
 
     #[cfg(test)]
+    pub fn apply_peer_fixture(
+        &mut self,
+        apply: impl FnOnce(
+            &mut lanlink_core::peer_table::PeerTable,
+        ) -> Vec<lanlink_core::peer_table::PeerChange>,
+    ) -> io::Result<()> {
+        self.users.apply_peer_fixture(&mut self.hub, apply)
+    }
+
+    #[cfg(test)]
     pub fn snapshot_active(&self) -> bool {
         self.users.fixture_active()
     }

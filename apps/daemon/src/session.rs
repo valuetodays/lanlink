@@ -75,6 +75,25 @@ impl UsersOwner {
         self.table = Some(table);
     }
 
+    /// The fixture applies changes to the same owner table used for users.
+    /// Publish in table-returned order before the next native session poll.
+    #[cfg(test)]
+    pub fn apply_peer_fixture(
+        &mut self,
+        hub: &mut Hub,
+        apply: impl FnOnce(&mut PeerTable) -> Vec<lanlink_core::peer_table::PeerChange>,
+    ) -> io::Result<()> {
+        let table = self
+            .table
+            .as_mut()
+            .ok_or_else(|| io::Error::other("missing peer fixture table"))?;
+        for change in apply(table) {
+            hub.publish_peer(&change)
+                .map_err(|_| io::Error::other("peer fixture event failed"))?;
+        }
+        Ok(())
+    }
+
     #[cfg(test)]
     pub fn fixture_active(&self) -> bool {
         self.active.strong_count() != 0
