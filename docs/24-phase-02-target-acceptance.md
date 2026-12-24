@@ -73,3 +73,14 @@ py -3 tools/p02-07/verify.py artifact.zip --role sample --isolated-account --aut
 | Win10 | 原延期 | deferred |
 
 真实 LAN 原始抓包、主机映射、报文、完整路径留在本机；GitHub 仅脱敏结果。飞秋版本和可用拓扑当前未知，B/C 在维护者确认后进一步安排。C00/C02/C04/C10 仍未完全 verified，P02 整体不关闭。正式发布安全门槛不变。
+
+
+## 6. P02.07B 初次 Win10 smoke 与定向广播路由修复（2026-12-24，待验证）
+
+固定 §1 #243 候选；家庭 VMware Workstation NAT，三平台同一测试 IPv4 子网（具体网络映射不公开），未来公司环境可能仅 Win11/Ubuntu，地址和 index 均为当次参数。NAT 本身不是隔离授权。普通专用账号、隔离拓扑、明文确认和第二链路要求不变。
+
+维护者 Win10 x64 build 17763 / Python 3.12.7：P01.06 固定 #103 八项脚本 PASS、2.594s、exit=0；P02.07A 固定 #243 四项脚本 PASS、0.328s、exit=0；普通账户前提尚待确认，历史正式验收项不关闭。Ubuntu hold 14:12:01 UTC READY；Win10 sample 14:12:41 UTC 本机预检 PASS 后 `owned daemon exited before READY`，0.282s exit=1，未进入采样。独立排查未见 UDP/2425 占用，选中 IPv4 Preferred、SkipAsSource=false、网卡 Up/Connected；未绑定 Python UDP socket 6 项设置与 6 项读回均成功，无报文发送。
+
+直接使用固定候选 ABI 的只读 IP Helper 探针：GetUnicastIpAddressEntry 与 GetBestRoute2 返回 0；选中地址 DAD=4、skip=0、前缀 /24、有效/首选寿命均正；定向广播匹配选中接口、LUID、首选源，下一跳为 IPv4 零值，路由 /32、两寿命均 u32::MAX、Loopback=1；PowerShell 路由 Protocol=Local。上述证据证明当前 Windows preflight 的无条件 !route.loopback 判据会拒绝此路由，但不能证明这是唯一阻塞点或实际 UDP 出站。微软 [MIB_IPFORWARD_ROW2](https://learn.microsoft.com/en-us/windows/win32/api/netioapi/ns-netioapi-mib_ipforward_row2) 定义 Loopback 为本机网关路由属性、MIB_IPPROTO_LOCAL=2，不据此把任意 local/loopback 视为安全 LAN 路由。
+
+修复仅限 Windows preflight：对 ENTRY/EXIT、固定发现端口、精确所选合法子网定向广播、/32 主机路由、Local 协议允许该标志；原 destination/prefix 匹配、接口 index/LUID、源、本地下一跳、寿命、native 快照/授权及 scoped UDP 全部仍须通过。单播 ANSENTRY、ABSENCE、普通回环/自身地址、其他子网/广播/端口/协议仍拒绝。新增 Windows 合成回归正例和负例；不改变 Linux、默认关闭、CI 矩阵及网络授权。提交中无真实 IP/主机映射。当前本会话无 Rust 工具链，实际编译/测试以精确 PR head 双端 CI、合并后独立 main CI 为准。待通过后同时更新 §1 及工具固定候选两平台摘要/commit/run/ID，重新执行预检和 smoke。新候选验证前不能关闭 P02.07B/C 或 C00/C02/C04/C10，不能继续 30 样本。
