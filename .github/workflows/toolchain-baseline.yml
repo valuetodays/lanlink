@@ -165,6 +165,18 @@ jobs:
             sha256sum --check SHA256SUMS
             cat BUILD-MANIFEST.txt SHA256SUMS
           )
+      - name: P02.06B real multi-process IPv4 loopback
+        timeout-minutes: 2
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build -p lanlink-core --example loopback_process --release --locked
+          fixture=target/release/examples/loopback_process
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            fixture="$fixture.exe"
+          fi
+          python tools/p02-06/verify-loopback-processes.py "$fixture"
+
       - name: P02.04 private Windows lab fixture unit tests
         shell: bash
         run: python -m unittest discover -s tools/p02-04 -p 'test_windows_isolation.py' -v
