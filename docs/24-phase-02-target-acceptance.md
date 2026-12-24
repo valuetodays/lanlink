@@ -202,3 +202,38 @@ py -3 tools/p02-07/verify_isolation.py p02-b1-windows.zip --role probe-isolated 
 所有三端报告固定候选 ZIP、严格文件集、内部校验、四 binary identities、默认 disabled、owned stop/absence 预检均 PASS。Win10 负向探针实测收到 WSAECONNRESET=10054 提示8次并完成全部原定轮次；这是 Winsock 接收返回的端口不可达指示计数，不是独立 ICMP 原始抓包、不是 LANLINK UDP 回包、也不将这些提示归算成功样本。独立宿主观察确认所有16次合成刺激（8单播+8广播）实际入站，同时选中接口 Ubuntu 正向 online、未选中端设备从未进入快照，观测窗口直到 stop 未出现候选协议出站；Win10 独立接收零候选协议包，Ubuntu 看到明确 online/offline。§7.2 首次失败保留，修正后整组 exit=0，满足 §7.1 实机阶段性断言。无产品 binary 变更、无降低门槛。
 
 结论：P02.07B2 **Windows 宿主授权双虚拟链路阶段性 PASS**；不是全网卡/所有协议/物理 LAN/安全发布证明，也不替代普通专用账户产品运行或 Linux 实机双 NIC 测试。允许维护者将 Win10 恢复原 NAT 配置（恢复结果待维护者确认）；下次实际地址与 index 重新查询，不保留映射。若 Win10 手工同步文件造成 Git 工作树修改，先备份并确认无用户改动，再只处理该验收脚本，禁止全局 reset/clean。下一阶段为固定候选故障注入：仅自有进程强退、stale/forget/重启等有界恢复观察（先设计工具及 CI，未经单独确认不改真实链路）；普通账户及 P02.07C 飞秋兼容仍未完成。不重复本轮网络测试。P02 整体不关闭，能力矩阵原完整 verified 门槛不变。
+
+
+## 8. P02.07B3 自有 Daemon 强退、沉默失联与恢复（验收工具，待实机）
+
+[PR #85](https://github.com/valuetodays/lanlink/pull/85) 精确 head `3fc6570da32af9dfb7b496438709474343d8fffa` [CI #260](https://github.com/valuetodays/lanlink/actions/runs/51621365611) Windows/Ubuntu jobs success，squash main `af2bf93d1091c637bc9a3f6bf0ecd1b678826998` [main CI #261](https://github.com/valuetodays/lanlink/actions/runs/51622735881) 双端 success。Win10 维护者已恢复 NAT 并正式 fast-forward 更新到 `028cfdc`（先 stash 单文件保留备份）；本阶段不依赖 Win10 可用性，初轮建议 Win11+Ubuntu 已授权同一虚拟私网、实际 IP/index 重新确认。固定 §1 #249 ZIP 仍不变。普通账户正式验收仍延期。
+
+### 8.1 范围与判据
+
+按 docs/23 §2/发现核心 PeerTable 实际代码，默认 stale=60s 与 forget=300s 均从最后接受的非退出观察起算；沉默非明确 EXIT，不能变成 Offline。Stale 可由新 ENTRY 恢复（含保守的低号重启策略）；完全遗忘后重新发现；正常 stop 向对端发送 EXIT 不保证送达，必须实际观察 Offline，不以成功 stop 代替。
+
+本轮新增 `tools/p02-07/verify_recovery.py`，复用既有固定 ZIP 校验、默认关闭预检、CLI users 完整快照与合成身份 exact key。Windows/Linux x64、Python 标准库；显式隔离账号与私有 LAN 明文授权、RFC1918 同子网、显式 index/IP、Linux 非 root，普通 CI 拒绝任何实际角色。仅以 Popen handle 对本工具启动并 READY、已在对端观察的自身 Daemon 调用 kill，确认非零退出及本机 absent；不向未知实例发送 stop 或 kill，不发正常 EXIT 触发强退，不修改系统网卡/路由/防火墙。失败保留原始阶段结果，不自动重复或缩短阈值。
+
+| 角色 / 阶段 | 动作 | observer 必须观察 |
+| --- | --- | --- |
+| Subject 起机 1 | 双端正向发现后保留 online 至少3s，再强退 | Online |
+| 第一次沉默 | 从确认 kill 后等待80s，不起机 | Stale（非 Offline） |
+| Subject 起机 2 | 相同合成观察键，确认双端仍可发现，至少3s，再强退 | Online（新 observation） |
+| 第二次沉默 | 从确认 kill 后等待320s，不起机 | Stale，然后记录消失（Forgotten 语义） |
+| Subject 起机 3 | 相同合成观察键重新出现，确认 observer online，至少3s | Online（新 observation） |
+| 正常结束 | owned stop、退出0、本机 absent | Offline（接受 EXIT 后的新 observation） |
+
+Observer 使用单调时钟、约0.4s 查询节奏，以完整快照中最近接受报文的 observed_secs/nanos 变化为参考；记录本地首次看到该时间戳至 Stale/Absent 的间隔（不是跨主机时钟对时、也不是内部精确事件时间）。要求相邻采样间隔不超过3秒；候选外部观察窗口 Stale 57..70s、Forgotten 297..310s，允许轮询与 IPC 延迟，不更改产品60/300秒参数。要求初始目标 absent、严格七步转换、每次重现/最终 Offline 有更晚观察时间戳、Stale 不得改变观察时间戳。沉默中出现 Offline、早/晚状态、未知顺序、采样间断、发现停用/撤销或本机进程异常均失败，不能用只有最后状态补齐遗漏。快照证明被采样的状态，不是无间断抓包，也不证明所有事件通知。observer READY 后限时600s，subject 两段静默总400s，加上启动、预检、查询与正常 stop，预计每方向7–9分钟（未实测）。首轮交换角色前先验收一方向，再决定是否补反向，不要求 Win10 在线。若需要模拟物理断链、网卡撤销/恢复，必须另外明确授权与实施方案，不能以本次进程强退替代；本机 POSIX/Windows IPC 恢复已有 P01 证据，此处只验证由实际产品强退带来的远端发现状态恢复。
+
+### 8.2 操作（CI 合并且 main CI 成功后才执行）
+
+分别从仓库根使用固定产物。以下参数是占位，按当次网络查询替换：首先在 Ubuntu 执行 observer，看到 READY 后在 Win11 执行 subject；无需临时更换 VMnet 或禁用任何适配器。
+
+```bash
+python3 tools/p02-07/verify_recovery.py p02-b1-linux.zip --role observer --isolated-account --authorized-lab --ack-plaintext --index <LINUX_INDEX> --address <LINUX_IP/PREFIX> --peer-ip <WIN11_IP> 2>&1 | tee p02-recovery-linux-observer.txt
+py -3 tools/p02-07/verify_recovery.py p02-b1-windows.zip --role subject --isolated-account --authorized-lab --ack-plaintext --index <WIN11_INDEX> --address <WIN11_IP/PREFIX> --peer-ip <LINUX_IP> 2>&1 | tee p02-recovery-win11-subject.txt
+```
+
+两端须分别返回 exit=0、observer 七步及两次 stale/一次 absent timing、subject 两次 owned forced exit、两次成功 restart、最终 graceful stop/absence。日志保留 UTC START/END 与 elapsed，输出只含固定身份的状态/时间/结果，不输出真实地址、报文或路径。仅回传脱敏报告。其他系统状态、真实断链撤销、普通账户与飞秋仍未执行。
+
+本地 Python 3.12 运行 `python3 -m unittest discover -s tools/p02-07 -v` 13 项纯测试全部 PASS（原7项+新增6项），新脚本 py_compile PASS。新增七步状态/刷新重置计时、早晚/跳步拒绝、轮询间断、时间戳回拨、错误恢复戳、模拟 owned handle kill/无 stop/等待及 absence 检查。不执行真实 LAN、未本地运行固定 Windows/Linux 二进制，实际双端 CI 及独立 main CI 仍必需。P02 整体不关闭。
