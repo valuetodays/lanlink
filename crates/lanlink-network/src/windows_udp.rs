@@ -906,8 +906,20 @@ mod tests {
         let b_port = b.socket.local_addr().unwrap().port();
         let mut buffer = vec![0; RECEIVE_BUFFER_BYTES];
         for (sender, receiver, from_port, to_port, bytes) in [
-            (&a, &b, a_port, b_port, b"1:101:fixture:host:288:synthetic\0".as_slice()),
-            (&b, &a, b_port, a_port, b"1:102:fixture:host:33:101\0".as_slice()),
+            (
+                &a,
+                &b,
+                a_port,
+                b_port,
+                b"1:101:fixture:host:288:synthetic\0".as_slice(),
+            ),
+            (
+                &b,
+                &a,
+                b_port,
+                a_port,
+                b"1:102:fixture:host:33:101\0".as_slice(),
+            ),
         ] {
             let expected = TextEnvelope::parse(bytes).unwrap();
             let destination = SocketAddrV4::new(Ipv4Addr::LOCALHOST, to_port);
@@ -925,7 +937,8 @@ mod tests {
             let start = std::time::Instant::now();
             loop {
                 if let Some(packet) =
-                    receive_packet(&receiver.socket, receiver.recv_msg, &mut buffer, to_port).unwrap()
+                    receive_packet(&receiver.socket, receiver.recv_msg, &mut buffer, to_port)
+                        .unwrap()
                 {
                     assert_eq!(packet.bytes, bytes);
                     assert_eq!(TextEnvelope::parse(&packet.bytes).unwrap(), expected);
@@ -987,7 +1000,10 @@ mod tests {
             packet.bytes = bytes.to_vec();
             packet.ingress.destination = SocketAddrV4::new(selection.address, DISCOVERY_PORT);
             assert!(text_destination_allowed(&packet, selection));
-            packet.ingress.destination.set_ip(Ipv4Addr::new(192, 0, 2, 255));
+            packet
+                .ingress
+                .destination
+                .set_ip(Ipv4Addr::new(192, 0, 2, 255));
             assert!(!text_destination_allowed(&packet, selection));
             packet.ingress.destination.set_ip(Ipv4Addr::BROADCAST);
             assert!(!text_destination_allowed(&packet, selection));
@@ -1023,11 +1039,17 @@ mod tests {
         let mut other = selection;
         other.index = 0;
         assert_eq!(
-            scoped.send_text(other, destination, message).unwrap_err().kind(),
+            scoped
+                .send_text(other, destination, message)
+                .unwrap_err()
+                .kind(),
             io::ErrorKind::InvalidInput
         );
         assert_eq!(
-            scoped.send_text(selection, destination, b"1:1:fixture:host:1:x").unwrap_err().kind(),
+            scoped
+                .send_text(selection, destination, b"1:1:fixture:host:1:x")
+                .unwrap_err()
+                .kind(),
             io::ErrorKind::InvalidInput
         );
         assert!(scoped.send_text(selection, destination, message).is_err());
