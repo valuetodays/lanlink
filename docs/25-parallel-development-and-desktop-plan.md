@@ -137,6 +137,12 @@ A–F 是本文件的局部 backlog ID，非 docs/01 的 F01–F03 产品 ID。P
 - 01B3B：正常 GUI 接入 Watch 与 LiveDevices 控制器。首次订阅成功后查询完整快照；peer 事件合并为有界 dirty 信号，最多每250ms发起一次查询（无事件且未手动刷新不发查询），保留手动 Refresh devices（已连接且无查询在途时启用）。UI 每100ms读取有界 mailbox、非阻塞查询结果；事件不是 row patch，不宣称事件与快照原子同步。订阅中断/重连即清除旧快照，在途结果作废但仍占用唯一查询槽直到结束，重新连接后必取新快照；事件在途可合并触发下一次查询。展示连接、断开重试、日志故障；worker 异常退出则提示重启 Desktop；单次查询失败可手动重试或等待下个事件，不进行无界重试。不启动/停止 Daemon、不授权网络、不修改根 workspace 或 lock。
 - 新增四项单测（旧结果丢弃、先订阅再查询及断开、事件合并与限速、两次连接间未绘制仍重查）；保留原三项订阅单测及进程 probe，新增同 GUI 控制器的 --live-probe，真实专用用户默认 disabled Daemon 不存在/连接后快照/停机清除/重启重新查询，检查两次 devices_checked 日志及独立退出。Linux native smoke 接入真实订阅和快照。Python AST 本地通过，Rust 无本地工具链，待双平台 CI（预计总14项 Desktop 单测）；非空真实 peer 与 GUI 使用体验仍待实机，固定 #249 不变。
 
+### 01B3B 验收及 01B4（2026-12-25）
+
+- [PR #93](https://github.com/valuetodays/lanlink/pull/93) 精确 head `fbb68f56d0ad61485a770a795f0e8bf40bc037a2`，[Desktop #11](https://github.com/valuetodays/lanlink/actions/runs/51714771161)、[产品 #284](https://github.com/valuetodays/lanlink/actions/runs/51714771121) 双平台 success；#10 仅一处 Rustfmt 差异，已修正。Desktop 各 14/14；实际 status/users、watch-probe、live-probe、默认 disabled Daemon 正常退出与重连、独立生命周期通过，Windows 9.750s、Ubuntu 9.710s exit=0。squash main `6e670805eab290a646ff0a930d9d8a7ad5d3a754`，[Main Desktop #12](https://github.com/valuetodays/lanlink/actions/runs/51715279319)、[Main 产品 #285](https://github.com/valuetodays/lanlink/actions/runs/51715279191) 双平台 success，实际各 14/14，Windows 9.703s、Ubuntu 10.622s exit=0；Linux native smoke 已接入订阅。真实非空 LAN 与 Windows 实际窗口待实机。
+- 01B4（B04/B05）：对完整快照做本地搜索、状态筛选、排序的索引投影，不修改 Core/Daemon/IPC 或额外查询。搜索名称、主机名、IP/端口，去除首尾空白、ASCII 大小写不敏感；名称仍为可逆 ASCII 转义，不猜旧编码或把名称当身份；输入限制256字符。筛选 All/Online/Stale/Offline；默认状态 Online/Stale/Offline 再名称排序，可选名称或数值端点排序，同值使用原快照索引确定顺序。仅快照接受或控件变化重建，最多原快照行数索引，排序键临时分配；不每帧对全表排序、不存储额外 peer 副本。显示当前数量/总数，区分 disabled、无观测、无匹配。失效/查询前清除旧投影，控制值在当前窗口保留并用于新快照，不持久化、不记录搜索词；保留原订阅、限流、手动刷新、退出独立性和日志边界。
+- 新增五项投影模型单测（名称/主机/端点与转义搜索，三态与组合筛选，名称/状态/数值端点稳定排序，替换快照保留控件，空与无匹配）及一项 DevicesPanel 接受快照/失效/复查与合成非空 headless 绘制单测。预计 Desktop 累计20项；保留真实 Release 本机 IPC 及 Linux native smoke。合成非空和 headless 不代替物理 UI/实际 LAN，Rust 无本地工具链，待精确 head 双平台门禁。无新依赖，固定 #249 不变。
+
 ## 5. 恢复实机验收
 
 维护者回家后先恢复 docs/24 当前 §8：核对当次授权私有网络、网卡编号、IP/prefix、账号和固定 ZIP，Ubuntu observer、Win11 subject；预计7–9分钟（未实测）。两端日志 exit=0 和七步状态完整通过后另行归档，后续普通账户、真实断链及飞秋兼容仍单独列项。不得提交原始网络映射/正文/秘密。

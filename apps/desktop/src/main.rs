@@ -10,6 +10,7 @@ use std::sync::{
 };
 use std::time::{Duration, Instant};
 
+mod device_list;
 mod devices;
 mod live_devices;
 mod status;

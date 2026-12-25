@@ -1,6 +1,6 @@
 # 01B2A · 真实 Desktop 状态入口
 
-状态：01B2A/B 自动化已通过，01B3A 订阅桥接已通过，01B3B GUI 自动刷新待 CI（主入口骨架，非发布候选）。基线 main `1b3ef235d6506171ca8ec6d3e22ca39f23179236`，Main GUI #4 与 Main 产品 #273 已成功。先暂用 egui/eframe 0.33.3 原型已验证的版本，Slint 保留备用，Qt 暂缓。没有最终框架或分发许可结论；后续完整核查依赖许可证与资源/IME/DPI。原始实验独立保留。
+状态：01B2A/B 自动化已通过，01B3A 订阅桥接已通过，01B3B GUI 自动刷新已通过，01B4 搜索筛选排序待 CI（主入口骨架，非发布候选）。基线 main `1b3ef235d6506171ca8ec6d3e22ca39f23179236`，Main GUI #4 与 Main 产品 #273 已成功。先暂用 egui/eframe 0.33.3 原型已验证的版本，Slint 保留备用，Qt 暂缓。没有最终框架或分发许可结论；后续完整核查依赖许可证与资源/IME/DPI。原始实验独立保留。
 
 - 独立 apps/desktop workspace，复用已存在 lanlink-core、lanlink-ipc path dependency；不改变正式产品根 workspace 及锁、CLI、Daemon、协议、网络、CI #249 ZIP。
 - 01B2A 使用真实只读 Method::Status，既有 native 同用户校验及 3s connect + 5s frame budget；无 TCP 回退、无自动 Daemon 启动或停止、无网络监听。
@@ -22,7 +22,7 @@ cargo test --manifest-path apps/desktop/Cargo.toml --locked
 cargo build --workspace --release --locked && cargo build --manifest-path apps/desktop/Cargo.toml --release --locked && python tools/desktop/verify_status.py
 ```
 
-预计首次构建数分钟；01B2A 过程测试实测 Windows 0.625s、Ubuntu 1.249s；01B2B 主线 Windows 1.000s、Ubuntu 2.346s；01B3A 主线 Windows 5.375s、Ubuntu 5.106s；01B3B 扩展待测；Windows 不执行 native smoke，Linux 需要与实验同样的图形依赖和 Xvfb。脚本拒绝未知现存 Daemon，仅清理自有进程，默认 discovery disabled，未访问实际 LAN。P02.07B3 保留原固定 #249 实机，普通账户、真实断链及飞秋兼容仍未验收。
+预计首次构建数分钟；01B2A 过程测试实测 Windows 0.625s、Ubuntu 1.249s；01B2B 主线 Windows 1.000s、Ubuntu 2.346s；01B3A 主线 Windows 5.375s、Ubuntu 5.106s；01B3B 主线 Windows 9.703s、Ubuntu 10.622s；01B4 待测；Windows 不执行 native smoke，Linux 需要与实验同样的图形依赖和 Xvfb。脚本拒绝未知现存 Daemon，仅清理自有进程，默认 discovery disabled，未访问实际 LAN。P02.07B3 保留原固定 #249 实机，普通账户、真实断链及飞秋兼容仍未验收。
 
 ## 01B2A 实际验收
 
@@ -47,8 +47,17 @@ A 新增三项单测（重连 sticky resync、六类 peer 事件合并与 fixtur
 
 [PR #92](https://github.com/valuetodays/lanlink/pull/92) 精确 head `4ceb73e46a791b5cce6cdb6446ddcd0ba3da7bd3`，[Desktop #8](https://github.com/valuetodays/lanlink/actions/runs/51713368140)、[产品 #281](https://github.com/valuetodays/lanlink/actions/runs/51713368145) 双平台 success；#7 仅 Rustfmt 两处差异，已修正。实际各 10/10；真实订阅 absent/connect/owned normal stop/disconnect/reconnect，Windows 5.391s、Ubuntu 9.312s exit=0。squash main `b2f2134b61318a1357f35ff2ac16e2878bbc4108`，[Main Desktop #9](https://github.com/valuetodays/lanlink/actions/runs/51713958335)、[Main 产品 #282](https://github.com/valuetodays/lanlink/actions/runs/51713958327) 双平台 success，实际各 10/10，Windows 5.375s、Ubuntu 5.106s exit=0。Linux native window、真实 disabled users 与正常 Daemon 独立生命周期通过；真实 LAN、Windows 实际窗口仍待验收。
 
-## 01B3B GUI 自动刷新（待 CI）
+## 01B3B GUI 自动刷新（CI verified）
 
 01B3B：正常 GUI 接入 Watch 与 LiveDevices 控制器。首次订阅成功后查询完整快照；peer 事件合并为有界 dirty 信号，最多每250ms发起一次查询（无事件且未手动刷新不发查询），保留手动 Refresh devices（已连接且无查询在途时启用）。UI 每100ms读取有界 mailbox、非阻塞查询结果；事件不是 row patch，不宣称事件与快照原子同步。订阅中断/重连即清除旧快照，在途结果作废但仍占用唯一查询槽直到结束，重新连接后必取新快照；事件在途可合并触发下一次查询。展示连接、断开重试、日志故障；worker 异常退出则提示重启 Desktop；单次查询失败可手动重试或等待下个事件，不进行无界重试。不启动/停止 Daemon、不授权网络、不修改根 workspace 或 lock。
 
 新增四项单测（旧结果丢弃、先订阅再查询及断开、事件合并与限速、两次连接间未绘制仍重查）；保留原三项订阅单测及进程 probe，新增同 GUI 控制器的 --live-probe，真实专用用户默认 disabled Daemon 不存在/连接后快照/停机清除/重启重新查询，检查两次 devices_checked 日志及独立退出。Linux native smoke 接入真实订阅和快照。Python AST 本地通过，Rust 无本地工具链，待双平台 CI（预计总14项 Desktop 单测）；非空真实 peer 与 GUI 使用体验仍待实机，固定 #249 不变。
+
+
+[PR #93](https://github.com/valuetodays/lanlink/pull/93) 精确 head `fbb68f56d0ad61485a770a795f0e8bf40bc037a2`，[Desktop #11](https://github.com/valuetodays/lanlink/actions/runs/51714771161)、[产品 #284](https://github.com/valuetodays/lanlink/actions/runs/51714771121) 双平台 success；#10 仅一处 Rustfmt 差异，已修正。Desktop 各 14/14；实际 status/users、watch-probe、live-probe、默认 disabled Daemon 正常退出与重连、独立生命周期通过，Windows 9.750s、Ubuntu 9.710s exit=0。squash main `6e670805eab290a646ff0a930d9d8a7ad5d3a754`，[Main Desktop #12](https://github.com/valuetodays/lanlink/actions/runs/51715279319)、[Main 产品 #285](https://github.com/valuetodays/lanlink/actions/runs/51715279191) 双平台 success，实际各 14/14，Windows 9.703s、Ubuntu 10.622s exit=0；Linux native smoke 已接入订阅。真实非空 LAN 与 Windows 实际窗口待实机。
+
+## 01B4 搜索、筛选与排序（待 CI）
+
+01B4（B04/B05）：对完整快照做本地搜索、状态筛选、排序的索引投影，不修改 Core/Daemon/IPC 或额外查询。搜索名称、主机名、IP/端口，去除首尾空白、ASCII 大小写不敏感；名称仍为可逆 ASCII 转义，不猜旧编码或把名称当身份；输入限制256字符。筛选 All/Online/Stale/Offline；默认状态 Online/Stale/Offline 再名称排序，可选名称或数值端点排序，同值使用原快照索引确定顺序。仅快照接受或控件变化重建，最多原快照行数索引，排序键临时分配；不每帧对全表排序、不存储额外 peer 副本。显示当前数量/总数，区分 disabled、无观测、无匹配。失效/查询前清除旧投影，控制值在当前窗口保留并用于新快照，不持久化、不记录搜索词；保留原订阅、限流、手动刷新、退出独立性和日志边界。
+
+新增五项投影模型单测（名称/主机/端点与转义搜索，三态与组合筛选，名称/状态/数值端点稳定排序，替换快照保留控件，空与无匹配）及一项 DevicesPanel 接受快照/失效/复查与合成非空 headless 绘制单测。预计 Desktop 累计20项；保留真实 Release 本机 IPC 及 Linux native smoke。合成非空和 headless 不代替物理 UI/实际 LAN，Rust 无本地工具链，待精确 head 双平台门禁。无新依赖，固定 #249 不变。
