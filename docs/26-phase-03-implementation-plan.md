@@ -1,6 +1,6 @@
 # 26 · P03 文本消息实施计划
 
-状态：2026-12-25 · P03.01A 协议研究与设计；尚未实现文本收发，尚未验收。依据 [产品路线](01-product-roadmap.md)、[通信协议设计](06-protocol-design.md) 和 [并行研发计划](25-parallel-development-and-desktop-plan.md) §0，GUI 为主要产品入口，CLI 为调试、自动化、无桌面环境的正式核心辅助入口。
+状态：2026-12-25 · P03.01A/B 双平台 CI 已通过；P03.02A 纯 Core 接收状态实现待 CI，尚未接入真实文本收发，尚未实机验收。依据 [产品路线](01-product-roadmap.md)、[通信协议设计](06-protocol-design.md) 和 [并行研发计划](25-parallel-development-and-desktop-plan.md) §0，GUI 为主要产品入口，CLI 为调试、自动化、无桌面环境的正式核心辅助入口。
 
 ## 1. 研发基线与边界
 
@@ -71,3 +71,22 @@ P03.01A 已通过 [PR #103](https://github.com/valuetodays/lanlink/pull/103)、[
 - 新增 13 项单测：ASCII/UTF8 字节夹具、四种 SENDMSG flags、两种 ACK、数字边界、命令/flags 拒绝、编码负例、名字校验、正文控制字符、NUL 终止、完整 8192-byte 边界、发现相互隔离、确定性短随机样本。保留原发现 8 项测试及产品/Desktop 回归。执行 `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets --locked -- -D warnings`、`cargo test --workspace --locked` 与仓库既有双平台 CI；当前执行环境未安装 Rust，实际结果待 PR CI，不提前标 verified。
 
 本次不改变网络默认关闭、UDP 调度、Daemon、IPC、GUI 或 CLI，不新增依赖；下一步仅在 PR 和 main 门禁成功后进入 P03.02 状态机。飞秋实际线协议和 Windows/Linux LAN 收发仍未验证。
+
+## 7. P03.01B 实际验收及 P03.02 分批计划（2026-12-25）
+
+[PR #104](https://github.com/valuetodays/lanlink/pull/104) 精确 head `d99bb2dcd834e62ed05fd5d64e8203bb8666c9aa`，[PR 产品 #307](https://github.com/valuetodays/lanlink/actions/runs/51756685226)、[PR Desktop #32](https://github.com/valuetodays/lanlink/actions/runs/51756685286) success；squash main `cd7a78dcdfd7622649d221ff4d3357ecc338327d`，[Main 产品 #308](https://github.com/valuetodays/lanlink/actions/runs/51757231429)、[Main Desktop #33](https://github.com/valuetodays/lanlink/actions/runs/51757231447) Windows/Ubuntu 均 success。实际 main 作业日志各 Core 72/72（其中 ipmsg_text 13/13）、Desktop 46/46，均零失败、零忽略。
+
+| 子任务 | 范围 | 验收 |
+| --- | --- | --- |
+| P03.02A | 接收去重、有界缓存、重复/冲突、ACK 回复决策 | 完整 PeerKey + 报文号、授权负例、重复 ACK 上限、固定过期和容量、会话清除 |
+| P03.02B | 消息 ID、发送状态与 ACK 匹配 | 独立应用 ID、原报文号/来源/scope/会话匹配、乱序及异常状态 |
+| P03.02C | 超时、有限重试、资源限制及异常恢复 | 单调时钟、不可变重试 bytes、次数/间隔/总时限、在途容量、重启及失效 |
+
+### P03.02A 纯 Core 接收状态契约（待 CI）
+
+- 新增 `crates/lanlink-core/src/text_receive.rs`，复用 `TextEnvelope::parse`、`PeerKey`、`valid_source`。调用者必须独立提供经过当前文本单播授权的精确 PeerKey 以及实际入口 scope/endpoint；发现本身不构成授权。拒绝缺失授权、scope 0、非法来源、scope/endpoint 及原始身份 bytes 不匹配。不触发网络、日志或持久化。
+- 以完整 PeerKey + u32 报文号为键，保存准确正文、encoding 和 ACK 请求标志，避免哈希碰撞误判；等价的数字前导零仍为同一消息。新键 Accepted（仅 Core 接纳，不是 UI 投递），相同内容与标志 Duplicate（不重复投递），不同内容或标志 Conflict（不覆盖、不 ACK）。不同 peer/scope/报文号独立，乱序、回绕本身不作丢弃理由；接收 ACK 仅分类 IncomingAck，不进入去重或产生回复，匹配留 B。
+- 全局记录容量默认 1024，最大 4096；保留期限默认 120 秒，最大 300 秒，单调时间从首次接纳开始计算，达到边界即清除，重复不续期。满时不驱逐未到期记录，拒绝新项且不回复；已有项仍能判重。缓存正文及身份由原 codec 8192-byte 完整数据报和 255-byte 各身份上限约束，实际 RSS 尚未测量。明确 advance 清理、拒绝时钟回退；授权或会话失效由 owner 调用 forget_all，同时丢弃旧回复决定。过期/重启后不保证永久去重。
+- 请求 ACK 的新消息产生一次即时回复决定（scope、原来源 endpoint、原 SENDMSG 报文号）；相同有效重复最多追加两次，任意两次至少间隔 1 秒，每键总计最多 3 次决定，不排队，不代表实际发包。无 ACK 请求、冲突、容量满、非法或未授权数据均不回复。P03.03 接入时须先确保接收队列可接纳、将首次接纳与投递协调，重新验证授权及当前会话、实际入口单播/完整报文、全局及每来源节流；此处不实现真实网络或声称防重放、可靠投递。以上容量、期限、ACK 次数/间隔为初始工程参数，后续按实际测试调整。
+- 新增 13 项单测：首次接纳及 ACK 路由、无 ACK、重复节流与次数、内容/标志冲突、数字规范化、完整身份隔离、乱序/回绕、容量满、首次接纳到期、授权负例、坏报文及 ACK 不循环、时钟与会话清除、非法策略。预计 Core 85 项、Desktop 46 项（未执行）。本地无 Rust/cargo/rustfmt，待实际精确 head 双平台产品及 Desktop CI；不跳过 fmt、Clippy、locked test/build、产物及原有真实进程回归。
+- P03.02B/C、P03.03、Daemon/IPC/GUI/CLI 暂不开发；P02 固定 #249 与实机遗留不变。本阶段不改变网络默认关闭或产品行为。
