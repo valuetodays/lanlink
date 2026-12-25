@@ -348,3 +348,15 @@ D1c 本批：
 - 每次派发刷新 snapshot/peer，失效立即同步至 inbox/SendState。提交成功只记 Submitted；Transport 未分类的 IO 错误保守记 Indeterminate 并终止，不猜测未提交；关闭清除正文/报文与授权，保留有界终态结果（重复关闭不重复追加），正常超时不关闭发现。
 - 7 个新增 fake Transport 测试：错源/错号/重复 ACK，原 bytes/无赶工/重试耗尽，首次/ACK共享 token，8 候选轮转，限流不保留 attempt及迟到 ACK，ACK/重试交替，scope失效与不确定 IO终态。预计 Core 143、Network Windows 43/Ubuntu37、Desktop46，以实际 CI 为准。未在本地运行 cargo。
 - 仅模拟 Transport；不接实际持久 PacketOwner、Daemon、IPC、GUI、CLI，不开办公网络。D2 隔离 fixture 及 E 显式 opt-in 仍待实施。P02 固定 #249、家庭实机遗留及飞秋兼容均保持不变。
+
+
+## 25. P03.03D1c 实证与 D2a Linux 隔离原生会话（2026-12-25）
+
+[PR #122](https://github.com/valuetodays/lanlink/pull/122) 首次产品 #356 因 15 处 rustfmt 差异失败，修正后最终 head `cda09a21ac0f7d4d57b08e9b4ff47615b04d2c3e` 的 [PR 产品 #357](https://github.com/valuetodays/lanlink/actions/runs/51807848702) / [Desktop #71](https://github.com/valuetodays/lanlink/actions/runs/51807848685) 四 jobs success。独立 main `238d60b1fdd55d6cd376cef177bb5088fb07ac04` 的 [Main 产品 #358](https://github.com/valuetodays/lanlink/actions/runs/51808345787) / [Desktop #72](https://github.com/valuetodays/lanlink/actions/runs/51808345826) 四 jobs success：实际日志 Windows/Ubuntu Core 各143/143、Network 43/43及37/37、新增 D1c 各7/7、Desktop 各46/46，以上套件均零失败/忽略；既有特殊 fixture 独立执行。D1 已通过 fake Transport 门禁，不等同真实 UDP。
+
+D2 拆分为独立可核验增量，先 Linux 再扩大故障及平台覆盖：
+- D2a（本次）：复用现有 Linux user/netns、选中/排除双 veth，新增一个仅编入 unit-test binary 的命名空间专用测试；真实 NativeUdp 和原 Session/共享内存号源/精确授权/SendState/TextInbox，全链路 discovery→首次发送→错号 ACK 且暂不返回有效 ACK→原 bytes 重试→正确 ACK→真实入站重复 SENDMSG→一份入队与一次 ACK→关闭与端口释放。Python 独立对端验证实际源/端口、原字节与共享序列、排除链路安静。实际等待使用单调时钟且有界，不伪造 NativeAuthorization/ingress；无新增产品入口、不使用实际办公/家庭网卡。
+- D2b：Linux 扩充乱序、入队满载、迟到/丢失 ACK 到期、撤销与重连拒绝，按测试证据明确状态与收发限制。
+- D2c：Windows 隔离完整 Session 验证，复用既有 Winsock/私有环境能力；若 hosted runner 无法提供真实受控多网卡拓扑，明确 blocked 并保留可运行的 fixture/loopback 证据，不能将 Linux、模拟测试或仅 native loopback 当作 Windows 真实会话通过。未经维护者授权不对物理网卡发报文。D2 整体在满足目标证据或明确记录阻塞前不宣称完成。
+
+D2a 验证方式：普通 Windows/Ubuntu workspace 执行原套件；Linux 新专用测试标记 ignore（仅常规 cargo test 不执行），在产品 CI 增加独立必需步骤，准确从 cargo JSON 获取本次 lib test 可执行文件后由现有 Python harness 在新 namespace 中执行 exact test，要求 1 passed / 0 failed / 0 ignored 和专用 PASS marker 及独立 peer assertions；测试二进制不进入产品产物。脚本要求独立 namespace、只有预期 TEST-NET 地址、无 default route，固定选中接口；保留原 P02 隔离/下载 Release 门禁和 Desktop 范围。未本地执行 cargo，实际结果以精确 PR/Main CI 日志为准。D2a 仅 Linux 真实受控 UDP，Windows 此批只做原有回归，不替代 D2c 及家庭实机。持久 PacketOwner、Daemon opt-in、IPC、GUI、CLI 都不提前。P02 固定 #249 和全部实机遗留不变。
