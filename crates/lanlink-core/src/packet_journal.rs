@@ -11,8 +11,7 @@ use std::path::{Path, PathBuf};
 const MAGIC: &[u8; 8] = b"LLPN0001";
 const RECORD_BYTES: usize = 24;
 pub const RESERVATION_SIZE: u32 = 4096;
-const MAX_BYTES: u64 =
-    (2 + u32::MAX as u64 / RESERVATION_SIZE as u64) * RECORD_BYTES as u64;
+const MAX_BYTES: u64 = (2 + u32::MAX as u64 / RESERVATION_SIZE as u64) * RECORD_BYTES as u64;
 
 fn invalid(reason: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, reason)
