@@ -1,0 +1,66 @@
+{
+  "schema": 1,
+  "scenario": "desktop-prototype-v1",
+  "steps": [
+    {
+      "action": "render_initial",
+      "expected": "devices:3;online:1;stale:1;offline:1"
+    },
+    {
+      "action": "filter_ubuntu",
+      "expected": "devices:1;selected:none"
+    },
+    {
+      "action": "select_ubuntu",
+      "expected": "selected:ubuntu-demo"
+    },
+    {
+      "action": "edit_composer",
+      "expected": "Hello，中文\n第二行"
+    },
+    {
+      "action": "open_confirm",
+      "expected": "dialog:open"
+    },
+    {
+      "action": "cancel_confirm",
+      "expected": "dialog:closed;confirmed:false"
+    },
+    {
+      "action": "open_confirm",
+      "expected": "dialog:open"
+    },
+    {
+      "action": "accept_confirm",
+      "expected": "dialog:closed;confirmed:true"
+    },
+    {
+      "action": "toggle_theme",
+      "expected": "theme:dark"
+    },
+    {
+      "action": "close_window",
+      "expected": "closed"
+    }
+  ],
+  "devices": [
+    {
+      "id": "windows-demo",
+      "name": "Windows Demo",
+      "state": "online"
+    },
+    {
+      "id": "ubuntu-demo",
+      "name": "Ubuntu Demo",
+      "state": "stale"
+    },
+    {
+      "id": "offline-demo",
+      "name": "Offline Demo",
+      "state": "offline"
+    }
+  ],
+  "initial_theme": "light",
+  "filter_query": "Ubuntu",
+  "composer_text": "Hello，中文\n第二行"
+}
