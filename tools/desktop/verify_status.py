@@ -30,6 +30,7 @@ def cycle(root, env):
     # Refuse to operate on an existing or unknown daemon.
     invoke([str(CLI), "status"], env, 3, stderr="Error: NOT_RUNNING\n")
     invoke([str(DESKTOP), "--status-probe"], env, 3, "NOT_RUNNING\n")
+    invoke([str(DESKTOP), "--devices-probe"], env, 3, "NOT_RUNNING\n", timeout=35)
     ready = root / "ready.txt"
     errors = root / "daemon-stderr.txt"
     with ready.open("wb") as out, errors.open("wb") as err:
@@ -46,16 +47,18 @@ def cycle(root, env):
                 raise AssertionError("daemon readiness timed out")
             for _ in range(2):
                 invoke([str(DESKTOP), "--status-probe"], env, 0, "RUNNING\n")
+                invoke([str(DESKTOP), "--devices-probe"], env, 0, "DISABLED\n", timeout=35)
                 require(proc.poll() is None, "desktop query stopped daemon")
             if os.name != "nt":
                 invoke(["timeout", "30s", "xvfb-run", "-a", str(DESKTOP), "--window-smoke"],
-                       env, 0, "[PASS] desktop native window and real status query\n",
+                       env, 0, "[PASS] desktop native window and real status and devices queries\n",
                        timeout=35)
                 require(proc.poll() is None, "closing desktop stopped daemon")
             invoke([str(CLI), "status"], env, 0, "running\n")
             invoke([str(CLI), "stop"], env, 0, "stopped\n")
             require(proc.wait(timeout=10) == 0, "daemon exit failed")
             invoke([str(DESKTOP), "--status-probe"], env, 3, "NOT_RUNNING\n")
+            invoke([str(DESKTOP), "--devices-probe"], env, 3, "NOT_RUNNING\n", timeout=35)
         finally:
             if proc.poll() is None:
                 proc.kill()
@@ -63,10 +66,12 @@ def cycle(root, env):
     require(errors.read_bytes() == b"", "daemon stderr not empty")
     logs = "".join(p.read_text(encoding="utf-8") for p in root.glob("lanlink-desktop-*.log"))
     count = 5 if os.name != "nt" else 4
-    require(logs.count("event=status_checked") == count, "desktop log count mismatch")
+    require(logs.count("event=status_checked") == count, "desktop status log count mismatch")
+    require(logs.count("event=devices_checked") == count, "desktop devices log count mismatch")
     require("role=desktop" in logs, "desktop role missing")
     require(str(root) not in logs, "log path leaked")
     print("[PASS] absent, running, repeat query, own daemon normal exit, absent, desktop logs", flush=True)
+    print("[PASS] real users IPC: absent, discovery disabled, repeat, absent; device logs", flush=True)
     if os.name != "nt":
         print("[PASS] actual Linux window and independent daemon lifecycle", flush=True)
 
