@@ -54,27 +54,9 @@ jobs:
           rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy
           rustc -Vv
           cargo -V
-      - name: Require committed desktop lock (draft bootstrap only)
+      - name: Require committed desktop lock
         shell: bash
-        run: |
-          set -euo pipefail
-          if [[ ! -f apps/desktop/Cargo.lock ]]; then
-            if [[ "$RUNNER_OS" == Linux && "$GITHUB_EVENT_NAME" == pull_request ]]; then
-              cargo generate-lockfile --manifest-path "$MANIFEST"
-              echo '[LOCK_BEGIN]'
-              cat apps/desktop/Cargo.lock
-              echo '[LOCK_END]'
-              cargo fmt --manifest-path "$MANIFEST"
-              echo '[MAIN_BEGIN]'
-              cat apps/desktop/src/main.rs
-              echo '[MAIN_END]'
-              echo '[STATUS_BEGIN]'
-              cat apps/desktop/src/status.rs
-              echo '[STATUS_END]'
-            fi
-            echo 'Desktop lock must be committed; bootstrap intentionally fails.'
-            exit 1
-          fi
+        run: test -f apps/desktop/Cargo.lock
       - name: Linux GUI dependencies
         if: runner.os == 'Linux'
         shell: bash

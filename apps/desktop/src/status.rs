@@ -39,7 +39,11 @@ pub struct Reading {
 fn read_status() -> Reading {
     let start = Instant::now();
     let id = format!("desktop-{}-status", std::process::id());
-    let status = match lanlink_ipc::request_until(Method::Status, &id, start + CONNECT_BUDGET + FRAME_BUDGET) {
+    let status = match lanlink_ipc::request_until(
+        Method::Status,
+        &id,
+        start + CONNECT_BUDGET + FRAME_BUDGET,
+    ) {
         Ok(State::Running) => Status::Running,
         Ok(State::Stopping) => Status::Failed(ErrorCode::InvalidFrame),
         Err(error) => Status::Failed(error),
@@ -47,14 +51,20 @@ fn read_status() -> Reading {
     // Logger creation and synchronous file IO stay off the UI thread.
     let log_failed = LogConfig::from_env()
         .and_then(|config| Logger::new(config, Role::Desktop))
-        .and_then(|logger| logger.record(Event {
-            level: if status == Status::Running { Level::Info } else { Level::Warn },
-            component: "ipc",
-            name: "status_checked",
-            request_id: None,
-            result: Some(if status == Status::Running { 0 } else { 1 }),
-            elapsed: Some(start.elapsed()),
-        }))
+        .and_then(|logger| {
+            logger.record(Event {
+                level: if status == Status::Running {
+                    Level::Info
+                } else {
+                    Level::Warn
+                },
+                component: "ipc",
+                name: "status_checked",
+                request_id: None,
+                result: Some(if status == Status::Running { 0 } else { 1 }),
+                elapsed: Some(start.elapsed()),
+            })
+        })
         .is_err();
     Reading { status, log_failed }
 }
@@ -67,7 +77,10 @@ pub struct StatusPanel {
 impl Default for StatusPanel {
     fn default() -> Self {
         Self {
-            reading: Reading { status: Status::Idle, log_failed: false },
+            reading: Reading {
+                status: Status::Idle,
+                log_failed: false,
+            },
             pending: None,
         }
     }
@@ -87,9 +100,11 @@ impl StatusPanel {
             return false;
         }
         let (tx, rx) = sync_channel(1);
-        match thread::Builder::new().name("desktop-status".to_owned()).spawn(move || {
-            let _ = tx.send(query());
-        }) {
+        match thread::Builder::new()
+            .name("desktop-status".to_owned())
+            .spawn(move || {
+                let _ = tx.send(query());
+            }) {
             Ok(_) => {
                 self.reading.status = Status::Checking;
                 self.pending = Some(rx);
@@ -140,7 +155,10 @@ mod tests {
         let (release, wait) = sync_channel(1);
         assert!(panel.refresh_with(move || {
             wait.recv_timeout(Duration::from_secs(2)).unwrap();
-            Reading { status: Status::Running, log_failed: false }
+            Reading {
+                status: Status::Running,
+                log_failed: false,
+            }
         }));
         assert_eq!(panel.reading.status, Status::Checking);
         panel.poll();
@@ -149,7 +167,10 @@ mod tests {
         release.send(()).unwrap();
         finish(&mut panel);
         assert_eq!(panel.reading.status, Status::Running);
-        assert!(panel.refresh_with(|| Reading { status: Status::Failed(ErrorCode::Timeout), log_failed: true }));
+        assert!(panel.refresh_with(|| Reading {
+            status: Status::Failed(ErrorCode::Timeout),
+            log_failed: true
+        }));
         finish(&mut panel);
         assert_eq!(panel.reading.status, Status::Failed(ErrorCode::Timeout));
         assert!(panel.reading.log_failed);
@@ -168,7 +189,13 @@ mod tests {
 
     #[test]
     fn expected_errors_distinct() {
-        assert_ne!(Status::Failed(ErrorCode::NotRunning).label(), Status::Failed(ErrorCode::AccessDenied).label());
-        assert_ne!(Status::Failed(ErrorCode::Timeout).label(), Status::Running.label());
+        assert_ne!(
+            Status::Failed(ErrorCode::NotRunning).label(),
+            Status::Failed(ErrorCode::AccessDenied).label()
+        );
+        assert_ne!(
+            Status::Failed(ErrorCode::Timeout).label(),
+            Status::Running.label()
+        );
     }
 }

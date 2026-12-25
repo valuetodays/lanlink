@@ -7,7 +7,7 @@
 - 初始自动查询一次，手动 Refresh。至多一个后台 worker + 容量一 channel。UI 每50ms 非阻塞 poll（仅在请求期间）；重复刷新禁止；不显示旧 Running 为当前。状态成功仅表示最后一次检查，未启用持续监控。明确区分 NOT_RUNNING、ACCESS_DENIED、TIMEOUT、INVALID_FRAME、UNSUPPORTED_VERSION 及其它失败；线程结束或启动失败不虚报成功。
 - 在同一个后台 worker 使用已有统一 Logger Role::Desktop，固定事件 status_checked，无 peer、请求内容、路径；日志失败显示提示，非状态成功替代。关闭 GUI 不等待或停止 Daemon；进程退出可取消尚在途的只读请求，没有持久化或主动网络副作用。
 - 暂用英文，设备列表/消息发送明确不可用；本增量无模拟设备。后续 01B2B/01B3 处理真实设备列表及刷新/状态事件，不提前开发消息功能。
-- 本地无 Rust 工具链；临时 draft bootstrap 用实际 Cargo 生成独立 Cargo.lock 和 rustfmt 输出，取回后提交、去掉 bootstrap；缺锁必须失败，禁止合并未绿的候选。CI 双平台 fmt/Clippy/test/Release，实际同一 IPC worker 的 --status-probe 以及真实自有 Daemon lifecycle 测试；Linux Xvfb --window-smoke 检查实际窗口启动与关闭不影响 Daemon。Windows 实际窗口待用户验收；模型单测不是 GUI 交互验收。根产品双平台 CI 独立保留。
+- 本地无 Rust 工具链；draft bootstrap [Desktop CI #1](https://github.com/valuetodays/lanlink/actions/runs/51704433946) Ubuntu job 159833341908 实际生成独立 Cargo.lock（303 packages）和 rustfmt 输出；已精确取回、提交并移除 bootstrap；缺锁必须失败，禁止合并未绿的候选。CI 双平台 fmt/Clippy/test/Release，实际同一 IPC worker 的 --status-probe 以及真实自有 Daemon lifecycle 测试；Linux Xvfb --window-smoke 要求实际 Running 状态并检查窗口启动与关闭不影响 Daemon。Windows 实际窗口待用户验收；模型单测不是 GUI 交互验收。根产品双平台 CI 独立保留。
 
 ## 命令（锁文件及 CI 成功后）
 

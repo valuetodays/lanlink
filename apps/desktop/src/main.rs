@@ -3,7 +3,10 @@
 use eframe::egui;
 use lanlink_core::ipc::ErrorCode;
 use status::{Status, StatusPanel};
-use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 use std::time::{Duration, Instant};
 
 mod status;
@@ -24,7 +27,10 @@ impl eframe::App for Desktop {
             if self.panel.reading.log_failed {
                 ui.label("File logging unavailable");
             }
-            if ui.add_enabled(!self.panel.busy(), egui::Button::new("Refresh status")).clicked() {
+            if ui
+                .add_enabled(!self.panel.busy(), egui::Button::new("Refresh status"))
+                .clicked()
+            {
                 self.panel.refresh();
             }
             ui.separator();
@@ -35,8 +41,11 @@ impl eframe::App for Desktop {
         }
         if let Some(done) = &self.smoke {
             self.frames = self.frames.saturating_add(1);
-            if self.frames >= 3 && !self.panel.busy() && !self.panel.reading.log_failed
-                && matches!(self.panel.reading.status, Status::Running | Status::Failed(ErrorCode::NotRunning)) {
+            if self.frames >= 3
+                && !self.panel.busy()
+                && !self.panel.reading.log_failed
+                && self.panel.reading.status == Status::Running
+            {
                 done.store(true, Ordering::Relaxed);
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             } else {
@@ -59,9 +68,14 @@ fn native(smoke: bool) -> Result<(), String> {
             cc.egui_ctx.set_visuals(egui::Visuals::light());
             let mut panel = StatusPanel::default();
             panel.refresh();
-            Ok(Box::new(Desktop { panel, smoke: app_done, frames: 0 }))
+            Ok(Box::new(Desktop {
+                panel,
+                smoke: app_done,
+                frames: 0,
+            }))
         }),
-    ).map_err(|_| "Desktop window failed".to_owned())?;
+    )
+    .map_err(|_| "Desktop window failed".to_owned())?;
     if let Some(done) = done {
         if !done.load(Ordering::Relaxed) {
             return Err("Native desktop smoke incomplete".to_owned());
