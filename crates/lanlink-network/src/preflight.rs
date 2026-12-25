@@ -179,8 +179,8 @@ mod platform {
     use super::*;
     use crate::windows_route::{self, AddressState, RouteObservation};
     use lanlink_core::discovery_policy::{DISCOVERY_PORT, InterfaceSelection, Subnet};
-    use std::net::Ipv4Addr;
     use lanlink_core::ipmsg_discovery::DiscoveryMode;
+    use std::net::Ipv4Addr;
 
     const MIB_IPPROTO_LOCAL: u32 = 2;
 
@@ -258,9 +258,11 @@ mod platform {
     }
 
     pub(super) fn check(action: DiscoveryAction) -> io::Result<()> {
-        check_route(action.interface, *action.destination.ip(), |state, route| {
-            acceptable(action, state, route)
-        })
+        check_route(
+            action.interface,
+            *action.destination.ip(),
+            |state, route| acceptable(action, state, route),
+        )
     }
 
     pub(super) fn check_text(
@@ -395,7 +397,13 @@ mod platform {
         fn text_route_requires_direct_non_loopback_unicast() {
             let action = action(DiscoveryMode::AnswerEntry);
             let valid = |row: &RouteObservation| {
-                acceptable_route(action.interface, *action.destination.ip(), state(), row, false)
+                acceptable_route(
+                    action.interface,
+                    *action.destination.ip(),
+                    state(),
+                    row,
+                    false,
+                )
             };
             let mut row = route(action);
             assert!(valid(&row));
