@@ -55,3 +55,19 @@
 - 用户回家后再执行这些实机项；先确认实际网络、网卡和地址，不能沿用历史地址。脚本给出 Git Bash 单行命令、开始/结束时间与预计耗时，使用新 P03 固定产物。P02 固定 #249 及原验收记录保持独立。
 
 每个子任务按 [工程验证](04-development-and-verification.md) 与 [CI 门禁](13-ci-quality-gate.md) 审查精确 PR head 双平台产品/桌面 CI，squash 后独立确认 main CI；能力矩阵仅依据实际证据更新。本阶段总体目标仍待验证。
+
+
+## 6. P03.01B 文本/ACK codec 实现契约（2026-12-25，待 CI）
+
+P03.01A 已通过 [PR #103](https://github.com/valuetodays/lanlink/pull/103)、[PR CI #305](https://github.com/valuetodays/lanlink/actions/runs/51754040414)、[Main CI #306](https://github.com/valuetodays/lanlink/actions/runs/51754583329) 双平台产品检查，main `9c0a759c0bd29f855cb0c28592ced1f596f4d624`；文档-only 改动不触发 Desktop 路径过滤，上一 Desktop main #31 已通过。
+
+在固定上游版本 [MsgMng::MakeMsg](https://github.com/shirouzu/ipmsg/blob/733f2515b34f7a5f84342448540b1a61d9f1dd0b/src/msgmng.cpp#L566-L616) 中，头部为十进制版本/报文号/身份/命令的冒号分隔形式，正文区跟随，长度包含末尾 NUL；可选扩展另有处理。LanLink 本次只接受无附加扩展的严格子集，目标飞秋可能存在不同做法，待实机核对。
+
+- 新建 `crates/lanlink-core/src/ipmsg_text.rs`（`TextEnvelope`、`TextPayload`、`TextEncoding`、`TextError`），仅纯 Rust 字节处理。共享既有 discovery 的 crate-private 头字段解析/有界写入，公开发现 parse/encode 仍校验原有四种模式、保留原身份和扩展 bytes；发现与文本命令白名单分离。
+- SENDMSG 仅允许低位 0x20 + 可选 SENDCHECKOPT、UTF8OPT（四种组合）；RECVMSG 仅允许低位 0x21 + 可选 UTF8OPT。拒绝 CAPUTF8OPT、加密、密封、广播、自动回复、附件及所有未实现 flags，不依赖未知编码的猜测。
+- 有 UTF8OPT 时对身份及文本做严格 UTF-8 校验；无该标志时只能是 ASCII；名字非空、最长各 255 bytes，不含冒号或控制字符。正文非空，可包含冒号、LF、TAB；拒绝 CR、其他控制字符及 NUL，未来 UI/CLI 如需 CRLF 归一化应在编码前显式处理。
+- 正文或 ACK 原报文号末尾要求恰好一个 NUL，不允许附加字段或尾部垃圾。报文号为 u32（包括 0 和最大值），继承头字段十进制最多 20 字符的读取规则，值须落入 u32；ACK 引用为至多 10 位 ASCII 十进制、u32 范围。编码时使用规范十进制、不保留前导零，ACK 自身报文号与被确认报文号明确区分。该规则仅用于文本，不修改发现的 u64 报文号。
+- 完整 datagram（头、正文或 ACK、NUL）最多 8192 bytes；最大正文随头部长度计算，不截断。接收 codec 不分配正文，编码在完整长度检查后分配；调用方必须提供未截断数据报，codec 本身不管理 socket、身份授权、ACK 发送或重试。禁止将 envelope/payload 的 Debug 输出写入默认日志。
+- 新增 13 项单测：ASCII/UTF8 字节夹具、四种 SENDMSG flags、两种 ACK、数字边界、命令/flags 拒绝、编码负例、名字校验、正文控制字符、NUL 终止、完整 8192-byte 边界、发现相互隔离、确定性短随机样本。保留原发现 8 项测试及产品/Desktop 回归。执行 `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets --locked -- -D warnings`、`cargo test --workspace --locked` 与仓库既有双平台 CI；当前执行环境未安装 Rust，实际结果待 PR CI，不提前标 verified。
+
+本次不改变网络默认关闭、UDP 调度、Daemon、IPC、GUI 或 CLI，不新增依赖；下一步仅在 PR 和 main 门禁成功后进入 P03.02 状态机。飞秋实际线协议和 Windows/Linux LAN 收发仍未验证。

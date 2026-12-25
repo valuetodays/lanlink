@@ -59,7 +59,7 @@ pub(crate) fn valid_name(name: &[u8]) -> bool {
             .all(|byte| !byte.is_ascii_control() && *byte != b':')
 }
 
-fn decimal(field: &[u8], max_digits: usize) -> Option<u64> {
+pub(crate) fn decimal(field: &[u8], max_digits: usize) -> Option<u64> {
     if field.is_empty() || field.len() > max_digits {
         return None;
     }
@@ -76,6 +76,17 @@ fn decimal(field: &[u8], max_digits: usize) -> Option<u64> {
 impl<'a> DiscoveryEnvelope<'a> {
     /// Only the first five colons delimit the header; the extension is opaque.
     pub fn parse(datagram: &'a [u8]) -> Result<Self, EnvelopeError> {
+        let fields = Self::parse_fields(datagram)?;
+        fields.mode()?;
+        if !valid_name(fields.sender_name) || !valid_name(fields.sender_host) {
+            return Err(EnvelopeError::InvalidName);
+        }
+        Ok(fields)
+    }
+
+    // Shared wire fields only. The caller must validate command and names
+    // before treating these bytes as discovery or text.
+    pub(crate) fn parse_fields(datagram: &'a [u8]) -> Result<Self, EnvelopeError> {
         if datagram.len() > MAX_DATAGRAM_BYTES {
             return Err(EnvelopeError::TooLarge);
         }
@@ -93,10 +104,6 @@ impl<'a> DiscoveryEnvelope<'a> {
         let command = decimal(command, 10)
             .and_then(|value| u32::try_from(value).ok())
             .ok_or(EnvelopeError::InvalidCommand)?;
-        DiscoveryMode::from_command(command)?;
-        if !valid_name(sender_name) || !valid_name(sender_host) {
-            return Err(EnvelopeError::InvalidName);
-        }
         Ok(Self {
             packet_number,
             sender_name,
@@ -118,6 +125,11 @@ impl<'a> DiscoveryEnvelope<'a> {
     /// reproduced. All name and extension bytes are retained exactly.
     pub fn encode(&self) -> Result<Vec<u8>, EnvelopeError> {
         self.mode()?;
+        self.encode_fields(false)
+    }
+
+    // Shared bounded wire encoder; the caller selects and validates the command.
+    pub(crate) fn encode_fields(&self, trailing_nul: bool) -> Result<Vec<u8>, EnvelopeError> {
         if !valid_name(self.sender_name) || !valid_name(self.sender_host) {
             return Err(EnvelopeError::InvalidName);
         }
@@ -132,7 +144,8 @@ impl<'a> DiscoveryEnvelope<'a> {
             + 1
             + self.sender_host.len()
             + suffix.len()
-            + self.extension.len();
+            + self.extension.len()
+            + usize::from(trailing_nul);
         if size > MAX_DATAGRAM_BYTES {
             return Err(EnvelopeError::TooLarge);
         }
@@ -143,6 +156,9 @@ impl<'a> DiscoveryEnvelope<'a> {
         bytes.extend_from_slice(self.sender_host);
         bytes.extend_from_slice(suffix.as_bytes());
         bytes.extend_from_slice(self.extension);
+        if trailing_nul {
+            bytes.push(0);
+        }
         Ok(bytes)
     }
 }
