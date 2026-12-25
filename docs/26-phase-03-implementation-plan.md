@@ -101,3 +101,19 @@ P03.01A 已通过 [PR #103](https://github.com/valuetodays/lanlink/pull/103)、[
 | Ubuntu 22.04 | 85/85 | 13/13 | 46/46 |
 
 本地执行环境没有 Rust/cargo/rustfmt，未声称本地执行。上述为实际 GitHub CI，含既有 fmt、严格 Clippy、locked 构建/测试、产物及进程回归；仅 P03.02A Core V0/V1 自动化范围通过，不表示真实网络、持久化、GUI 文本功能、飞秋互通、吞吐/RSS 或整个 P03 verified。下一步 P03.02B（应用消息 ID、发送状态、ACK 匹配），未开始。P03.02C、后续网络/Daemon/IPC/GUI/CLI 留独立增量。P02 固定产品候选 #249（run 51605936870，commit e1ccdec2707f083abcad0da9c7c93197f1a58e8f）及实机遗留不变。
+
+## 9. P03.02B 纯 Core 发送状态及 ACK 匹配契约（2026-12-25，待 CI）
+
+P03.02A 正式证据归档 [PR #106](https://github.com/valuetodays/lanlink/pull/106)，[PR 产品 #312](https://github.com/valuetodays/lanlink/actions/runs/51761549288) 双平台 success；最新 main `798ea074e9c8b3437adde4bc7b0c2de7271879e8`，[Main 产品 #313](https://github.com/valuetodays/lanlink/actions/runs/51762038649) Windows/Ubuntu success，实际日志 Core 各85/85（text_receive 13/13），零失败、零忽略。文档-only PR 未触发 Desktop，上一 main Desktop #36 已通过。维护者确认继续 B，不提前实施 C。
+
+### 9.1 范围及不变量
+
+- 新增 `crates/lanlink-core/src/text_send.rs`。纯 Core、无新依赖；复用 `TextEnvelope::encode/parse`、完整 `PeerKey`、`valid_source/valid_name`。由 owner 独立确认当前单播授权与目标，不将发现当授权；非法 scope/endpoint、空/超长/非法编码身份及无效正文拒绝。仅保存准确、不可变的有界 datagram、目标、线报文号、请求 ACK 标志及状态，不记录正文、身份/地址映射，不实际发包。
+- 应用 `MessageId {session:u64, sequence:u64}` 独立于 u32 线报文号，从本会话 sequence 1 开始分配，耗尽拒绝、不回绕。非零 epoch 由 single owner 分配，不得重复，不承诺跨进程永久 ID。owner 为 SENDMSG 提供已预留的线报文号；同一发送状态全局严格递增（允许 0、间隙、u32::MAX），不因删除终态记录复用或静默回绕；编码/容量失败不消耗本模块序号或水位。P03.03 接入时须统一协调实际 discovery/SENDMSG/RECVMSG 报文号空间，不能独立重置。跨会话、重启及线上旧 ACK 的报文号隔离策略待 C/03；旧 epoch 的内部事件不匹配，但旧 UDP 字节没有 epoch，若复用同一号码、peer，无法绝对辨别迟到 ACK，不能声称认证、防重放或可靠投递。
+- 状态：Queued（Core 已接纳）、WaitingForAck（确认本地提交且请求 ACK）、AckMatched（匹配对端声明）、SentWithoutAck（本地提交但未请求 ACK）、LocalFailure（明确未提交）。只有 Queued 可接受一次本地结果；不把本地提交、无 ACK 或 ACK 匹配表述为已读/持久化/已展示。owner 必须先记录本地提交结果再派发入站 ACK；提前 ACK 不提升状态，重复本地结果拒绝。真实网络异常结果、超时未知、重试及恢复在 C 实现。
+- ACK 关联检查：当前有效 epoch、实际入口 scope/endpoint、独立授权精确 PeerKey、原始 sender_name/host bytes、codec RECVMSG 扩展区原 SENDMSG 报文号；不使用 ACK 自身 header 号。不匹配、非法、非 ACK、尚未提交、未请求 ACK、明确本地失败均无状态改变。仅 WaitingForAck → AckMatched，重复正确 ACK 分类 AlreadyMatched，不重复确认。不同待发消息可乱序确认。
+- 此阶段基本防失控硬上限 1024 条（包括等待与终态），无自动驱逐；只有 owner 显式移除已消费的终态；移除不释放报文号水位，排队/在途状态不可移除。关闭实例清除记录且不允许重新排队，owner 丢弃旧发送决策；超时、总 deadline、重试次数/间隔、按 peer 限制及失效结果通知和恢复留 C，不作已实现声明。实际 RSS、吞吐待测。
+
+### 9.2 验收计划
+
+新增 14 项单测：独立 ID 及不可变 bytes、ACK 正文引用与重复、未提交 ACK、无 ACK/本地失败、乱序确认、不同 peer/scope/endpoint/身份隔离、真实入口与缺失授权、坏包/非 ACK、报文号耗尽及删除不复用、无效 draft 不消费编号、基础容量及终态回收、关闭及旧 epoch、与 P03.02A 接收决定及原 codec 的合成回环、应用序号耗尽。预计 Core 99 项、Desktop 46 项；实际结果待精确 head 产品/Desktop 双平台 CI。当前本地无 Rust 工具链，不声称已执行。P03.02C、真实网络、Daemon、IPC、GUI、CLI、实机验收不在本次；仍保持默认网络关闭及 P02 固定 CI #249。
