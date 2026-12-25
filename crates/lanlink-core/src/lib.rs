@@ -9,6 +9,7 @@ pub mod logging;
 pub mod peer_snapshot;
 pub mod peer_table;
 pub mod subscriptions;
+pub mod text_receive;
 pub mod udp_transport;
 
 /// Product command name shared by applications.
