@@ -201,6 +201,47 @@ impl SendState {
         self.records.get(&id)
     }
 
+    /// Capacity check before the owner reserves a new wire number.
+    pub fn check_capacity(&self, peer: &PeerKey) -> Result<(), SendError> {
+        if self.closed {
+            return Err(SendError::Closed);
+        }
+        if self.records.len() >= MAX_SEND_RECORDS {
+            return Err(SendError::CapacityReached);
+        }
+        if self
+            .records
+            .values()
+            .filter(|record| &record.peer == peer)
+            .count()
+            >= MAX_SEND_RECORDS_PER_PEER
+        {
+            return Err(SendError::PeerCapacityReached);
+        }
+        self.next_sequence.ok_or(SendError::SequenceExhausted)?;
+        Ok(())
+    }
+
+    /// Snapshot of ready IDs in stable sequence order after advance().
+    /// The owner must still recheck authorization and reserve each attempt.
+    pub fn ready_ids(&self) -> Vec<MessageId> {
+        if self.closed {
+            return Vec::new();
+        }
+        self.records
+            .iter()
+            .filter(|(_, record)| {
+                record.status == SendStatus::Queued
+                    || (record.status == SendStatus::WaitingForAck
+                        && record.attempts < MAX_ATTEMPTS
+                        && record
+                            .last_attempt
+                            .is_some_and(|last| self.now - last >= RETRY_INTERVAL))
+            })
+            .map(|(id, _)| *id)
+            .collect()
+    }
+
     /// Validate before consuming a local ID or storing any data. Packet
     /// numbers can have gaps but must strictly increase, even after removal.
     /// Exhaustion at u32::MAX never silently wraps to an old number.
@@ -221,18 +262,7 @@ impl SendState {
         {
             return Err(SendError::PacketNumberNotIncreasing);
         }
-        if self.records.len() >= MAX_SEND_RECORDS {
-            return Err(SendError::CapacityReached);
-        }
-        if self
-            .records
-            .values()
-            .filter(|record| &record.peer == draft.peer)
-            .count()
-            >= MAX_SEND_RECORDS_PER_PEER
-        {
-            return Err(SendError::PeerCapacityReached);
-        }
+        self.check_capacity(draft.peer)?;
         let sequence = self.next_sequence.ok_or(SendError::SequenceExhausted)?;
         let datagram = TextEnvelope {
             packet_number: draft.packet_number,
