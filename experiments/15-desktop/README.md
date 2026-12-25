@@ -15,7 +15,7 @@
 - [Slint FAQ](https://slint.dev/faqs)、[Slint 许可选项](https://slint.dev/pricing)、[测试 backend 文档](https://docs.slint.dev/latest/docs/rust/i_slint_backend_testing/)。
 - [Qt 许可文档](https://doc.qt.io/qt-6/licensing.html)、[CXX-Qt 文档](https://kdab.github.io/cxx-qt/book/)。
 
-先尝试 egui/eframe，再比较 Slint；Qt 保留候选（不直接为 Qt 构建引入跨语言生产依赖）。优先 egui 的假设是 Rust 原生接入成本较低，而非已证实性能或交互优越。实际选择版本后核对 MSRV、锁文件与全依赖许可；不改变仓库 Apache-2.0 源码许可，不把 Slint 测试 backend 商业功能或 Qt 特定模块许可当成免费无条件可分发。没有选择最终框架，不承诺实际兼容或性能。如果某候选使用环境或许可不合适，保留失败原因并用可比较证据决定下一步。
+维护者同日最新决定（docs/25 §0）：egui/eframe 首选，Slint 对照/备用，Qt 暂缓；上述 Qt 资料仅保留历史记录，不安装 SDK、不制作 Qt 原型。优先完成 P03–P05 核心通信，最小桌面原型够用即可，不要求先做两个完整原型。优先 egui 的假设是 Rust 原生接入成本较低，而非已证实性能或交互优越。实际选择版本后核对 MSRV、锁文件与全依赖许可；不改变仓库 Apache-2.0 源码许可，不把 Slint 测试 backend 商业功能或 Qt 特定模块许可当成免费无条件可分发。没有选择最终框架，不承诺实际兼容或性能。如果某候选使用环境或许可不合适，保留失败原因并用可比较证据决定下一步。
 
 ## 2. 统一场景 v1
 
@@ -32,7 +32,7 @@ python3 -m unittest discover -s experiments/15-desktop -p 'test_*.py' -v
 python3 -m py_compile experiments/15-desktop/*.py
 ```
 
-本轮本地 8 项 Python 标准库测试全部通过（约1.08s），py_compile PASS；含真实自有 Python fixture 成功退出、非零退出拒绝、超时、错序/漏项/重复、身份/schema、编码/大小、模式/预算。fixture 验证 harness，不代表任何 GUI 框架运行。未安装 Rust 工具链、未运行 GUI binary；双平台 CI 证据待提交完成。同一必需 workflow 增加独立无显示单测，不改变原检查、产物、runner 或网络权限。
+本轮本地 8 项 Python 标准库测试全部通过（约1.08s），py_compile PASS；含真实自有 Python fixture 成功退出、非零退出拒绝、超时、错序/漏项/重复、身份/schema、编码/大小、模式/预算。fixture 验证 harness，不代表任何 GUI 框架运行。未安装 Rust 工具链、未运行 GUI binary；原 PR #88 head 5231a9a 的 CI #265 实际两端 8/8（Ubuntu 1.022s，Windows 1.043s）；main CI #266 已成功。同步 main 与最新决策后需重新通过 PR/main 门禁。同一必需 workflow 增加独立无显示单测，不改变原检查、产物、runner 或网络权限。
 
 未来候选构建后（当前无候选 binary）：
 ```bash
