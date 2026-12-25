@@ -5,7 +5,7 @@ use eframe::egui;
 use lanlink_core::ipc::ErrorCode;
 use lanlink_core::logging::{Event, Level, LogConfig, Logger, Role};
 use lanlink_core::peer_snapshot::{PeerSnapshot, SnapshotRow};
-use lanlink_core::peer_table::PeerState;
+use lanlink_core::peer_table::{PeerKey, PeerState};
 use lanlink_ipc::users::{self, QueryResult};
 use std::sync::mpsc::{Receiver, TryRecvError, sync_channel};
 use std::thread;
@@ -47,12 +47,16 @@ impl DeviceView {
     }
 }
 
-fn row_text(row: &SnapshotRow) -> String {
-    let state = match row.peer.state {
+fn state_label(state: PeerState) -> &'static str {
+    match state {
         PeerState::Online => "Online",
         PeerState::Stale => "Stale",
         PeerState::Offline => "Offline",
-    };
+    }
+}
+
+fn row_text(row: &SnapshotRow) -> String {
+    let state = state_label(row.peer.state);
     format!(
         "{} | {} | {} | scope {} | {}",
         state,
@@ -61,6 +65,22 @@ fn row_text(row: &SnapshotRow) -> String {
         row.key.interface_scope,
         row.display_host()
     )
+}
+
+fn detail_fields(row: &SnapshotRow) -> [String; 8] {
+    [
+        format!("Name: {}", row.display_name()),
+        format!("Host: {}", row.display_host()),
+        format!("Endpoint: {}", row.key.endpoint),
+        format!("Interface scope: {}", row.key.interface_scope),
+        format!("State: {}", state_label(row.peer.state)),
+        format!("Last packet number: {}", row.peer.last_packet),
+        format!(
+            "Last observation (session elapsed): {} ms",
+            row.peer.last_observed.as_millis()
+        ),
+        format!("Discovery options (raw): 0x{:08x}", row.peer.options),
+    ]
 }
 
 pub struct Reading {
@@ -94,6 +114,8 @@ pub struct DevicesPanel {
     pending: Option<Receiver<Reading>>,
     discard_pending: bool,
     list: DeviceList,
+    // One volatile observation key, never a sorted/filtered row index.
+    selected: Option<PeerKey>,
 }
 
 impl Default for DevicesPanel {
@@ -106,6 +128,7 @@ impl Default for DevicesPanel {
             pending: None,
             discard_pending: false,
             list: DeviceList::default(),
+            selected: None,
         }
     }
 }
@@ -140,6 +163,7 @@ impl DevicesPanel {
             }
             Err(_) => {
                 self.reading.view = DeviceView::Failed(ErrorCode::Internal);
+                self.selected = None;
                 false
             }
         }
@@ -148,6 +172,7 @@ impl DevicesPanel {
     pub fn invalidate(&mut self) {
         self.reading.view = DeviceView::Idle;
         self.list.clear_rows();
+        self.selected = None;
         self.discard_pending = self.pending.is_some();
     }
 
@@ -160,6 +185,10 @@ impl DevicesPanel {
                 if !self.discard_pending {
                     self.reading = reading;
                     self.rebuild_list();
+                    // Retain only an exact key in the newly accepted snapshot.
+                    if self.selected_row().is_none() {
+                        self.selected = None;
+                    }
                 }
                 self.pending = None;
                 self.discard_pending = false;
@@ -169,6 +198,7 @@ impl DevicesPanel {
                 if !self.discard_pending {
                     self.reading.view = DeviceView::Failed(ErrorCode::Internal);
                     self.list.clear_rows();
+                    self.selected = None;
                 }
                 self.pending = None;
                 self.discard_pending = false;
@@ -180,6 +210,51 @@ impl DevicesPanel {
         match &self.reading.view {
             DeviceView::Snapshot(snapshot) => self.list.rebuild(snapshot.rows()),
             _ => self.list.clear_rows(),
+        }
+    }
+
+    fn selected_row(&self) -> Option<&SnapshotRow> {
+        let key = self.selected.as_ref()?;
+        let DeviceView::Snapshot(snapshot) = &self.reading.view else {
+            return None;
+        };
+        // Complete snapshots have strictly ordered, unique keys. Search the
+        // authoritative rows, not the presentation projection.
+        let index = snapshot
+            .rows()
+            .binary_search_by(|row| row.key.cmp(key))
+            .ok()?;
+        snapshot.rows().get(index)
+    }
+
+    fn draw_details(&mut self, ctx: &egui::Context) {
+        if self.selected.is_none() {
+            return;
+        }
+        let mut open = true;
+        let _ = egui::Window::new("Device details")
+            .id(egui::Id::new("device_details"))
+            .open(&mut open)
+            .collapsible(false)
+            .default_width(380.0)
+            .show(ctx, |ui| {
+                if let Some(row) = self.selected_row() {
+                    ui.label("Unauthenticated observation; not a verified identity.");
+                    ui.separator();
+                    egui::ScrollArea::vertical()
+                        .max_height(320.0)
+                        .show(ui, |ui| {
+                            for field in detail_fields(row) {
+                                ui.label(field);
+                            }
+                        });
+                } else {
+                    // During a normal refresh, do not render the old peer data.
+                    ui.label("Refreshing device details...");
+                }
+            });
+        if !open {
+            self.selected = None;
         }
     }
 
@@ -237,17 +312,44 @@ impl DevicesPanel {
             if snapshot.total() > 0 && self.list.indices().is_empty() {
                 ui.label("No devices match the current search and filter.");
             }
+            if !self.list.indices().is_empty() {
+                ui.label("Select a device row to view details.");
+            }
             ui.label("State | Name | Endpoint | Interface | Host");
             let row_height = ui.text_style_height(&egui::TextStyle::Body);
             let indices = self.list.indices();
             egui::ScrollArea::vertical().show_rows(ui, row_height, indices.len(), |ui, range| {
                 for index in range {
-                    let text = row_text(&snapshot.rows()[indices[index]]);
-                    ui.add(egui::Label::new(text.clone()).truncate())
-                        .on_hover_text(text);
+                    let row = &snapshot.rows()[indices[index]];
+                    let text = row_text(row);
+                    // Stable widget identity across filter/sort/refresh, including
+                    // peers sharing an endpoint or display name.
+                    let clicked = ui
+                        .push_id(
+                            (
+                                row.key.interface_scope,
+                                row.key.endpoint,
+                                &row.key.sender_name,
+                                &row.key.sender_host,
+                            ),
+                            |ui| {
+                                ui.add(
+                                    egui::Label::new(text.clone())
+                                        .truncate()
+                                        .sense(egui::Sense::click()),
+                                )
+                                .on_hover_text(text)
+                                .clicked()
+                            },
+                        )
+                        .inner;
+                    if clicked {
+                        self.selected = Some(row.key.clone());
+                    }
                 }
             });
         }
+        self.draw_details(ui.ctx());
     }
 }
 
@@ -292,7 +394,7 @@ pub fn probe() -> std::process::ExitCode {
 mod tests {
     use super::*;
     use lanlink_core::peer_snapshot::{SnapshotCollector, SnapshotPage};
-    use lanlink_core::peer_table::{Peer, PeerKey};
+    use lanlink_core::peer_table::Peer;
     use std::net::{Ipv4Addr, SocketAddrV4};
 
     fn snapshot(states: &[PeerState]) -> PeerSnapshot {
@@ -314,7 +416,12 @@ mod tests {
                 },
             })
             .collect();
-        let page = SnapshotPage::new(1, states.len(), 0, rows).unwrap();
+        snapshot_rows(rows)
+    }
+
+    fn snapshot_rows(mut rows: Vec<SnapshotRow>) -> PeerSnapshot {
+        rows.sort_by(|left, right| left.key.cmp(&right.key));
+        let page = SnapshotPage::new(1, rows.len(), 0, rows).unwrap();
         let mut collector = SnapshotCollector::default();
         collector.push(page).unwrap();
         collector.finish().unwrap()
@@ -421,6 +528,169 @@ mod tests {
         .unwrap();
         panel.poll();
         assert_eq!(panel.list.indices(), &[0]);
+    }
+
+    fn accept_view(panel: &mut DevicesPanel, view: DeviceView) {
+        let (tx, rx) = sync_channel(1);
+        panel.pending = Some(rx);
+        tx.send(Reading {
+            view,
+            log_failed: false,
+        })
+        .unwrap();
+        panel.poll();
+    }
+
+    #[test]
+    fn details_follow_exact_key_not_filtered_or_reordered_index() {
+        let mut panel = DevicesPanel::default();
+        let initial = snapshot(&[PeerState::Online, PeerState::Offline]);
+        let mut selected = initial.rows()[1].clone();
+        panel.selected = Some(selected.key.clone());
+        accept_view(&mut panel, DeviceView::Snapshot(initial));
+        panel.list.filter = Filter::Online;
+        panel.rebuild_list();
+        assert_eq!(panel.list.indices(), &[0]);
+        assert_eq!(panel.selected_row(), Some(&selected));
+
+        // The selected observation moves to authoritative index zero, and its
+        // state is fresher. Other observations must not replace it.
+        selected.peer.state = PeerState::Stale;
+        selected.peer.last_packet = 2;
+        let replacement = snapshot_rows(vec![selected.clone()]);
+        accept_view(&mut panel, DeviceView::Snapshot(replacement));
+        assert_eq!(panel.selected_row(), Some(&selected));
+        assert!(panel.list.indices().is_empty());
+    }
+
+    #[test]
+    fn details_reject_different_complete_key_even_with_same_endpoint() {
+        let original = snapshot(&[PeerState::Online]).rows()[0].clone();
+        let mut scope = original.clone();
+        scope.key.interface_scope += 1;
+        let mut name = original.clone();
+        name.key.sender_name = b"other".to_vec();
+        let mut host = original.clone();
+        host.key.sender_host = b"other".to_vec();
+        let mut port = original.clone();
+        port.key.endpoint.set_port(2426);
+        for replacement in [scope, name, host, port] {
+            let mut panel = DevicesPanel {
+                selected: Some(original.key.clone()),
+                ..DevicesPanel::default()
+            };
+            accept_view(
+                &mut panel,
+                DeviceView::Snapshot(snapshot_rows(vec![replacement])),
+            );
+            assert!(panel.selected.is_none());
+        }
+    }
+
+    #[test]
+    fn details_hide_during_refresh_and_close_on_failure() {
+        let mut panel = DevicesPanel::default();
+        let initial = snapshot(&[PeerState::Online]);
+        let key = initial.rows()[0].key.clone();
+        panel.selected = Some(key.clone());
+        accept_view(&mut panel, DeviceView::Snapshot(initial));
+        let (tx, rx) = sync_channel(1);
+        assert!(panel.refresh_with(move || {
+            rx.recv_timeout(Duration::from_secs(2)).unwrap();
+            Reading {
+                view: DeviceView::Failed(ErrorCode::Timeout),
+                log_failed: false,
+            }
+        }));
+        assert_eq!(panel.selected.as_ref(), Some(&key));
+        assert!(panel.selected_row().is_none());
+        tx.send(()).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while panel.busy() {
+            panel.poll();
+            assert!(Instant::now() < deadline);
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(panel.selected.is_none());
+    }
+
+    #[test]
+    fn details_close_on_missing_disabled_and_connection_epoch() {
+        for view in [
+            DeviceView::Snapshot(snapshot(&[])),
+            DeviceView::Disabled,
+            DeviceView::Failed(ErrorCode::NotRunning),
+        ] {
+            let initial = snapshot(&[PeerState::Online]);
+            let key = initial.rows()[0].key.clone();
+            let mut panel = DevicesPanel {
+                selected: Some(key),
+                ..DevicesPanel::default()
+            };
+            accept_view(&mut panel, DeviceView::Snapshot(initial));
+            accept_view(&mut panel, view);
+            assert!(panel.selected.is_none());
+        }
+
+        let mut panel = DevicesPanel::default();
+        let initial = snapshot(&[PeerState::Online]);
+        panel.selected = Some(initial.rows()[0].key.clone());
+        accept_view(&mut panel, DeviceView::Snapshot(initial));
+        let (tx, rx) = sync_channel(1);
+        panel.pending = Some(rx);
+        panel.invalidate();
+        tx.send(Reading {
+            view: DeviceView::Snapshot(snapshot(&[PeerState::Online])),
+            log_failed: false,
+        })
+        .unwrap();
+        panel.poll();
+        assert!(panel.selected.is_none());
+        assert_eq!(panel.reading.view, DeviceView::Idle);
+        accept_view(
+            &mut panel,
+            DeviceView::Snapshot(snapshot(&[PeerState::Online])),
+        );
+        assert!(panel.selected.is_none());
+    }
+
+    #[test]
+    fn details_fields_use_escaped_bytes_and_explicit_session_time() {
+        let mut row = snapshot(&[PeerState::Stale]).rows()[0].clone();
+        row.key.sender_host = b"host\\\xff".to_vec();
+        row.peer.last_observed = Duration::from_millis(1234);
+        row.peer.last_packet = 42;
+        row.peer.options = 0x100;
+        assert_eq!(
+            detail_fields(&row),
+            [
+                "Name: demo\\xff",
+                "Host: host\\x5c\\xff",
+                "Endpoint: 192.0.2.1:2425",
+                "Interface scope: 1",
+                "State: Stale",
+                "Last packet number: 42",
+                "Last observation (session elapsed): 1234 ms",
+                "Discovery options (raw): 0x00000100",
+            ]
+            .map(str::to_owned)
+        );
+    }
+
+    #[test]
+    fn details_window_renders_synthetic_observation_headlessly() {
+        let mut panel = DevicesPanel::default();
+        let initial = snapshot(&[PeerState::Online]);
+        panel.selected = Some(initial.rows()[0].key.clone());
+        accept_view(&mut panel, DeviceView::Snapshot(initial));
+        let ctx = egui::Context::default();
+        let output = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                panel.draw(ui);
+            });
+        });
+        assert!(!output.shapes.is_empty());
+        assert!(panel.selected_row().is_some());
     }
 
     #[test]

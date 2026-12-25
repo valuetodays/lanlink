@@ -151,3 +151,9 @@ A–F 是本文件的局部 backlog ID，非 docs/01 的 F01–F03 产品 ID。P
 
 - PR #94 已合并；Desktop [PR CI #13](https://github.com/valuetodays/lanlink/actions/runs/51715900084) 两平台各 20/20，真实进程 Windows 9.813s、Ubuntu 10.776s。产品 [PR CI #286](https://github.com/valuetodays/lanlink/actions/runs/51715900061) attempt 1 Ubuntu 既有并发启动失误（exit 4），同 SHA attempt 2 两平台通过；[Issue #95](https://github.com/valuetodays/lanlink/issues/95) 仍跟踪，不宣称重跑已修复。Main `5aea6a4bf0ff6c8faf9aa0e9961fdfd93f881261`，[Desktop #14](https://github.com/valuetodays/lanlink/actions/runs/51718946727) / [产品 #287](https://github.com/valuetodays/lanlink/actions/runs/51718946747) 双平台 success。
 - 优先独立小 PR 处理 Issue #95 Linux IPC 端点原子发布与并发启动回归（docs/19），双平台门禁后再推进 01B5 设备详情弹框；不扩展 LAN、不改变 #249，实机验收仍延期。
+
+### Issue #95 实际验收及 01B5（2026-12-25）
+
+- PR #96 精确 head `6834161279ef3baaaf840d57aa0e9c4e5a3f794a`，[产品 #289](https://github.com/valuetodays/lanlink/actions/runs/51719681429)、[Desktop #16](https://github.com/valuetodays/lanlink/actions/runs/51719681428) success；main `12414eb499667307c74093683c75c48f94263d6b`，[产品 #290](https://github.com/valuetodays/lanlink/actions/runs/51722503814)、[Desktop #17](https://github.com/valuetodays/lanlink/actions/runs/51722503786) 双平台 success。四项 Linux native regression 与下载版/构建版各10轮并发启停通过，Windows 各1轮通过、Desktop 各20/20，Issue #95 关闭。详见 docs/19。原偶发根因无法事后唯一确定；原子发布修正已验证。
+- 01B5（B06）：点击设备列表行打开单一只读详情弹框，展示可逆转义名称/主机、IPv4/端口、接口范围、观测状态、最近 packet number、session elapsed 毫秒值及原始 discovery options（不解释未知标志、不冒充墙钟/在线时长或认证身份）。长字段可滚动，窗口关闭清除选中键。仅保留一份完整 PeerKey（scope/endpoint/raw name/raw host），行响应 ID 按该键构建，查找已接受的完整有序快照而非搜索/排序索引；过滤不改变选中对象。普通刷新时保留键但隐藏旧字段，新快照只在精确键仍存在时展示最新状态；缺失/disabled/失败、worker 终止、断开与重连 epoch 清除选中键，不自动重开。无新查询、网络报文、依赖、日志或持久化，不改变 Daemon/IPC、候选 #249 或权限边界。
+- 新增6项 Desktop 单测：排序/过滤/重新索引、同端点不同完整键、刷新隐藏旧数据及失败、missing/disabled/断连/在途旧结果、字段转义与时间语义、合成非空详情 headless 绘制。预计累计26项，保留原真实本机 status/users/watch/live 和 Linux native smoke；合成非空 UI 不等同真实 LAN 或 Windows 实际窗口操作，仍待家庭实机。
