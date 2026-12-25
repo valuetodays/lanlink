@@ -192,6 +192,27 @@ mod tests {
     }
 
     #[test]
+    fn rejected_persistent_bind_burns_range_but_keeps_instance_owned() {
+        let fixture = Fixture::new();
+        let mut instance = fixture.acquire();
+        provision_at(&mut instance, &fixture.directory).unwrap();
+        let owner = PacketOwner::recover(&mut instance, &fixture.directory).unwrap();
+        let PacketOwner { numbers, _instance } = owner;
+        assert!(
+            lanlink_network::discovery_session::DiscoverySession::bind_persistent(
+                &[],
+                b"local",
+                b"host",
+                numbers,
+            )
+            .is_err()
+        );
+        assert!(Instance::acquire(&fixture.namespace).is_err());
+        let mut next = PacketOwner::recover(_instance, &fixture.directory).unwrap();
+        assert_eq!(next.allocate().unwrap(), RESERVATION_SIZE + 1);
+    }
+
+    #[test]
     fn corrupt_missing_or_linked_history_is_not_recreated() {
         let fixture = Fixture::new();
         let mut instance = fixture.acquire();
