@@ -111,6 +111,24 @@ pub fn verify_packet_state_directory() -> io::Result<PathBuf> {
     Ok(path)
 }
 
+/// Authenticate the actual opened journal file, not a pathname.
+pub fn verify_journal_file(file: &File) -> io::Result<()> {
+    let metadata = file.metadata()?;
+    if !metadata.is_file()
+        || metadata.uid() != effective_uid()
+        || metadata.mode() & 0o7777 != 0o600
+        || metadata.nlink() != 1
+    {
+        return Err(denied());
+    }
+    Ok(())
+}
+
+#[cfg(feature = "native-test-fixture")]
+pub fn create_fixture_directory(path: &Path) -> io::Result<()> {
+    create_private(path, effective_uid())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -135,6 +153,13 @@ mod tests {
         assert!(private_dir(&path, uid).is_ok());
         fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
         assert!(private_dir(&path, uid).is_err());
+        let journal = path.join("journal");
+        let file = File::create(&journal).unwrap();
+        fs::set_permissions(&journal, fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(verify_journal_file(&file).is_err());
+        fs::set_permissions(&journal, fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(verify_journal_file(&file).is_ok());
+        drop(file);
         symlink(&path, root.join("alias")).unwrap();
         assert!(private_dir(&root.join("alias"), uid).is_err());
         fs::remove_dir_all(root).unwrap();
