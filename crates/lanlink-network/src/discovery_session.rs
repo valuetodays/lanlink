@@ -13,7 +13,7 @@ use lanlink_core::packet_numbers::DiscoveryNumbers;
 use lanlink_core::packet_numbers::SharedPacketNumbers;
 use lanlink_core::peer_table::{PeerChange, PeerKey, PeerPolicy, PeerTable};
 use lanlink_core::text_policy::{Admission, TextPolicy};
-use lanlink_core::text_receive::{ReceiveDisposition, TextInbox};
+use lanlink_core::text_receive::{ReceiveDisposition, ReceivePolicy, TextInbox};
 #[cfg(test)]
 use lanlink_core::text_send::TextDraft;
 use lanlink_core::text_send::{LocalSendResult, MessageId, SendState, SendStatus};
@@ -126,6 +126,34 @@ impl Identity {
             .map_err(|_| invalid("invalid discovery identity"))
     }
 
+    fn persistent_text_epoch(&self) -> io::Result<u64> {
+        let Numbers::Persistent(numbers) = &self.numbers else {
+            return Err(invalid("persistent text owner required"));
+        };
+        let sender_name =
+            std::str::from_utf8(&self.name).map_err(|_| invalid("invalid text identity"))?;
+        let sender_host =
+            std::str::from_utf8(&self.host).map_err(|_| invalid("invalid text identity"))?;
+        let encoding = if sender_name.is_ascii() && sender_host.is_ascii() {
+            TextEncoding::Ascii
+        } else {
+            TextEncoding::Utf8
+        };
+        // Validate without reserving a wire number or emitting a datagram.
+        TextEnvelope {
+            packet_number: 1,
+            sender_name,
+            sender_host,
+            encoding,
+            payload: TextPayload::Ack {
+                original_packet_number: 1,
+            },
+        }
+        .encode()
+        .map_err(|_| invalid("invalid text identity"))?;
+        Ok(numbers.epoch())
+    }
+
     fn encode(&mut self, mode: DiscoveryMode) -> io::Result<Vec<u8>> {
         let number = self.numbers.discovery()?;
         DiscoveryEnvelope {
@@ -232,6 +260,34 @@ impl Transport for NativeUdp {
     }
 }
 
+// A validated candidate is not a grant. It is consumed at most once,
+// after a successful discovery poll and fresh scope validation.
+struct PendingText {
+    selection: InterfaceSelection,
+    scope: AuthorizedInterfaces,
+    allowlist: Vec<PeerKey>,
+    epoch: u64,
+}
+
+impl PendingText {
+    fn new(
+        identity: &Identity,
+        selection: InterfaceSelection,
+        snapshot: &[InterfaceAddress],
+        allowlist: &[PeerKey],
+    ) -> io::Result<Self> {
+        let epoch = identity.persistent_text_epoch()?;
+        let scope = TextPolicy::validate_allowlist(snapshot, selection, allowlist)
+            .map_err(|_| invalid("invalid text candidate allowlist"))?;
+        Ok(Self {
+            selection,
+            scope,
+            allowlist: allowlist.to_vec(),
+            epoch,
+        })
+    }
+}
+
 struct TextReceiver {
     selection: InterfaceSelection,
     policy: TextPolicy,
@@ -248,6 +304,8 @@ struct Session<T: Transport> {
     scheduler: Option<DiscoveryScheduler>,
     identity: Identity,
     text: Option<TextReceiver>,
+    pending_text: Option<PendingText>,
+    last_poll: Option<Duration>,
 }
 
 impl<T: Transport> Session<T> {
@@ -259,6 +317,8 @@ impl<T: Transport> Session<T> {
             scheduler: Some(scheduler),
             identity,
             text: None,
+            pending_text: None,
+            last_poll: None,
         })
     }
 
@@ -276,6 +336,7 @@ impl<T: Transport> Session<T> {
     fn abort(&mut self) {
         self.transport.revoke();
         self.scheduler = None;
+        self.pending_text = None;
         if let Some(text) = self.text.as_mut() {
             text.policy.close();
             text.inbox.close();
@@ -288,8 +349,54 @@ impl<T: Transport> Session<T> {
         let result = self.poll_inner(now);
         if result.is_err() {
             self.abort();
+        } else {
+            self.last_poll = Some(now);
         }
         result
+    }
+
+    fn activate_text(&mut self) -> io::Result<()> {
+        let result = self.activate_text_inner();
+        if result.is_err() {
+            self.abort();
+        }
+        result
+    }
+
+    fn activate_text_inner(&mut self) -> io::Result<()> {
+        let pending = self
+            .pending_text
+            .take()
+            .ok_or_else(|| invalid("no pending text authorization"))?;
+        let now = self
+            .last_poll
+            .ok_or_else(|| invalid("text activation requires discovery poll"))?;
+        let table = self
+            .scheduler
+            .as_ref()
+            .ok_or_else(|| invalid("discovery session ended"))?
+            .peers();
+        let snapshot = self.transport.text_snapshot()?;
+        let scope =
+            TextPolicy::validate_allowlist(&snapshot, pending.selection, &pending.allowlist)
+                .map_err(|_| invalid("text candidate scope unavailable"))?;
+        if scope != pending.scope || self.identity.persistent_text_epoch()? != pending.epoch {
+            return Err(invalid("text candidate scope or epoch changed"));
+        }
+        let policy = TextPolicy::new(now, &snapshot, pending.selection, &pending.allowlist, table)
+            .map_err(|_| invalid("text candidate not currently authorized"))?;
+        self.text = Some(TextReceiver {
+            selection: pending.selection,
+            policy,
+            inbox: TextInbox::new(ReceivePolicy::default())
+                .map_err(|_| invalid("invalid text receive policy"))?,
+            epoch: pending.epoch,
+            send: SendState::new(pending.epoch).map_err(|_| invalid("invalid text send epoch"))?,
+            retry_cursor: None,
+            retry_first: false,
+            closed_results: Vec::new(),
+        });
+        Ok(())
     }
 
     fn refresh_text(&mut self, now: Duration, changes: &[PeerChange]) -> io::Result<()> {
@@ -638,6 +745,40 @@ impl DiscoverySession {
         Self::bind_identity(*selection, identity)
     }
 
+    /// Prepare an explicit text candidate before binding, with no active
+    /// grant. Callers must independently authorize the isolated network,
+    /// new identity namespace, and durable owner. No text is handled until
+    /// activate_text succeeds after discovery. There is no legacy fallback.
+    pub fn bind_persistent_text(
+        selection: InterfaceSelection,
+        name: &[u8],
+        host: &[u8],
+        numbers: PersistentPacketNumbers,
+        allowlist: &[PeerKey],
+    ) -> io::Result<Self> {
+        let identity = Identity::persistent(name, host, numbers)?;
+        let snapshot: Vec<_> = crate::snapshot()?
+            .into_iter()
+            .map(|row| row.interface)
+            .collect();
+        let pending = PendingText::new(&identity, selection, &snapshot, allowlist)?;
+        let transport = NativeUdp::bind(selection)?;
+        let scope = transport.scheduler_scope();
+        if scope != pending.scope {
+            return Err(invalid("text candidate scope changed during bind"));
+        }
+        let mut inner = Session::new(transport, scope, identity)?;
+        inner.pending_text = Some(pending);
+        Ok(Self { inner })
+    }
+
+    /// Consume the prepared allowlist once, after a successful poll observing
+    /// every exact peer. No automatic grant, no retry or reauthorization.
+    /// On any error the entire session is revoked.
+    pub fn activate_text(&mut self) -> io::Result<()> {
+        self.inner.activate_text()
+    }
+
     fn bind_identity(selection: InterfaceSelection, identity: Identity) -> io::Result<Self> {
         let transport = NativeUdp::bind(selection)?;
         let scope = transport.scheduler_scope();
@@ -674,7 +815,6 @@ mod tests {
     use super::*;
     use lanlink_core::discovery_policy::DISCOVERY_PORT;
     use lanlink_core::peer_table::ChangeKind;
-    use lanlink_core::text_receive::ReceivePolicy;
     use std::collections::VecDeque;
     use std::net::{Ipv4Addr, SocketAddrV4};
 
@@ -918,6 +1058,117 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
         }
+    }
+
+    fn pending_session(fixture: &JournalFixture) -> Session<Fake> {
+        let mut session = session();
+        session.identity = Identity::persistent(b"local", b"host", fixture.open()).unwrap();
+        session.transport.snapshot = vec![InterfaceAddress {
+            selection: selection(),
+            up: true,
+            broadcast_capable: true,
+        }];
+        session.pending_text = Some(
+            PendingText::new(
+                &session.identity,
+                selection(),
+                &session.transport.snapshot,
+                &[key(2)],
+            )
+            .unwrap(),
+        );
+        session
+    }
+
+    #[test]
+    fn pending_text_requires_exact_discovery_and_explicit_activation() {
+        let fixture = JournalFixture::new();
+        let mut session = pending_session(&fixture);
+        enqueue(&mut session, packet());
+        enqueue(&mut session, text_packet(2, 77, true));
+        session.poll(Duration::ZERO).unwrap();
+        assert!(session.text.is_none());
+        assert!(session.transport.text_sent.is_empty());
+        session.activate_text().unwrap();
+        assert!(session.pending_text.is_none());
+        let text = session.text.as_ref().unwrap();
+        assert_eq!(text.epoch, 1);
+        assert_eq!(text.policy.authorized_count(), 1);
+        assert!(text.inbox.is_empty());
+        enqueue(&mut session, text_packet(3, 77, true));
+        enqueue(&mut session, text_packet(2, 77, true));
+        session.poll(Duration::from_secs(1)).unwrap();
+        assert_eq!(session.transport.text_sent.len(), 1);
+        let ack = TextEnvelope::parse(&session.transport.text_sent[0].2).unwrap();
+        assert_eq!(ack.packet_number, 3);
+        assert_eq!(session.text.as_ref().unwrap().inbox.len(), 1);
+        assert!(session.activate_text().is_err());
+        assert!(session.transport.revoked);
+        assert!(session.scheduler.is_none());
+    }
+
+    #[test]
+    fn pending_text_rejects_missing_exact_peer_or_changed_scope() {
+        for changed in [false, true] {
+            let fixture = JournalFixture::new();
+            let mut session = pending_session(&fixture);
+            if changed {
+                enqueue(&mut session, packet());
+            } else {
+                let (mut ingress, bytes) = packet();
+                ingress.source = key(3).endpoint;
+                enqueue(&mut session, (ingress, bytes));
+            }
+            session.poll(Duration::ZERO).unwrap();
+            if changed {
+                session.transport.snapshot.clear();
+            }
+            assert!(session.activate_text().is_err());
+            assert!(session.transport.revoked);
+            assert!(session.pending_text.is_none());
+            assert!(session.text.is_none());
+            assert!(session.transport.text_sent.is_empty());
+        }
+    }
+
+    #[test]
+    fn pending_text_cannot_activate_before_first_poll_or_use_legacy_numbers() {
+        let fixture = JournalFixture::new();
+        let mut session = pending_session(&fixture);
+        let legacy = Identity::new(b"local", b"host", 10).unwrap();
+        assert!(
+            PendingText::new(&legacy, selection(), &session.transport.snapshot, &[key(2)],)
+                .is_err()
+        );
+        assert!(session.activate_text().is_err());
+        assert!(session.transport.revoked);
+        assert!(session.transport.sent.is_empty());
+        assert!(session.transport.text_sent.is_empty());
+    }
+
+    #[test]
+    fn candidate_rejects_discovery_only_identity_and_epoch_mismatch() {
+        let fixture = JournalFixture::new();
+        let mut session = pending_session(&fixture);
+        let keys = [key(2)];
+        session.identity.name = vec![0xff];
+        assert!(
+            PendingText::new(
+                &session.identity,
+                selection(),
+                &session.transport.snapshot,
+                &keys,
+            )
+            .is_err()
+        );
+        session.identity.name = b"local".to_vec();
+        enqueue(&mut session, packet());
+        session.poll(Duration::ZERO).unwrap();
+        session.pending_text.as_mut().unwrap().epoch += 1;
+        assert!(session.activate_text().is_err());
+        assert!(session.transport.revoked);
+        assert!(session.text.is_none());
+        assert!(session.transport.text_sent.is_empty());
     }
 
     #[test]

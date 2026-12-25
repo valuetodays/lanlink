@@ -423,3 +423,16 @@ python tools/p02-04/verify-windows-isolation.py --private-lab --controller "$tes
 - E3：有限状态消费、撤销和终止清理、实际 binary 正负例与 P02 回归；使用授权隔离环境，Windows 私有正例仍按 D2c 阻塞条件，不以拒绝测试替代。形成 P03.04 IPC/GUI/CLI 的接口交接，不在 E 扩张正式文本 IPC 或启用默认文本。
 
 E1 验证计划（待实际 PR/Main CI）：Core 新增 close 幂等、锁持有及恢复跳号；Network 复用 fake 会话验证真实临时 journal 的 ENTRY/ANSENTRY/SENDMSG/ACK/EXIT 序列连续、重试 wire bytes 不变、epoch 关联、stop 后拒绝分配、owner 存续时拒绝 reopen，drop 后跳过保留范围；关闭来源后初始 poll 失败并 revoke、无报文；持久 bind 无选择或身份不合法时在 native bind 前拒绝并烧号段。Daemon 使用真实独占 Instance/本机验证日志检查无效 bind 的失败不释放 Instance，再恢复不复用号段。无实际产品网络或物理 LAN 变更。所有既有 Windows/Ubuntu 产品、Desktop、Linux D2a/D2b、Windows D2c refusal 保持；未执行本地 cargo，以实际 CI 为准。P02 固定 #249 与实机遗留不变。
+
+
+## 29. P03.03E1 实证与 E2a 显式候选授权（2026-12-26）
+
+[PR #126](https://github.com/valuetodays/lanlink/pull/126) 精确 head `f03c6fc4d17a5475c7031d0bf8a17f118975ef59` 的 [PR 产品 #367](https://github.com/valuetodays/lanlink/actions/runs/51821257029) / [Desktop #81](https://github.com/valuetodays/lanlink/actions/runs/51821256991) 四 jobs success。独立 main `cef2d16f261f3f3b23627ed56089e233cc7732fa` 的 [Main 产品 #368](https://github.com/valuetodays/lanlink/actions/runs/51821828517) / [Desktop #82](https://github.com/valuetodays/lanlink/actions/runs/51821828535) 四 jobs success。实际双平台 Core 144/144、Desktop 46/46，本批新增5项各平台5/5（Core 1、Daemon 1、Network 3）；Windows Network 46 passed/0 failed/2 ignored，D2c 两 refusal PASS、正例 BLOCKED；Ubuntu Network 40 passed/0 failed/2 ignored，D2a/D2b 独立 exact 各1/1（PR 2.63s/8.34s，Main 2.64s/8.34s），两类 marker 均 PASS。E1 独立门禁完成。
+
+### E2 分批与边界
+
+- E2a 本批：Core 抽取纯候选 allowlist 检查（scope、上限、重复、精确 PeerKey，不生成 grant）；Network 以持久 owner 的实际 epoch、本地完整文本身份、显式 selection 及候选列表创建 pending text，在正式 native bind 前完成结构检查和只读 snapshot 检查，实际 bind 的 scope 必须一致；无候选的原 bind 路径不变。候选不等于授权，首次 poll 之前/期间均不处理文本。caller 必须在同一会话成功 poll 观察到所有确切在线 peer 后主动且仅一次 activate；重新核对 snapshot、scope、epoch、所有在线 peer，任一不符或重复调用即终止会话，不回退 legacy、不重新绑定或重新授权。由 caller 独立确认授权隔离网络、新身份命名空间及 owner，不把 native snapshot 当作拓扑证明。无生产 Daemon 调用，未开放对外发送或消费接口。
+- E2b 后续：显式前台配置、精确 PeerKey/隔离限制、未使用命名空间约束与既有 Instance/PacketOwner 持有关系；设置有界的候选等待，只有已观察且允许的精确 peer 才能显式 activate。默认及旧 discovery-only 行为不变。正式进程启用前确保状态消费明确，不将 ACK 当作用户已读或无损存储证明；如需将消费与进程接入合并，则同一安全门禁完成后才公开 opt-in。
+- E3：已有状态消费、撤销、终止清理与实际 binary 隔离正负例验证、P02 回归，不实施 P03.04 正式文本 IPC/CLI/GUI。Windows private 正例仍 blocked。保留 P02 实机候选 #249。
+
+E2a 计划新增5项（Core 1、Network 4）：纯候选结构校验无 grant；待授权时忽略 SENDMSG/无 ACK，实际精确 discovery 后显式 activate、正确 epoch 和号序，未知 peer 不被接纳，重复 activate 关闭；未发现精确 peer/新快照变化拒绝；首 poll 前拒绝、legacy 号源拒绝；非法文本身份及 epoch 不一致拒绝。真实临时 journal 与 fake transport，无本机 native bind 或物理网卡访问。保留双平台产品及 Desktop、Linux D2a/D2b 原生专项、Windows D2c refusal；未本地执行 cargo，实际结果待 CI。
