@@ -176,9 +176,9 @@ impl NativeAuthorization {
     /// This is only native scope/route validation; TextPolicy grants and
     /// dispatch limits must be enforced separately by the session owner.
     #[cfg(any(
-    all(target_os = "linux", target_arch = "x86_64"),
-    all(target_os = "windows", target_arch = "x86_64"),
-))]
+        all(target_os = "linux", target_arch = "x86_64"),
+        all(target_os = "windows", target_arch = "x86_64"),
+    ))]
     pub(crate) fn preflight_text(
         &mut self,
         interface: InterfaceSelection,
@@ -193,9 +193,9 @@ impl NativeAuthorization {
     }
 
     #[cfg(any(
-    all(target_os = "linux", target_arch = "x86_64"),
-    all(target_os = "windows", target_arch = "x86_64"),
-))]
+        all(target_os = "linux", target_arch = "x86_64"),
+        all(target_os = "windows", target_arch = "x86_64"),
+    ))]
     fn text_allowed(&self, interface: InterfaceSelection, destination: SocketAddrV4) -> bool {
         !self.revoked
             && self.selections.contains(&interface)
@@ -337,9 +337,9 @@ mod tests {
     }
 
     #[cfg(any(
-    all(target_os = "linux", target_arch = "x86_64"),
-    all(target_os = "windows", target_arch = "x86_64"),
-))]
+        all(target_os = "linux", target_arch = "x86_64"),
+        all(target_os = "windows", target_arch = "x86_64"),
+    ))]
     #[test]
     fn text_scope_requires_remote_unicast_not_discovery_broadcast() {
         let guard = NativeAuthorization::from_rows(topology(), &[selected()]).unwrap();
