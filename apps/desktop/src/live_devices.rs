@@ -1,0 +1,250 @@
+//! Device refresh controller. The event stream invalidates, but never patches, snapshots.
+use crate::devices::{DeviceView, DevicesPanel};
+use crate::status::Status;
+use crate::watch::{Link, Update, Watch};
+use eframe::egui;
+use lanlink_core::ipc::ErrorCode;
+use lanlink_ipc::subscription::ReceiveError;
+use std::io::Write;
+use std::time::{Duration, Instant};
+
+const MIN_QUERY_INTERVAL: Duration = Duration::from_millis(250);
+
+struct Schedule {
+    link: Link,
+    queued: bool,
+    next_query: Instant,
+}
+
+impl Schedule {
+    fn new(now: Instant) -> Self {
+        Self {
+            link: Link::Connecting,
+            queued: false,
+            next_query: now,
+        }
+    }
+
+    // True means an epoch boundary: even a completed in-flight query is obsolete.
+    fn update(&mut self, update: Update) -> bool {
+        let invalidate = update.resync || self.link != update.link;
+        self.link = update.link;
+        if invalidate {
+            self.queued = self.link == Link::Connected;
+        }
+        if self.link == Link::Connected && update.peer_changed {
+            self.queued = true;
+        }
+        invalidate
+    }
+
+    fn manual(&mut self) {
+        if self.link == Link::Connected {
+            self.queued = true;
+        }
+    }
+
+    fn take_query(&mut self, busy: bool, now: Instant) -> bool {
+        if self.link != Link::Connected || !self.queued || busy || now < self.next_query {
+            return false;
+        }
+        self.queued = false;
+        self.next_query = now + MIN_QUERY_INTERVAL;
+        true
+    }
+}
+
+pub struct LiveDevices {
+    panel: DevicesPanel,
+    watch: Option<Watch>,
+    schedule: Schedule,
+    watch_log_failed: bool,
+}
+
+impl LiveDevices {
+    pub fn start() -> Self {
+        let (watch, link) = match Watch::start() {
+            Ok(watch) => (Some(watch), Link::Connecting),
+            Err(error) => (None, Link::Failed(ReceiveError::Protocol(error))),
+        };
+        let mut schedule = Schedule::new(Instant::now());
+        schedule.link = link;
+        Self {
+            panel: DevicesPanel::default(),
+            watch,
+            schedule,
+            watch_log_failed: false,
+        }
+    }
+
+    pub fn poll(&mut self) {
+        if self.watch.as_ref().is_some_and(Watch::is_finished) {
+            self.watch = None;
+            self.schedule.update(Update {
+                link: Link::Failed(ReceiveError::Protocol(ErrorCode::Internal)),
+                resync: true,
+                peer_changed: false,
+                log_failed: false,
+            });
+            self.panel.invalidate();
+        }
+        if let Some(update) = self.watch.as_ref().map(Watch::take) {
+            self.watch_log_failed = update.log_failed;
+            if self.schedule.update(update) {
+                self.panel.invalidate();
+            }
+        }
+        // Invalidate before receiving the result. Keep one slot occupied until
+        // the old request finishes, so a reconnect cannot create extra workers.
+        self.panel.poll();
+        if self.schedule.take_query(self.panel.busy(), Instant::now()) {
+            self.panel.refresh();
+        }
+    }
+
+    fn link_label(&self) -> &'static str {
+        match self.schedule.link {
+            Link::Connecting => "Connecting to device updates...",
+            Link::Connected => "Device updates connected",
+            Link::Failed(ReceiveError::Protocol(error)) => Status::Failed(error).label(),
+            Link::Failed(_) => "Device updates disconnected",
+        }
+    }
+
+    pub fn draw(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Devices");
+        ui.label(self.link_label());
+        if matches!(self.schedule.link, Link::Failed(_)) {
+            ui.label(if self.watch.is_some() {
+                "Reconnecting automatically..."
+            } else {
+                "Restart Desktop to retry subscription"
+            });
+        }
+        if self.watch_log_failed {
+            ui.label("Subscription file logging unavailable");
+        }
+        if ui
+            .add_enabled(
+                self.schedule.link == Link::Connected && !self.panel.busy(),
+                egui::Button::new("Refresh devices"),
+            )
+            .clicked()
+        {
+            self.schedule.manual();
+        }
+        if self.schedule.queued && !self.panel.busy() {
+            ui.label("Device refresh queued");
+        }
+        self.panel.draw(ui);
+    }
+
+    pub fn ready_disabled(&self) -> bool {
+        self.schedule.link == Link::Connected
+            && !self.schedule.queued
+            && !self.panel.busy()
+            && !self.panel.reading.log_failed
+            && !self.watch_log_failed
+            && self.panel.reading.view == DeviceView::Disabled
+    }
+}
+
+// Actual process probe uses the same controller as the GUI.
+pub fn probe() -> Result<(), String> {
+    let mut live = LiveDevices::start();
+    let deadline = Instant::now() + Duration::from_secs(45);
+    let mut phase = 0;
+    while Instant::now() < deadline {
+        live.poll();
+        if live.watch_log_failed || live.panel.reading.log_failed {
+            return Err("live device logging unavailable".to_owned());
+        }
+        let label = match (phase, live.schedule.link) {
+            (0, Link::Failed(ReceiveError::Protocol(ErrorCode::NotRunning)))
+                if live.panel.reading.view == DeviceView::Idle =>
+            {
+                "ABSENT"
+            }
+            (1, Link::Connected) if live.ready_disabled() => "CONNECTED",
+            (2, Link::Failed(ReceiveError::Disconnected))
+                if live.panel.reading.view == DeviceView::Idle =>
+            {
+                "LOST"
+            }
+            (3, Link::Connected) if live.ready_disabled() => "RECONNECTED",
+            _ => {
+                std::thread::sleep(Duration::from_millis(20));
+                continue;
+            }
+        };
+        println!("{label}");
+        std::io::stdout()
+            .flush()
+            .map_err(|_| "live device probe output failed".to_owned())?;
+        phase += 1;
+        if phase == 4 {
+            return Ok(());
+        }
+    }
+    Err("live device probe deadline exceeded".to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn update(link: Link, resync: bool, peer_changed: bool) -> Update {
+        Update {
+            link,
+            resync,
+            peer_changed,
+            log_failed: false,
+        }
+    }
+
+    #[test]
+    fn subscribe_before_first_query_and_disconnect_invalidates() {
+        let now = Instant::now();
+        let mut schedule = Schedule::new(now);
+        assert!(!schedule.take_query(false, now));
+        assert!(schedule.update(update(Link::Connected, true, false)));
+        assert!(schedule.take_query(false, now));
+        assert!(!schedule.take_query(false, now));
+        assert!(schedule.update(update(
+            Link::Failed(ReceiveError::Disconnected),
+            true,
+            false
+        )));
+        schedule.manual();
+        assert!(!schedule.take_query(false, now + MIN_QUERY_INTERVAL));
+        assert!(schedule.update(update(Link::Connected, true, false)));
+        assert!(schedule.take_query(false, now + MIN_QUERY_INTERVAL));
+    }
+
+    #[test]
+    fn coalesce_changes_during_query_and_bound_rate() {
+        let now = Instant::now();
+        let mut schedule = Schedule::new(now);
+        schedule.update(update(Link::Connected, true, false));
+        assert!(schedule.take_query(false, now));
+        for _ in 0..100 {
+            assert!(!schedule.update(update(Link::Connected, false, true)));
+        }
+        let later = now + MIN_QUERY_INTERVAL;
+        assert!(!schedule.take_query(true, later));
+        assert!(!schedule.take_query(false, now));
+        assert!(schedule.take_query(false, later));
+        assert!(!schedule.take_query(false, later + MIN_QUERY_INTERVAL));
+    }
+
+    #[test]
+    fn reconnect_between_frames_still_invalidates_and_requeries() {
+        let now = Instant::now();
+        let mut schedule = Schedule::new(now);
+        schedule.update(update(Link::Connected, true, false));
+        assert!(schedule.take_query(false, now));
+        assert!(schedule.update(update(Link::Connected, true, false)));
+        assert!(!schedule.take_query(true, now + MIN_QUERY_INTERVAL));
+        assert!(schedule.take_query(false, now + MIN_QUERY_INTERVAL));
+    }
+}

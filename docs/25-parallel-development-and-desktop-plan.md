@@ -131,6 +131,12 @@ A–F 是本文件的局部 backlog ID，非 docs/01 的 F01–F03 产品 ID。P
 - 01B3 拆为 A 订阅桥接与实际连接生命周期，B 真实 GUI 接线。A 复用同账号 typed Subscription，单后台线程、恒定大小 sticky mailbox（连接变化与 peer dirty 信号，合并多个 peer 事件，不传递正文/身份）；连上及断连均置 resync，不能将事件当成完整设备状态。终止/溢出/断连后丢弃旧连接，至少 2s 后重连，不启动/停止 Daemon、不重新授权网络、不回放，不使用 CLI Ctrl+C handler。关闭 worker 发取消信号，不在 UI 线程 join；原 native connect/ACK/receive 的预算保留，不宣称硬实时。仅固定 subscription_changed 日志及结果，不记录 peer/地址/事件正文，日志故障可观察。A 仅通过 --watch-probe 与单测验证，不改变正常 GUI 的手动刷新行为。B 接线时在订阅建立后查询完整快照、事件合并重查、连接失效丢弃旧/在途快照、显示断开/恢复并保持 UI 非阻塞。
 - A 新增三项单测（重连 sticky resync、六类 peer 事件合并与 fixture 忽略、错误/日志故障）；扩展 tools/desktop/verify_status.py 真实 Release IPC 专用用户进程场景 absent→connected→owned normal stop→disconnect→restart→connected，成功退出 watcher 后 Daemon 仍运行，固定日志和目录隐私；默认 discovery disabled，不引入产品网络或 fixture。Python AST 本地检查已通过；本地无 Rust 工具链，等待严格 fmt/Clippy/locked test/Release 及产品双平台 CI。真实 peer event 到 GUI 与真实 LAN 仍未验证；固定 #249 不变。
 
+### 01B3A 验收及 01B3B（2026-12-25）
+
+- [PR #92](https://github.com/valuetodays/lanlink/pull/92) 精确 head `4ceb73e46a791b5cce6cdb6446ddcd0ba3da7bd3`，[Desktop #8](https://github.com/valuetodays/lanlink/actions/runs/51713368140)、[产品 #281](https://github.com/valuetodays/lanlink/actions/runs/51713368145) 双平台 success；#7 仅 Rustfmt 两处差异，已修正。实际各 10/10；真实订阅 absent/connect/owned normal stop/disconnect/reconnect，Windows 5.391s、Ubuntu 9.312s exit=0。squash main `b2f2134b61318a1357f35ff2ac16e2878bbc4108`，[Main Desktop #9](https://github.com/valuetodays/lanlink/actions/runs/51713958335)、[Main 产品 #282](https://github.com/valuetodays/lanlink/actions/runs/51713958327) 双平台 success，实际各 10/10，Windows 5.375s、Ubuntu 5.106s exit=0。Linux native window、真实 disabled users 与正常 Daemon 独立生命周期通过；真实 LAN、Windows 实际窗口仍待验收。
+- 01B3B：正常 GUI 接入 Watch 与 LiveDevices 控制器。首次订阅成功后查询完整快照；peer 事件合并为有界 dirty 信号，最多每250ms发起一次查询（无事件且未手动刷新不发查询），保留手动 Refresh devices（已连接且无查询在途时启用）。UI 每100ms读取有界 mailbox、非阻塞查询结果；事件不是 row patch，不宣称事件与快照原子同步。订阅中断/重连即清除旧快照，在途结果作废但仍占用唯一查询槽直到结束，重新连接后必取新快照；事件在途可合并触发下一次查询。展示连接、断开重试、日志故障；worker 异常退出则提示重启 Desktop；单次查询失败可手动重试或等待下个事件，不进行无界重试。不启动/停止 Daemon、不授权网络、不修改根 workspace 或 lock。
+- 新增四项单测（旧结果丢弃、先订阅再查询及断开、事件合并与限速、两次连接间未绘制仍重查）；保留原三项订阅单测及进程 probe，新增同 GUI 控制器的 --live-probe，真实专用用户默认 disabled Daemon 不存在/连接后快照/停机清除/重启重新查询，检查两次 devices_checked 日志及独立退出。Linux native smoke 接入真实订阅和快照。Python AST 本地通过，Rust 无本地工具链，待双平台 CI（预计总14项 Desktop 单测）；非空真实 peer 与 GUI 使用体验仍待实机，固定 #249 不变。
+
 ## 5. 恢复实机验收
 
 维护者回家后先恢复 docs/24 当前 §8：核对当次授权私有网络、网卡编号、IP/prefix、账号和固定 ZIP，Ubuntu observer、Win11 subject；预计7–9分钟（未实测）。两端日志 exit=0 和七步状态完整通过后另行归档，后续普通账户、真实断链及飞秋兼容仍单独列项。不得提交原始网络映射/正文/秘密。

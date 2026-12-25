@@ -1,8 +1,8 @@
 //! Desktop entry with read-only discovery observations; no message sending.
 #![forbid(unsafe_code)]
-use devices::{DeviceView, DevicesPanel};
 use eframe::egui;
 use lanlink_core::ipc::ErrorCode;
+use live_devices::LiveDevices;
 use status::{Status, StatusPanel};
 use std::sync::{
     Arc,
@@ -11,12 +11,13 @@ use std::sync::{
 use std::time::{Duration, Instant};
 
 mod devices;
+mod live_devices;
 mod status;
 mod watch;
 
 struct Desktop {
     panel: StatusPanel,
-    devices: DevicesPanel,
+    devices: LiveDevices,
     smoke: Option<Arc<AtomicBool>>,
     frames: u32,
 }
@@ -42,7 +43,9 @@ impl eframe::App for Desktop {
             ui.label("Messaging is not available in this build.");
             self.devices.draw(ui);
         });
-        if self.panel.busy() || self.devices.busy() {
+        // Poll the bounded mailbox while the window is idle; no IPC here.
+        ctx.request_repaint_after(Duration::from_millis(100));
+        if self.panel.busy() {
             ctx.request_repaint_after(Duration::from_millis(50));
         }
         if let Some(done) = &self.smoke {
@@ -51,9 +54,7 @@ impl eframe::App for Desktop {
                 && !self.panel.busy()
                 && !self.panel.reading.log_failed
                 && self.panel.reading.status == Status::Running
-                && !self.devices.busy()
-                && !self.devices.reading.log_failed
-                && self.devices.reading.view == DeviceView::Disabled
+                && self.devices.ready_disabled()
             {
                 done.store(true, Ordering::Relaxed);
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -77,8 +78,7 @@ fn native(smoke: bool) -> Result<(), String> {
             cc.egui_ctx.set_visuals(egui::Visuals::light());
             let mut panel = StatusPanel::default();
             panel.refresh();
-            let mut devices = DevicesPanel::default();
-            devices.refresh();
+            let devices = LiveDevices::start();
             Ok(Box::new(Desktop {
                 panel,
                 devices,
@@ -92,7 +92,7 @@ fn native(smoke: bool) -> Result<(), String> {
         if !done.load(Ordering::Relaxed) {
             return Err("Native desktop smoke incomplete".to_owned());
         }
-        println!("[PASS] desktop native window and real status and devices queries");
+        println!("[PASS] desktop native window and real status, subscription and devices queries");
     }
     Ok(())
 }
@@ -136,6 +136,7 @@ fn main() -> std::process::ExitCode {
         [] => native(false),
         [arg] if arg == "--window-smoke" => native(true),
         [arg] if arg == "--watch-probe" => watch::probe(),
+        [arg] if arg == "--live-probe" => live_devices::probe(),
         [arg] if arg == "--status-probe" => return probe(),
         [arg] if arg == "--devices-probe" => return devices::probe(),
         _ => Err("Unsupported desktop arguments".to_owned()),
