@@ -97,7 +97,7 @@ P00.01 工具链已通过 CI 探测；P00.02 的 Cargo Workspace 与最小 CLI �
 
 ## 文件日志
 
-默认 INFO、按 UTC 日期/大小轮转、保留 14 天，每文件 10 MiB、同目录 200 MiB。使用 LANLINK_LOG_DIR、LANLINK_LOG_LEVEL 等配置；详情见 [工程规范与文件日志](docs/11-engineering-logging.md)。CLI 和 Daemon 已接入，Desktop 尚未实现。
+默认 INFO、按 UTC 日期/大小轮转、保留 14 天，每文件 10 MiB、同目录 200 MiB。使用 LANLINK_LOG_DIR、LANLINK_LOG_LEVEL 等配置；详情见 [工程规范与文件日志](docs/11-engineering-logging.md)。CLI 和 Daemon 已接入；Desktop 只读状态、设备快照、订阅日志已接入并通过双平台 CI（[Desktop 证据](docs/25-parallel-development-and-desktop-plan.md)），实机及后续消息功能待验收。
 
 ## License
 

@@ -1,4 +1,5 @@
 //! Read-only, complete device observations via the native typed IPC client.
+use crate::device_list::{DeviceList, Filter, Sort};
 use crate::status::Status;
 use eframe::egui;
 use lanlink_core::ipc::ErrorCode;
@@ -92,6 +93,7 @@ pub struct DevicesPanel {
     pub reading: Reading,
     pending: Option<Receiver<Reading>>,
     discard_pending: bool,
+    list: DeviceList,
 }
 
 impl Default for DevicesPanel {
@@ -103,6 +105,7 @@ impl Default for DevicesPanel {
             },
             pending: None,
             discard_pending: false,
+            list: DeviceList::default(),
         }
     }
 }
@@ -123,6 +126,7 @@ impl DevicesPanel {
         // Drop the old snapshot before the new query; never present stale
         // observations as current during checking, disconnect or failure.
         self.reading.view = DeviceView::Checking;
+        self.list.clear_rows();
         self.discard_pending = false;
         let (tx, rx) = sync_channel(1);
         match thread::Builder::new()
@@ -143,6 +147,7 @@ impl DevicesPanel {
 
     pub fn invalidate(&mut self) {
         self.reading.view = DeviceView::Idle;
+        self.list.clear_rows();
         self.discard_pending = self.pending.is_some();
     }
 
@@ -154,6 +159,7 @@ impl DevicesPanel {
             Ok(reading) => {
                 if !self.discard_pending {
                     self.reading = reading;
+                    self.rebuild_list();
                 }
                 self.pending = None;
                 self.discard_pending = false;
@@ -162,6 +168,7 @@ impl DevicesPanel {
             Err(TryRecvError::Disconnected) => {
                 if !self.discard_pending {
                     self.reading.view = DeviceView::Failed(ErrorCode::Internal);
+                    self.list.clear_rows();
                 }
                 self.pending = None;
                 self.discard_pending = false;
@@ -169,19 +176,73 @@ impl DevicesPanel {
         }
     }
 
-    pub fn draw(&self, ui: &mut egui::Ui) {
+    fn rebuild_list(&mut self) {
+        match &self.reading.view {
+            DeviceView::Snapshot(snapshot) => self.list.rebuild(snapshot.rows()),
+            _ => self.list.clear_rows(),
+        }
+    }
+
+    pub fn draw(&mut self, ui: &mut egui::Ui) {
         ui.label(self.reading.view.summary());
         if self.reading.log_failed {
             ui.label("Device query file logging unavailable");
         }
+        if matches!(&self.reading.view, DeviceView::Snapshot(_)) {
+            let previous_filter = self.list.filter;
+            let previous_sort = self.list.sort;
+            let mut changed = false;
+            ui.horizontal_wrapped(|ui| {
+                changed |= ui
+                    .add(
+                        egui::TextEdit::singleline(&mut self.list.query)
+                            .hint_text("Search name, host, IP")
+                            .char_limit(256),
+                    )
+                    .changed();
+                if ui
+                    .add_enabled(!self.list.query.is_empty(), egui::Button::new("Clear"))
+                    .clicked()
+                {
+                    self.list.query.clear();
+                    changed = true;
+                }
+                egui::ComboBox::from_id_salt("device_state_filter")
+                    .selected_text(self.list.filter.label())
+                    .show_ui(ui, |ui| {
+                        for filter in Filter::ALL {
+                            ui.selectable_value(&mut self.list.filter, filter, filter.label());
+                        }
+                    });
+                ui.label("Sort by");
+                egui::ComboBox::from_id_salt("device_sort")
+                    .selected_text(self.list.sort.label())
+                    .show_ui(ui, |ui| {
+                        for sort in Sort::ALL {
+                            ui.selectable_value(&mut self.list.sort, sort, sort.label());
+                        }
+                    });
+            });
+            if changed || self.list.filter != previous_filter || self.list.sort != previous_sort {
+                self.rebuild_list();
+            }
+        }
         if let DeviceView::Snapshot(snapshot) = &self.reading.view {
             ui.label("Unauthenticated observations; not verified identities.");
+            ui.label(format!(
+                "Showing {} of {}",
+                self.list.indices().len(),
+                snapshot.total()
+            ));
+            if snapshot.total() > 0 && self.list.indices().is_empty() {
+                ui.label("No devices match the current search and filter.");
+            }
             ui.label("State | Name | Endpoint | Interface | Host");
             let row_height = ui.text_style_height(&egui::TextStyle::Body);
-            let total = snapshot.total();
-            egui::ScrollArea::vertical().show_rows(ui, row_height, total, |ui, range| {
+            let indices = self.list.indices();
+            egui::ScrollArea::vertical().show_rows(ui, row_height, indices.len(), |ui, range| {
                 for index in range {
-                    let text = row_text(&snapshot.rows()[index]);
+                    let text = row_text(&snapshot.rows()[indices[index]]);
                     ui.add(egui::Label::new(text.clone()).truncate())
                         .on_hover_text(text);
                 }
@@ -326,6 +387,40 @@ mod tests {
         assert!(!panel.busy());
         assert_eq!(panel.reading.view, DeviceView::Idle);
         assert!(!panel.discard_pending);
+    }
+
+    #[test]
+    fn projection_tracks_accepted_snapshots_and_clears_on_invalidation() {
+        let mut panel = DevicesPanel::default();
+        panel.list.filter = Filter::Online;
+        let (tx, rx) = sync_channel(1);
+        panel.pending = Some(rx);
+        tx.send(Reading {
+            view: DeviceView::Snapshot(snapshot(&[PeerState::Offline, PeerState::Online])),
+            log_failed: false,
+        })
+        .unwrap();
+        panel.poll();
+        assert_eq!(panel.list.indices(), &[1]);
+        let ctx = egui::Context::default();
+        let output = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                panel.draw(ui);
+            });
+        });
+        assert!(!output.shapes.is_empty());
+        panel.invalidate();
+        assert!(panel.list.indices().is_empty());
+        assert_eq!(panel.list.filter, Filter::Online);
+        let (tx, rx) = sync_channel(1);
+        panel.pending = Some(rx);
+        tx.send(Reading {
+            view: DeviceView::Snapshot(snapshot(&[PeerState::Online])),
+            log_failed: false,
+        })
+        .unwrap();
+        panel.poll();
+        assert_eq!(panel.list.indices(), &[0]);
     }
 
     #[test]
