@@ -268,3 +268,14 @@ B2b2 本次实现：
 - 仅开发维护入口，必须停止 Daemon；`--initialize-packet-state --confirm-new-namespace` 仅限操作者已独立确认全新命名空间的首次配置，目录必须不存在并独占新建，失败残留原样保留；禁止因目录/日志丢失、恢复失败、耗尽而执行初始化。没有自动识别整个状态被删除的能力，不能以该旗标作为历史丢失的恢复手段。当前无实际初始化要求。`--check-packet-state` 只核验已有历史（不追加）；`--reserve-packet-state` 是开发诊断，确实永久消耗预留区间（不发送、不输出编号/路径/地址），不要循环执行。三种维护模式互斥、不得组合发现参数；异常固定脱敏错误退出，正常启动不读取/创建日志。未来 E 的正式文本授权和首次使用 UI/CLI 决策独立。
 - 自动化 Core 新增 1 项回调拒绝/检查不追加；平台既有目录专项增加文件权限负例；Daemon 新增 5 项（含子进程 fixture）：参数排斥、首次创建/检查/退出后重开、竞争拒绝、损坏/缺失/硬链接拒绝，以及真实子进程 kill 后同时释放两种锁且不复用预留号。真实测试使用临时私有目录和隔离命名空间，不写生产目录，不启动 UDP；预期 Core 128、Desktop 46，实际以 CI 为准。未在本地运行 cargo。
 - Windows 文件/目录同步不证明断电级持久，普通账户真实机、路径/权限特殊配置仍待目标验收。P02 固定 #249/遗留不变；不宣布真实文本能力或 P02 完成。
+
+## 19. P03.03B2b2 实证及 P03.03C1 文本 scope/精确 peer 授权与节流（2026-12-25）
+
+[PR #116](https://github.com/valuetodays/lanlink/pull/116) 初次 [PR 产品 #336](https://github.com/valuetodays/lanlink/actions/runs/51791511427) 因三处 rustfmt 排版失败，按诊断修正；精确 head `6f48ccb1007f514612932d7e6a2d1ef812c9d459` 的 [PR 产品 #337](https://github.com/valuetodays/lanlink/actions/runs/51791628781)、[PR Desktop #51](https://github.com/valuetodays/lanlink/actions/runs/51791628698) 四 jobs success。实际 main `fa459df7aef1bc98d403f5b42be170eeaf2b235f` 的 [Main 产品 #338](https://github.com/valuetodays/lanlink/actions/runs/51792110485)、[Main Desktop #52](https://github.com/valuetodays/lanlink/actions/runs/51792110448) 四 jobs success。独立 Main 实际日志 Windows/Ubuntu 各 Core 128/128、Daemon packet_state 5/5、原生目录 2/2、Desktop 46/46，上述测试零失败/忽略。B2 通过双平台 CI，实际断电/目标机权限及真实文本仍待验证。
+
+C1 增量：
+- 新 Core `text_policy.rs`，复用 AuthorizedInterfaces/Ingress 与 PeerKey、TextEnvelope；PeerTable 增加只读 is_online_at，精确 stale 边界拒绝，即使发现 tick 未更新状态。无变更既有 discovery policy、状态转换或 Socket。一个显式新文本会话仅指定一块网卡；allowlist 1..64 个精确、当前在线、同 scope/可用单播、非本机、非零端口的有效 UTF-8 身份键，重复/非法整体拒绝。不自动信任已发现者。
+- ingress 必须实际目的为所选地址 UDP/2425 而非广播/组播，实际源端点、接口与严格解析身份完全吻合，SENDMSG/RECVMSG 均由同一入口检查。拒绝无授权的报文，返回空决策而非 ACK；本模块无发送/接收队列或报文生成。outbound 仅接受当前 allowlist 的完整 PeerKey（调用者必须使用其精确 endpoint）；原生 route/scope 核验是 C2/D1 责任。
+- 单 owner 单调 Duration，整数 token bucket：初始全局 16 令牌、每 peer 4，分别以每秒 16/4 速率连续补充、上限同 burst；纳秒记账保留分数，长间隔不无限累积；只在两个桶均有额度时同时扣 1，任一不足/未授权不扣任何额度。不因未知源分配桶，不因本地 dispatch 失败返还。所有新 SENDMSG、retry、ACK 必须走同一个准入口；实际调用者先验证发送就绪和 native preflight，Allowed 后才分配报文号/保留 attempt，限流的 ACK 立即放弃，retry 继续受原 SendState deadline/attempt 约束。C1 无发包及队列，不提前 D1 的公平轮转与 per-poll 预算接入。
+- 显式 revoke、观测到 stale/offline/forgotten/reappeared 或失去在线 freshness 均永久移除该会话 grant；当前网卡授权/本机地址集合变化关闭整个文本策略，恢复 snapshot 不能自动重新开放。调用者必须应用每次发现变化（即使同 poll 失联又恢复）及原生 snapshot refresh，并及时 drain 有界 revoke 列表以关闭对应发送/接收决策；未接入 D1 时本模块不能自行感知 OS/网络事件。重新授权只允许显式创建新会话，不在旧会话中反复删除添加令牌桶。
+- 新增 9 项 Core 确定性测试：allowlist 上限与重复、scope/源/目的/端口/身份/ACK、网络地址/广播/本机/外网、单 peer 精确分数 refill、全局共享预算、未知源不消耗、过期及重新出现不恢复、同 poll 离线及重现、显式撤销/网卡变化/时钟逆行。预期 Core 137、Desktop 46，以实际 CI 为准；未运行本地 cargo。仍保持 P02 #249 及家庭实机遗留，未启用实际文本。

@@ -11,6 +11,7 @@ pub mod packet_numbers;
 pub mod peer_snapshot;
 pub mod peer_table;
 pub mod subscriptions;
+pub mod text_policy;
 pub mod text_receive;
 pub mod text_send;
 pub mod udp_transport;

@@ -122,6 +122,17 @@ impl PeerTable {
         &self.peers
     }
 
+    /// Read-only freshness check for text authorization, even before the
+    /// discovery owner has emitted its next expiration tick.
+    pub fn is_online_at(&self, key: &PeerKey, now: Duration) -> bool {
+        now >= self.now
+            && self.peers.get(key).is_some_and(|peer| {
+                peer.state == PeerState::Online
+                    && now >= peer.last_observed
+                    && now - peer.last_observed < self.policy.stale_after
+            })
+    }
+
     /// Invalidate observations after an interface authorization change.
     /// Forgetting is not evidence of a remote EXIT or an offline device.
     pub fn forget_all(&mut self) -> Vec<PeerChange> {
