@@ -1,6 +1,6 @@
 # 26 · P03 文本消息实施计划
 
-状态：2026-12-25 · P03.01A/B 双平台 CI 已通过；P03.02A/B 纯 Core 收发状态双平台 CI 已通过，尚未接入真实文本收发，尚未实机验收。依据 [产品路线](01-product-roadmap.md)、[通信协议设计](06-protocol-design.md) 和 [并行研发计划](25-parallel-development-and-desktop-plan.md) §0，GUI 为主要产品入口，CLI 为调试、自动化、无桌面环境的正式核心辅助入口。
+状态：2026-12-25 · P03.01A/B 双平台 CI 已通过；P03.02A/B/C 纯 Core 收发状态双平台 CI 已通过，尚未接入真实文本收发，尚未实机验收。依据 [产品路线](01-product-roadmap.md)、[通信协议设计](06-protocol-design.md) 和 [并行研发计划](25-parallel-development-and-desktop-plan.md) §0，GUI 为主要产品入口，CLI 为调试、自动化、无桌面环境的正式核心辅助入口。
 
 ## 1. 研发基线与边界
 
@@ -130,7 +130,7 @@ P03.02A 正式证据归档 [PR #106](https://github.com/valuetodays/lanlink/pull
 无失败、无忽略；既有 fmt、严格 Clippy、locked 构建与测试、产物/原生进程回归及 Desktop smoke 未绕过。本地无 Rust 工具链，未执行本地 cargo。仅 P03.02B Core V0/V1 自动化范围通过，不表示实际网络收发、远端身份认证、已读/持久化、跨重启防重放、自动超时重试、吞吐/RSS 或飞秋互通。P03.02C 待实施（超时结果未知、有限重试、完整资源限制及异常恢复），不得提前执行 P03.03。P02 固定 #249（run 51605936870、commit e1ccdec2707f083abcad0da9c7c93197f1a58e8f）和 P02.07B3 等遗留保持独立。
 
 
-## 11. P03.02C 纯 Core 超时、有限重试及异常恢复（2026-12-25，待 CI）
+## 11. P03.02C 纯 Core 超时、有限重试及异常恢复（2026-12-25，实证见 §12）
 
 P03.02B 证据归档 PR #108 已合并，main `54092a44ea1e251c15723c705e0574e257396df6`；[Main 产品 #317](https://github.com/valuetodays/lanlink/actions/runs/51765944358) Windows/Ubuntu 实际日志各 Core 99/99（text_send 14/14），零失败、零忽略。文档-only 未触发 Desktop，前一 Desktop #38 已通过。
 
@@ -146,3 +146,15 @@ P03.02B 证据归档 PR #108 已合并，main `54092a44ea1e251c15723c705e0574e25
 不接网络、Daemon、IPC、GUI 或 CLI；P03.03 未开始。P02 固定 #249 与家庭验收遗留不变。
 
 首次 [PR 产品 CI #318](https://github.com/valuetodays/lanlink/actions/runs/51768506761) 两平台在 cargo fmt 检查失败（新增测试排版）；按实际诊断修正，不改变业务逻辑或门禁，重新执行精确 head CI。
+
+
+## 12. P03.02C 实际 CI 验收（2026-12-25）
+
+[PR #109](https://github.com/valuetodays/lanlink/pull/109) 首次 head `f987b15a16245afd2cd83a9fe8e3fcbf318f13e5` 产品 #318 因 rustfmt 失败；按实际诊断修复测试排版。精确修正 head `0b291e1edb182cdf5b5236874b9eb6da299dd706`，[PR 产品 #319](https://github.com/valuetodays/lanlink/actions/runs/51768693186)、[PR Desktop #40](https://github.com/valuetodays/lanlink/actions/runs/51768693188) 四个 jobs success，实际日志 Core 各108/108（text_send 23/23）、Desktop 各46/46，零失败、零忽略。squash main `b0e5cb06b833d26eb5a3c82aaf19a970356ef72d`，[Main 产品 #320](https://github.com/valuetodays/lanlink/actions/runs/51769239678)、[Main Desktop #41](https://github.com/valuetodays/lanlink/actions/runs/51769239675) 四个独立 jobs success，实际 main 日志：
+
+| 平台 | Core | text_send（B/C 合计） | Desktop |
+| --- | --- | --- | --- |
+| Windows Server 2022 | 108/108 | 23/23 | 46/46 |
+| Ubuntu 22.04 | 108/108 | 23/23 | 46/46 |
+
+全部0 failed、0 ignored；既有 fmt、严格 Clippy、locked 构建与测试、产物、真实进程回归及 Desktop smoke 门禁保持。本地无 Rust 工具链，未运行本地 cargo。P03.02A/B/C 仅 Core V0/V1 自动化范围已验证；不代表实际网络发送、ACK 丢失/超时、飞秋互通、防重放、吞吐/RSS 或整个 P03 完成。下一阶段 P03.03 须先规划显式授权、同一 owner 及共享线报文号分配/跨进程恢复边界，受控接入实际 UDP，尚未开始。P02.07B3 等家庭实机遗留、固定候选 #249 不变。
