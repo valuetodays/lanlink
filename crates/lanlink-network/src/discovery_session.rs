@@ -10,9 +10,9 @@ use lanlink_core::ipmsg_text::{TextEncoding, TextEnvelope, TextPayload};
 use lanlink_core::packet_numbers::DiscoveryNumbers;
 #[cfg(test)]
 use lanlink_core::packet_numbers::SharedPacketNumbers;
+use lanlink_core::peer_table::{PeerChange, PeerPolicy, PeerTable};
 use lanlink_core::text_policy::{Admission, TextPolicy};
 use lanlink_core::text_receive::TextInbox;
-use lanlink_core::peer_table::{PeerChange, PeerPolicy, PeerTable};
 use std::io;
 use std::net::SocketAddrV4;
 use std::time::Duration;
@@ -112,10 +112,10 @@ impl Identity {
     }
     fn encode_ack(&mut self, original_packet_number: u32) -> io::Result<Vec<u8>> {
         let packet_number = self.numbers.text()?;
-        let sender_name = std::str::from_utf8(&self.name)
-            .map_err(|_| invalid("invalid text identity"))?;
-        let sender_host = std::str::from_utf8(&self.host)
-            .map_err(|_| invalid("invalid text identity"))?;
+        let sender_name =
+            std::str::from_utf8(&self.name).map_err(|_| invalid("invalid text identity"))?;
+        let sender_host =
+            std::str::from_utf8(&self.host).map_err(|_| invalid("invalid text identity"))?;
         let encoding = if sender_name.is_ascii() && sender_host.is_ascii() {
             TextEncoding::Ascii
         } else {
@@ -141,8 +141,17 @@ trait Transport {
     fn send(&mut self, action: DiscoveryAction, bytes: &[u8]) -> io::Result<()>;
     fn receive(&mut self) -> io::Result<Option<Packet>>;
     fn text_snapshot(&mut self) -> io::Result<Vec<InterfaceAddress>>;
-    fn preflight_text(&mut self, selection: InterfaceSelection, destination: SocketAddrV4) -> io::Result<()>;
-    fn send_text(&mut self, selection: InterfaceSelection, destination: SocketAddrV4, bytes: &[u8]) -> io::Result<()>;
+    fn preflight_text(
+        &mut self,
+        selection: InterfaceSelection,
+        destination: SocketAddrV4,
+    ) -> io::Result<()>;
+    fn send_text(
+        &mut self,
+        selection: InterfaceSelection,
+        destination: SocketAddrV4,
+        bytes: &[u8],
+    ) -> io::Result<()>;
     fn is_revoked(&self) -> bool;
     fn revoke(&mut self);
 }
@@ -158,14 +167,26 @@ impl Transport for NativeUdp {
     }
 
     fn text_snapshot(&mut self) -> io::Result<Vec<InterfaceAddress>> {
-        Ok(crate::snapshot()?.into_iter().map(|row| row.interface).collect())
+        Ok(crate::snapshot()?
+            .into_iter()
+            .map(|row| row.interface)
+            .collect())
     }
 
-    fn preflight_text(&mut self, selection: InterfaceSelection, destination: SocketAddrV4) -> io::Result<()> {
+    fn preflight_text(
+        &mut self,
+        selection: InterfaceSelection,
+        destination: SocketAddrV4,
+    ) -> io::Result<()> {
         NativeUdp::preflight_text(self, selection, destination)
     }
 
-    fn send_text(&mut self, selection: InterfaceSelection, destination: SocketAddrV4, bytes: &[u8]) -> io::Result<()> {
+    fn send_text(
+        &mut self,
+        selection: InterfaceSelection,
+        destination: SocketAddrV4,
+        bytes: &[u8],
+    ) -> io::Result<()> {
         NativeUdp::send_text(self, selection, destination, bytes)
     }
 
@@ -236,31 +257,50 @@ impl<T: Transport> Session<T> {
         let Some(text) = self.text.as_mut() else {
             return Ok(());
         };
-        let table = self.scheduler.as_ref()
-            .ok_or_else(|| invalid("discovery session ended"))?.peers();
+        let table = self
+            .scheduler
+            .as_ref()
+            .ok_or_else(|| invalid("discovery session ended"))?
+            .peers();
         let snapshot = self.transport.text_snapshot()?;
-        text.policy.refresh(now, &snapshot, table, changes)
+        text.policy
+            .refresh(now, &snapshot, table, changes)
             .map_err(|_| invalid("text authorization refresh failed"))?;
         for peer in text.policy.take_revoked() {
             text.inbox.revoke_peer(&peer);
         }
-        text.inbox.advance(now).map_err(|_| invalid("text receive clock"))?;
+        text.inbox
+            .advance(now)
+            .map_err(|_| invalid("text receive clock"))?;
         Ok(())
     }
 
-    fn receive_text(&mut self, now: Duration, ingress: Ingress, bytes: &[u8], ack_budget: &mut usize) -> io::Result<()> {
+    fn receive_text(
+        &mut self,
+        now: Duration,
+        ingress: Ingress,
+        bytes: &[u8],
+        ack_budget: &mut usize,
+    ) -> io::Result<()> {
         self.refresh_text(now, &[])?;
         let Some(text) = self.text.as_mut() else {
             return Ok(());
         };
-        let table = self.scheduler.as_ref()
-            .ok_or_else(|| invalid("discovery session ended"))?.peers();
-        let peer = text.policy.admit_ingress(now, table, ingress, bytes)
+        let table = self
+            .scheduler
+            .as_ref()
+            .ok_or_else(|| invalid("discovery session ended"))?
+            .peers();
+        let peer = text
+            .policy
+            .admit_ingress(now, table, ingress, bytes)
             .map_err(|_| invalid("text ingress policy failed"))?;
         let Some(peer) = peer else {
             return Ok(());
         };
-        let outcome = text.inbox.receive(now, ingress, Some(&peer), bytes)
+        let outcome = text
+            .inbox
+            .receive(now, ingress, Some(&peer), bytes)
             .map_err(|_| invalid("text inbox admission failed"))?;
         let Some(ack) = outcome.ack else {
             return Ok(());
@@ -268,14 +308,20 @@ impl<T: Transport> Session<T> {
         if *ack_budget == 0 {
             return Ok(());
         }
-        self.transport.preflight_text(text.selection, ack.destination)?;
-        if text.policy.admit_outbound(now, table, &peer)
-            .map_err(|_| invalid("text outbound policy failed"))? != Admission::Allowed {
+        self.transport
+            .preflight_text(text.selection, ack.destination)?;
+        if text
+            .policy
+            .admit_outbound(now, table, &peer)
+            .map_err(|_| invalid("text outbound policy failed"))?
+            != Admission::Allowed
+        {
             return Ok(());
         }
         *ack_budget -= 1;
         let bytes = self.identity.encode_ack(ack.original_packet_number)?;
-        self.transport.send_text(text.selection, ack.destination, &bytes)
+        self.transport
+            .send_text(text.selection, ack.destination, &bytes)
     }
 
     fn poll_inner(&mut self, now: Duration) -> io::Result<Vec<PeerChange>> {
@@ -398,9 +444,9 @@ impl DiscoverySession {
 mod tests {
     use super::*;
     use lanlink_core::discovery_policy::DISCOVERY_PORT;
+    use lanlink_core::peer_table::ChangeKind;
     use lanlink_core::peer_table::PeerKey;
     use lanlink_core::text_receive::ReceivePolicy;
-    use lanlink_core::peer_table::ChangeKind;
     use std::collections::VecDeque;
     use std::net::{Ipv4Addr, SocketAddrV4};
 
@@ -436,7 +482,11 @@ mod tests {
             Ok(self.snapshot.clone())
         }
 
-        fn preflight_text(&mut self, interface: InterfaceSelection, destination: SocketAddrV4) -> io::Result<()> {
+        fn preflight_text(
+            &mut self,
+            interface: InterfaceSelection,
+            destination: SocketAddrV4,
+        ) -> io::Result<()> {
             self.preflights += 1;
             assert_eq!(interface, selection());
             assert_eq!(destination.port(), DISCOVERY_PORT);
@@ -446,11 +496,17 @@ mod tests {
             Ok(())
         }
 
-        fn send_text(&mut self, interface: InterfaceSelection, destination: SocketAddrV4, bytes: &[u8]) -> io::Result<()> {
+        fn send_text(
+            &mut self,
+            interface: InterfaceSelection,
+            destination: SocketAddrV4,
+            bytes: &[u8],
+        ) -> io::Result<()> {
             if self.fail_text_send || self.revoked {
                 return Err(io::Error::other("synthetic text send failure"));
             }
-            self.text_sent.push((interface, destination, bytes.to_vec()));
+            self.text_sent
+                .push((interface, destination, bytes.to_vec()));
             Ok(())
         }
 
@@ -522,7 +578,9 @@ mod tests {
                 body: "fixture",
                 request_ack,
             },
-        }.encode().unwrap();
+        }
+        .encode()
+        .unwrap();
         (ingress, bytes)
     }
 
@@ -553,7 +611,8 @@ mod tests {
             selection(),
             &keys,
             session.scheduler.as_ref().unwrap().peers(),
-        ).unwrap();
+        )
+        .unwrap();
         session.text = Some(TextReceiver {
             selection: selection(),
             policy,
@@ -587,7 +646,12 @@ mod tests {
         assert_eq!(*destination, key(2).endpoint);
         let ack = TextEnvelope::parse(bytes).unwrap();
         assert_eq!(ack.packet_number, 12);
-        assert_eq!(ack.payload, TextPayload::Ack { original_packet_number: 77 });
+        assert_eq!(
+            ack.payload,
+            TextPayload::Ack {
+                original_packet_number: 77
+            }
+        );
         let inbox = &mut session.text.as_mut().unwrap().inbox;
         assert_eq!(inbox.pop().unwrap().packet_number, 77);
         assert_eq!(inbox.pop().unwrap().packet_number, 78);
@@ -595,10 +659,20 @@ mod tests {
         enqueue(&mut session, text_packet(2, 77, true));
         session.poll(Duration::from_secs(1)).unwrap();
         assert_eq!(session.transport.text_sent.len(), 2);
-        assert_eq!(TextEnvelope::parse(&session.transport.text_sent[1].2).unwrap().packet_number, 13);
+        assert_eq!(
+            TextEnvelope::parse(&session.transport.text_sent[1].2)
+                .unwrap()
+                .packet_number,
+            13
+        );
         assert!(session.text.as_ref().unwrap().inbox.is_empty());
         session.poll(Duration::from_secs(30)).unwrap();
-        assert_eq!(DiscoveryEnvelope::parse(&session.transport.sent[2].1).unwrap().packet_number, 14);
+        assert_eq!(
+            DiscoveryEnvelope::parse(&session.transport.sent[2].1)
+                .unwrap()
+                .packet_number,
+            14
+        );
     }
 
     #[test]
@@ -612,16 +686,30 @@ mod tests {
         ingress.destination.set_ip(Ipv4Addr::new(192, 0, 2, 255));
         enqueue(&mut session, (ingress, bytes));
         let (ingress, _) = packet();
-        enqueue(&mut session, (ingress, b"1:77:other:host:288:fixture\0".to_vec()));
-        enqueue(&mut session, (ingress, b"1:77:remote:host:288:fixture".to_vec()));
-        enqueue(&mut session, (ingress, b"1:78:remote:host:33:77\0".to_vec()));
+        enqueue(
+            &mut session,
+            (ingress, b"1:77:other:host:288:fixture\0".to_vec()),
+        );
+        enqueue(
+            &mut session,
+            (ingress, b"1:77:remote:host:288:fixture".to_vec()),
+        );
+        enqueue(
+            &mut session,
+            (ingress, b"1:78:remote:host:33:77\0".to_vec()),
+        );
         session.poll(Duration::ZERO).unwrap();
         assert!(session.text.as_ref().unwrap().inbox.is_empty());
         assert!(session.transport.text_sent.is_empty());
         assert_eq!(session.transport.preflights, 0);
         enqueue(&mut session, text_packet(2, 77, true));
         session.poll(Duration::ZERO).unwrap();
-        assert_eq!(TextEnvelope::parse(&session.transport.text_sent[0].2).unwrap().packet_number, 12);
+        assert_eq!(
+            TextEnvelope::parse(&session.transport.text_sent[0].2)
+                .unwrap()
+                .packet_number,
+            12
+        );
     }
 
     #[test]
@@ -636,11 +724,19 @@ mod tests {
         assert_eq!(session.text.as_ref().unwrap().inbox.len(), 15);
         assert_eq!(session.transport.text_sent.len(), MAX_ACKS_PER_POLL);
         for (i, (_, _, bytes)) in session.transport.text_sent.iter().enumerate() {
-            assert_eq!(TextEnvelope::parse(bytes).unwrap().packet_number, 14 + u32::try_from(i).unwrap());
+            assert_eq!(
+                TextEnvelope::parse(bytes).unwrap().packet_number,
+                14 + u32::try_from(i).unwrap()
+            );
         }
         enqueue(&mut session, text_packet(4, 6, true));
         session.poll(Duration::ZERO).unwrap();
-        assert_eq!(TextEnvelope::parse(&session.transport.text_sent[8].2).unwrap().packet_number, 22);
+        assert_eq!(
+            TextEnvelope::parse(&session.transport.text_sent[8].2)
+                .unwrap()
+                .packet_number,
+            22
+        );
     }
 
     #[test]
@@ -658,10 +754,25 @@ mod tests {
         session.poll(Duration::ZERO).unwrap();
         assert!(session.transport.text_sent.is_empty());
         assert_eq!(session.transport.preflights, 0);
-        assert_eq!(session.text.as_mut().unwrap().inbox.pop().unwrap().packet_number, 1);
+        assert_eq!(
+            session
+                .text
+                .as_mut()
+                .unwrap()
+                .inbox
+                .pop()
+                .unwrap()
+                .packet_number,
+            1
+        );
         enqueue(&mut session, text_packet(2, 66, true));
         session.poll(Duration::ZERO).unwrap();
-        assert_eq!(TextEnvelope::parse(&session.transport.text_sent[0].2).unwrap().packet_number, 12);
+        assert_eq!(
+            TextEnvelope::parse(&session.transport.text_sent[0].2)
+                .unwrap()
+                .packet_number,
+            12
+        );
         assert_eq!(session.text.as_ref().unwrap().inbox.len(), 64);
     }
 
@@ -695,7 +806,9 @@ mod tests {
 
     #[test]
     fn text_preflight_send_and_number_exhaustion_are_terminal() {
-        for (last, fail_preflight, fail_text_send) in [(100, true, false), (100, false, true), (11, false, false)] {
+        for (last, fail_preflight, fail_text_send) in
+            [(100, true, false), (100, false, true), (11, false, false)]
+        {
             let mut session = text_session(&[2], last);
             session.transport.fail_preflight = fail_preflight;
             session.transport.fail_text_send = fail_text_send;
