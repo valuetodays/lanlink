@@ -9,6 +9,7 @@ import argparse
 from collections import Counter
 import datetime
 import json
+import os
 from pathlib import Path
 import queue
 import socket
@@ -116,6 +117,88 @@ def check_envelope(data, source, network, mode):
             "unexpected discovery envelope")
 
 
+def check_wire(data, source, network, expected):
+    require(source == (network + ".1", PORT) and data == expected,
+            "unexpected native text wire datagram")
+
+
+def excluded_text_datagrams():
+    return (
+        b"1:1:excluded:host:1:",
+        b"1:701:excluded:host:288:excluded-fixture\0",
+        b"1:702:excluded:host:33:102\0",
+    )
+
+
+def session_spec(mode):
+    require(mode in ("roundtrip", "faults"), "unknown text session fixture")
+    if mode == "roundtrip":
+        return ("native_text_session_roundtrip_in_private_windows_lab",
+                "[PASS] D2a NativeUdp session ACK retry duplicate and port release")
+    return ("native_text_session_faults_in_private_windows_lab",
+            "[PASS] D2b NativeUdp queue overflow late ACK and peer revocation")
+
+
+def text_session_peer(udp, conn, network, own, mode):
+    session_spec(mode)
+    # The controller injects excluded-link traffic only after the selected
+    # peer observes the first actual text, proving the scoped socket is live.
+    def expect(expected, timeout=3):
+        data, source = receive_peer(udp, network, own, timeout)
+        check_wire(data, source, network, expected)
+
+    def send(data):
+        udp.sendto(data, (network + ".1", PORT))
+
+    expect(b"1:100:fixture:host:1:", 20)
+    udp.sendto(own, (network + ".255", PORT))
+    expect(b"1:101:fixture:host:3:")
+    if mode == "roundtrip":
+        first = b"1:102:fixture:host:288:synthetic\0"
+    else:
+        first = b"1:102:fixture:host:288:timeout\0"
+    expect(first)
+    write_line(conn, "ACTIVE")
+    require(read_line(conn, 3) == "continue", "missing excluded stimulus barrier")
+
+    if mode == "roundtrip":
+        send(b"1:200:allowed:host:33:999\0")
+        expect(first, 4)
+        send(b"1:202:allowed:host:33:102\0")
+        for _ in range(2):
+            send(b"1:201:allowed:host:288:peer-fixture\0")
+        expect(b"1:103:fixture:host:33:201\0")
+        quiet = 0.4
+    else:
+        expect(b"1:103:fixture:host:288:barrier\0")
+        for number in [301, 300, *range(302, 364)]:
+            send(f"1:{number}:allowed:host:32:batch\0".encode())
+        overflow = b"1:364:allowed:host:288:overflow\0"
+        send(overflow)
+        send(b"1:500:allowed:host:33:103\0")
+        expect(b"1:104:fixture:host:32:released\0")
+        send(overflow)
+        expect(b"1:105:fixture:host:33:364\0")
+        expect(first, 4)
+        expect(first, 4)
+        expect(b"1:106:fixture:host:32:timed-out\0", 4)
+        send(b"1:501:allowed:host:33:102\0")
+        send(b"1:365:allowed:host:32:witness\0")
+        expect(b"1:107:fixture:host:288:revoke\0")
+        send(b"1:400:allowed:host:2:")
+        send(b"1:401:allowed:host:1:")
+        expect(b"1:108:fixture:host:3:")
+        send(b"1:366:allowed:host:288:after-reentry\0")
+        send(b"1:502:allowed:host:33:107\0")
+        quiet = 2.3
+    try:
+        receive_peer(udp, network, own, quiet)
+    except TimeoutError:
+        write_line(conn, "TEXT-PASS")
+    else:
+        raise RuntimeError("unexpected session datagram during quiet window")
+
+
 def peer(role):
     network = LINKS[role]
     linux_peer_guard(network)
@@ -143,6 +226,14 @@ def peer(role):
                     mode = {"announce": b"1", "answer": b"3", "exit": b"2"}[command]
                     check_envelope(*receive_peer(udp, network, own, 3), network, mode)
                     write_line(conn, "RECEIVED")
+                elif command in ("session-roundtrip", "session-faults"):
+                    require(role == "allowed", "selected peer required")
+                    text_session_peer(udp, conn, network, own, command.split("-", 1)[1])
+                elif command == "text-excluded":
+                    require(role == "excluded", "excluded peer required")
+                    for data in excluded_text_datagrams():
+                        udp.sendto(data, (network + ".1", PORT))
+                    write_line(conn, "SENT")
                 elif command == "quiet":
                     try:
                         receive_peer(udp, network, own, 0.4)
@@ -202,7 +293,51 @@ def observe(probe):
         time.sleep(0.02)
 
 
-def controller(binary):
+def text_controller(binary, allowed, excluded, mode):
+    name, marker = session_spec(mode)
+    windows_guard()
+    # Confirm all three negative stimuli reach an unrestricted socket first.
+    # Close it before creating the actual exclusive scoped session.
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as baseline:
+        baseline.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        baseline.bind(("", PORT))
+        baseline.settimeout(3)
+        exchange(excluded, "text-excluded", "SENT")
+        for expected in excluded_text_datagrams():
+            data, source = baseline.recvfrom(8192)
+            require(data == expected and source == ("198.51.100.2", PORT),
+                    "excluded text ingress baseline failed")
+    print("[PASS] D2c excluded-link text and ACK ingress baseline", flush=True)
+    env = os.environ.copy()
+    env["LANLINK_D2_WINDOWS_PRIVATE_LAB"] = "confirmed-three-private-guests"
+    write_line(allowed, "session-" + mode)
+    process = subprocess.Popen(
+        [str(binary), "--exact", "discovery_session::tests::" + name,
+         "--ignored", "--nocapture"],
+        env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+    )
+    try:
+        require(read_line(allowed, 25) == "ACTIVE", "selected session not active")
+        exchange(excluded, "text-excluded", "SENT")
+        write_line(allowed, "continue")
+        output, _ = process.communicate(timeout=25)
+        # Do not print panic details or native inventory on an unsuccessful run.
+        require(process.returncode == 0
+                and "1 passed; 0 failed; 0 ignored" in output
+                and marker in output, "exact Windows native session test failed")
+        require(read_line(allowed) == "TEXT-PASS", "selected peer wire assertions failed")
+        exchange(excluded, "quiet", "QUIET")
+        print(marker, flush=True)
+        print("[PASS] D2c exact Windows test 1 passed; 0 failed; 0 ignored", flush=True)
+        print("[PASS] D2c selected peer wire assertions and excluded link quiet", flush=True)
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait(timeout=5)
+        process.stdout.close()
+
+
+def controller(binary, text_session=None):
     require(sys.platform == "win32", "Windows controller required")
     windows_guard()
     connections = {}
@@ -227,6 +362,9 @@ def controller(binary):
             require(data == b"1:1:excluded:host:1:" and source == ("198.51.100.2", PORT),
                     "excluded ingress baseline failed")
         print("[PASS] excluded-link UDP baseline", flush=True)
+        if text_session:
+            text_controller(binary, allowed, excluded, text_session)
+            return
 
         def start_probe():
             windows_guard()
@@ -277,8 +415,10 @@ def main():
     role = parser.add_mutually_exclusive_group(required=True)
     role.add_argument("--peer", choices=LINKS)
     role.add_argument("--controller", type=Path)
+    parser.add_argument("--text-session", choices=("roundtrip", "faults"))
     args = parser.parse_args()
     require(args.private_lab, "explicit private lab confirmation required")
+    require(not args.text_session or args.controller, "text session mode requires controller")
     start = time.monotonic()
     result = 1
     print("[START]", datetime.datetime.now(datetime.timezone.utc).isoformat(), flush=True)
@@ -286,7 +426,7 @@ def main():
         if args.peer:
             peer(args.peer)
         else:
-            controller(args.controller.resolve(strict=True))
+            controller(args.controller.resolve(strict=True), args.text_session)
         result = 0
     finally:
         print("[END]", datetime.datetime.now(datetime.timezone.utc).isoformat(),
