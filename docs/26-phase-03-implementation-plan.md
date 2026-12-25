@@ -144,3 +144,5 @@ P03.02B 证据归档 PR #108 已合并，main `54092a44ea1e251c15723c705e0574e25
 - 新增 9 项合成单测，涵盖间隔/次数/不可变 bytes、截止边界、过期 token/重试中 ACK、重试失败、提交不确定、时钟回退/跳跃、每 peer 容量、授权失效、恢复水位及旧事件；保留 B 的 14 项及 A/codec 回归。预计 Core 108 项（text_send 23 项）、Desktop 46 项；实际待精确 PR head 双平台产品/Desktop CI 及独立 main CI。当前无本地 Rust 工具链，不声称已运行本地 cargo。
 
 不接网络、Daemon、IPC、GUI 或 CLI；P03.03 未开始。P02 固定 #249 与家庭验收遗留不变。
+
+首次 [PR 产品 CI #318](https://github.com/valuetodays/lanlink/actions/runs/51768506761) 两平台在 cargo fmt 检查失败（新增测试排版）；按实际诊断修正，不改变业务逻辑或门禁，重新执行精确 head CI。

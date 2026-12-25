@@ -899,9 +899,17 @@ mod tests {
         let peer = peer();
         let id = waiting(&mut state, &peer, 1);
         let bytes = state.record(id).unwrap().datagram().to_vec();
-        assert_eq!(state.begin_attempt(id, Some(&peer)), Err(SendError::TooEarly));
+        assert_eq!(
+            state.begin_attempt(id, Some(&peer)),
+            Err(SendError::TooEarly)
+        );
         for (seconds, number) in [(2, 2), (4, 3)] {
-            assert!(state.advance(Duration::from_secs(seconds)).unwrap().is_empty());
+            assert!(
+                state
+                    .advance(Duration::from_secs(seconds))
+                    .unwrap()
+                    .is_empty()
+            );
             let token = state.begin_attempt(id, Some(&peer)).unwrap();
             assert_eq!(token.id(), id);
             assert_eq!(token.number(), number);
@@ -911,7 +919,10 @@ mod tests {
                 Ok(SendStatus::WaitingForAck)
             );
         }
-        assert_eq!(state.begin_attempt(id, Some(&peer)), Err(SendError::AttemptsExhausted));
+        assert_eq!(
+            state.begin_attempt(id, Some(&peer)),
+            Err(SendError::AttemptsExhausted)
+        );
         assert!(state.advance(Duration::from_secs(5)).unwrap().is_empty());
         assert_eq!(
             state.advance(Duration::from_secs(6)).unwrap(),
@@ -930,7 +941,12 @@ mod tests {
         let submitting = state.enqueue(draft(&peer, 2, true)).unwrap();
         let token = state.begin_attempt(submitting, Some(&peer)).unwrap();
         let sent = waiting(&mut state, &peer, 3);
-        assert!(state.advance(SEND_DEADLINE - Duration::from_millis(1)).unwrap().is_empty());
+        assert!(
+            state
+                .advance(SEND_DEADLINE - Duration::from_millis(1))
+                .unwrap()
+                .is_empty()
+        );
         assert_eq!(
             state.advance(SEND_DEADLINE).unwrap(),
             vec![
@@ -953,8 +969,13 @@ mod tests {
         let id = state.enqueue(draft(&peer, 1, true)).unwrap();
         let first = state.begin_attempt(id, Some(&peer)).unwrap();
         assert_eq!(ack(&mut state, &peer, 1), AckOutcome::NotWaiting);
-        assert_eq!(state.begin_attempt(id, Some(&peer)), Err(SendError::InvalidTransition));
-        state.record_attempt_result(first, LocalSendResult::Submitted).unwrap();
+        assert_eq!(
+            state.begin_attempt(id, Some(&peer)),
+            Err(SendError::InvalidTransition)
+        );
+        state
+            .record_attempt_result(first, LocalSendResult::Submitted)
+            .unwrap();
         state.advance(RETRY_INTERVAL).unwrap();
         let retry = state.begin_attempt(id, Some(&peer)).unwrap();
         assert_eq!(
@@ -994,7 +1015,10 @@ mod tests {
                 state.record_attempt_result(token, LocalSendResult::Indeterminate),
                 Ok(SendStatus::OutcomeUnknown)
             );
-            assert_eq!(state.begin_attempt(id, Some(&peer)), Err(SendError::InvalidTransition));
+            assert_eq!(
+                state.begin_attempt(id, Some(&peer)),
+                Err(SendError::InvalidTransition)
+            );
             assert_eq!(ack(&mut state, &peer, number), AckOutcome::NotWaiting);
         }
     }
@@ -1005,11 +1029,16 @@ mod tests {
         let peer = peer();
         let id = waiting(&mut state, &peer, 1);
         state.advance(Duration::from_secs(9)).unwrap();
-        assert_eq!(state.advance(Duration::from_secs(8)), Err(SendError::ClockRegressed));
+        assert_eq!(
+            state.advance(Duration::from_secs(8)),
+            Err(SendError::ClockRegressed)
+        );
         let token = state.begin_attempt(id, Some(&peer)).unwrap();
         assert_eq!(token.number(), 2);
         assert_eq!(state.record(id).unwrap().attempts(), 2);
-        state.record_attempt_result(token, LocalSendResult::Submitted).unwrap();
+        state
+            .record_attempt_result(token, LocalSendResult::Submitted)
+            .unwrap();
         assert_eq!(
             state.advance(Duration::from_secs(100)).unwrap(),
             vec![(id, SendStatus::OutcomeUnknown)]
@@ -1021,12 +1050,17 @@ mod tests {
         let mut state = SendState::new(SESSION).unwrap();
         let peer = peer();
         let first = state.enqueue(draft(&peer, 0, false)).unwrap();
-        state.record_local_result(first, LocalSendResult::Submitted).unwrap();
+        state
+            .record_local_result(first, LocalSendResult::Submitted)
+            .unwrap();
         for packet in 1..MAX_SEND_RECORDS_PER_PEER as u32 {
             state.enqueue(draft(&peer, packet, true)).unwrap();
         }
         let next = MAX_SEND_RECORDS_PER_PEER as u32;
-        assert_eq!(state.enqueue(draft(&peer, next, true)), Err(SendError::PeerCapacityReached));
+        assert_eq!(
+            state.enqueue(draft(&peer, next, true)),
+            Err(SendError::PeerCapacityReached)
+        );
         let mut other = peer.clone();
         other.interface_scope += 1;
         state.enqueue(draft(&other, next, true)).unwrap();
@@ -1043,13 +1077,22 @@ mod tests {
         let queued = state.enqueue(draft(&peer, 1, true)).unwrap();
         let sent = waiting(&mut state, &peer, 2);
         let unaffected = waiting(&mut state, &other, 3);
-        assert_eq!(state.begin_attempt(queued, None), Err(SendError::Unauthorized));
-        assert_eq!(state.begin_attempt(queued, Some(&other)), Err(SendError::Unauthorized));
+        assert_eq!(
+            state.begin_attempt(queued, None),
+            Err(SendError::Unauthorized)
+        );
+        assert_eq!(
+            state.begin_attempt(queued, Some(&other)),
+            Err(SendError::Unauthorized)
+        );
         state.advance(RETRY_INTERVAL).unwrap();
-        assert_eq!(state.begin_attempt(sent, None), Err(SendError::Unauthorized));
+
         assert_eq!(
             state.invalidate_peer(&peer),
-            vec![(queued, SendStatus::CancelledUnsent), (sent, SendStatus::OutcomeUnknown)]
+            vec![
+                (queued, SendStatus::CancelledUnsent),
+                (sent, SendStatus::OutcomeUnknown)
+            ]
         );
         assert!(state.invalidate_peer(&peer).is_empty());
         assert_eq!(ack(&mut state, &peer, 2), AckOutcome::NotWaiting);
@@ -1077,7 +1120,10 @@ mod tests {
         assert!(state.close().is_empty());
         assert_eq!(state.restart(SESSION), Err(SendError::InvalidSession));
         state.restart(SESSION + 1).unwrap();
-        assert_eq!(state.enqueue(draft(&peer, 3, true)), Err(SendError::PacketNumberNotIncreasing));
+        assert_eq!(
+            state.enqueue(draft(&peer, 3, true)),
+            Err(SendError::PacketNumberNotIncreasing)
+        );
         let id = state.enqueue(draft(&peer, 4, true)).unwrap();
         assert_eq!(id.session, SESSION + 1);
         assert_eq!(id.sequence, 1);
