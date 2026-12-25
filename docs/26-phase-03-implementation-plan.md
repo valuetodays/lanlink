@@ -1,6 +1,6 @@
 # 26 · P03 文本消息实施计划
 
-状态：2026-12-25 · P03.01A/B 双平台 CI 已通过；P03.02A 纯 Core 接收状态双平台 CI 已通过，尚未接入真实文本收发，尚未实机验收。依据 [产品路线](01-product-roadmap.md)、[通信协议设计](06-protocol-design.md) 和 [并行研发计划](25-parallel-development-and-desktop-plan.md) §0，GUI 为主要产品入口，CLI 为调试、自动化、无桌面环境的正式核心辅助入口。
+状态：2026-12-25 · P03.01A/B 双平台 CI 已通过；P03.02A/B 纯 Core 收发状态双平台 CI 已通过，尚未接入真实文本收发，尚未实机验收。依据 [产品路线](01-product-roadmap.md)、[通信协议设计](06-protocol-design.md) 和 [并行研发计划](25-parallel-development-and-desktop-plan.md) §0，GUI 为主要产品入口，CLI 为调试、自动化、无桌面环境的正式核心辅助入口。
 
 ## 1. 研发基线与边界
 
@@ -102,7 +102,7 @@ P03.01A 已通过 [PR #103](https://github.com/valuetodays/lanlink/pull/103)、[
 
 本地执行环境没有 Rust/cargo/rustfmt，未声称本地执行。上述为实际 GitHub CI，含既有 fmt、严格 Clippy、locked 构建/测试、产物及进程回归；仅 P03.02A Core V0/V1 自动化范围通过，不表示真实网络、持久化、GUI 文本功能、飞秋互通、吞吐/RSS 或整个 P03 verified。下一步 P03.02B（应用消息 ID、发送状态、ACK 匹配），未开始。P03.02C、后续网络/Daemon/IPC/GUI/CLI 留独立增量。P02 固定产品候选 #249（run 51605936870，commit e1ccdec2707f083abcad0da9c7c93197f1a58e8f）及实机遗留不变。
 
-## 9. P03.02B 纯 Core 发送状态及 ACK 匹配契约（2026-12-25，待 CI）
+## 9. P03.02B 纯 Core 发送状态及 ACK 匹配契约（2026-12-25，实证见 §10）
 
 P03.02A 正式证据归档 [PR #106](https://github.com/valuetodays/lanlink/pull/106)，[PR 产品 #312](https://github.com/valuetodays/lanlink/actions/runs/51761549288) 双平台 success；最新 main `798ea074e9c8b3437adde4bc7b0c2de7271879e8`，[Main 产品 #313](https://github.com/valuetodays/lanlink/actions/runs/51762038649) Windows/Ubuntu success，实际日志 Core 各85/85（text_receive 13/13），零失败、零忽略。文档-only PR 未触发 Desktop，上一 main Desktop #36 已通过。维护者确认继续 B，不提前实施 C。
 
@@ -117,3 +117,14 @@ P03.02A 正式证据归档 [PR #106](https://github.com/valuetodays/lanlink/pull
 ### 9.2 验收计划
 
 新增 14 项单测：独立 ID 及不可变 bytes、ACK 正文引用与重复、未提交 ACK、无 ACK/本地失败、乱序确认、不同 peer/scope/endpoint/身份隔离、真实入口与缺失授权、坏包/非 ACK、报文号耗尽及删除不复用、无效 draft 不消费编号、基础容量及终态回收、关闭及旧 epoch、与 P03.02A 接收决定及原 codec 的合成回环、应用序号耗尽。预计 Core 99 项、Desktop 46 项；实际结果待精确 head 产品/Desktop 双平台 CI。当前本地无 Rust 工具链，不声称已执行。P03.02C、真实网络、Daemon、IPC、GUI、CLI、实机验收不在本次；仍保持默认网络关闭及 P02 固定 CI #249。
+
+## 10. P03.02B 实际 CI 验收（2026-12-25）
+
+[PR #107](https://github.com/valuetodays/lanlink/pull/107) 精确 head `7719c24ffbe6091a6eb7358fed980de227e5df7b`，[PR 产品 #314](https://github.com/valuetodays/lanlink/actions/runs/51764340614)、[PR Desktop #37](https://github.com/valuetodays/lanlink/actions/runs/51764340579) 四个 Windows/Ubuntu jobs success，实际日志 Core 各99/99（新增 text_send 各14/14）、Desktop 各46/46，0 failed、0 ignored。squash main `e63561b8da18d50818e74a6f14ed7213064896a8`，[Main 产品 #315](https://github.com/valuetodays/lanlink/actions/runs/51764881244)、[Main Desktop #38](https://github.com/valuetodays/lanlink/actions/runs/51764881248) 四个 jobs success，独立复核实际日志：
+
+| 平台 | Core | P03.02B 新增 | Desktop |
+| --- | --- | --- | --- |
+| Windows Server 2022 | 99/99 | 14/14 | 46/46 |
+| Ubuntu 22.04 | 99/99 | 14/14 | 46/46 |
+
+无失败、无忽略；既有 fmt、严格 Clippy、locked 构建与测试、产物/原生进程回归及 Desktop smoke 未绕过。本地无 Rust 工具链，未执行本地 cargo。仅 P03.02B Core V0/V1 自动化范围通过，不表示实际网络收发、远端身份认证、已读/持久化、跨重启防重放、自动超时重试、吞吐/RSS 或飞秋互通。P03.02C 待实施（超时结果未知、有限重试、完整资源限制及异常恢复），不得提前执行 P03.03。P02 固定 #249（run 51605936870、commit e1ccdec2707f083abcad0da9c7c93197f1a58e8f）和 P02.07B3 等遗留保持独立。
