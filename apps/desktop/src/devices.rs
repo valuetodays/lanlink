@@ -86,6 +86,7 @@ fn detail_fields(row: &SnapshotRow) -> [String; 8] {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum RowAction {
     Details,
+    Conversation,
     CopyIp,
     CopyEndpoint,
 }
@@ -94,12 +95,67 @@ fn apply_row_action(
     action: RowAction,
     row: &SnapshotRow,
     selected: &mut Option<PeerKey>,
+    conversation: &mut Option<PeerKey>,
     ctx: &egui::Context,
 ) {
     match action {
         RowAction::Details => *selected = Some(row.key.clone()),
+        RowAction::Conversation => {
+            *conversation = Some(row.key.clone());
+            *selected = None;
+        }
         RowAction::CopyIp => ctx.copy_text(row.key.endpoint.ip().to_string()),
         RowAction::CopyEndpoint => ctx.copy_text(row.key.endpoint.to_string()),
+    }
+}
+
+struct PendingClick {
+    key: PeerKey,
+    deadline: f64,
+}
+
+#[derive(Default)]
+struct RowClicks {
+    pending: Option<PendingClick>,
+}
+
+impl RowClicks {
+    fn click(&mut self, key: &PeerKey, double: bool, now: f64, delay: f64) -> bool {
+        if double
+            && self
+                .pending
+                .as_ref()
+                .is_some_and(|pending| pending.key == *key && now <= pending.deadline)
+        {
+            self.pending = None;
+            return true;
+        }
+        self.pending = Some(PendingClick {
+            key: key.clone(),
+            deadline: now + delay,
+        });
+        false
+    }
+
+    fn due(&mut self, now: f64) -> Option<PeerKey> {
+        if self
+            .pending
+            .as_ref()
+            .is_some_and(|pending| now >= pending.deadline)
+        {
+            return self.pending.take().map(|pending| pending.key);
+        }
+        None
+    }
+
+    fn matches(&self, key: &PeerKey) -> bool {
+        self.pending
+            .as_ref()
+            .is_some_and(|pending| pending.key == *key)
+    }
+
+    fn cancel(&mut self) {
+        self.pending = None;
     }
 }
 
@@ -164,6 +220,9 @@ impl DeviceMenu {
 
         let mut action = None;
         let _ = response.context_menu(|ui| {
+            if ui.button("Open conversation").clicked() {
+                action = Some(RowAction::Conversation);
+            }
             if ui.button("Device details").clicked() {
                 action = Some(RowAction::Details);
             }
@@ -218,6 +277,8 @@ pub struct DevicesPanel {
     // One volatile observation key, never a sorted/filtered row index.
     selected: Option<PeerKey>,
     menu: DeviceMenu,
+    clicks: RowClicks,
+    conversation: Option<PeerKey>,
 }
 
 impl Default for DevicesPanel {
@@ -232,6 +293,8 @@ impl Default for DevicesPanel {
             list: DeviceList::default(),
             selected: None,
             menu: DeviceMenu::default(),
+            clicks: RowClicks::default(),
+            conversation: None,
         }
     }
 }
@@ -252,6 +315,7 @@ impl DevicesPanel {
         // Drop the old snapshot before the new query; never present stale
         // observations as current during checking, disconnect or failure.
         self.menu.invalidate();
+        self.clicks.cancel();
         self.reading.view = DeviceView::Checking;
         self.list.clear_rows();
         self.discard_pending = false;
@@ -268,6 +332,7 @@ impl DevicesPanel {
             Err(_) => {
                 self.reading.view = DeviceView::Failed(ErrorCode::Internal);
                 self.selected = None;
+                self.conversation = None;
                 false
             }
         }
@@ -275,9 +340,11 @@ impl DevicesPanel {
 
     pub fn invalidate(&mut self) {
         self.menu.invalidate();
+        self.clicks.cancel();
         self.reading.view = DeviceView::Idle;
         self.list.clear_rows();
         self.selected = None;
+        self.conversation = None;
         self.discard_pending = self.pending.is_some();
     }
 
@@ -289,11 +356,15 @@ impl DevicesPanel {
             Ok(reading) => {
                 if !self.discard_pending {
                     self.menu.invalidate();
+                    self.clicks.cancel();
                     self.reading = reading;
                     self.rebuild_list();
                     // Retain only an exact key in the newly accepted snapshot.
                     if self.selected_row().is_none() {
                         self.selected = None;
+                    }
+                    if self.conversation_row().is_none() {
+                        self.conversation = None;
                     }
                 }
                 self.pending = None;
@@ -303,9 +374,11 @@ impl DevicesPanel {
             Err(TryRecvError::Disconnected) => {
                 if !self.discard_pending {
                     self.menu.invalidate();
+                    self.clicks.cancel();
                     self.reading.view = DeviceView::Failed(ErrorCode::Internal);
                     self.list.clear_rows();
                     self.selected = None;
+                    self.conversation = None;
                 }
                 self.pending = None;
                 self.discard_pending = false;
@@ -321,7 +394,14 @@ impl DevicesPanel {
     }
 
     fn selected_row(&self) -> Option<&SnapshotRow> {
-        let key = self.selected.as_ref()?;
+        self.row_for(self.selected.as_ref()?)
+    }
+
+    fn conversation_row(&self) -> Option<&SnapshotRow> {
+        self.row_for(self.conversation.as_ref()?)
+    }
+
+    fn row_for(&self, key: &PeerKey) -> Option<&SnapshotRow> {
         let DeviceView::Snapshot(snapshot) = &self.reading.view else {
             return None;
         };
@@ -362,6 +442,34 @@ impl DevicesPanel {
             });
         if !open {
             self.selected = None;
+        }
+    }
+
+    fn draw_conversation(&mut self, ctx: &egui::Context) {
+        if self.conversation.is_none() {
+            return;
+        }
+        let mut open = true;
+        let _ = egui::Window::new("Conversation")
+            .id(egui::Id::new("device_conversation"))
+            .open(&mut open)
+            .collapsible(false)
+            .default_width(420.0)
+            .show(ctx, |ui| {
+                if let Some(row) = self.conversation_row() {
+                    ui.label("Unauthenticated observation; not a verified identity.");
+                    ui.label(format!("Name: {}", row.display_name()));
+                    ui.label(format!("Endpoint: {}", row.key.endpoint));
+                    ui.label(format!("Interface scope: {}", row.key.interface_scope));
+                    ui.label(format!("State: {}", state_label(row.peer.state)));
+                } else {
+                    ui.label("Refreshing device observation...");
+                }
+                ui.separator();
+                ui.label("Messaging is not available in this build.");
+            });
+        if !open {
+            self.conversation = None;
         }
     }
 
@@ -408,10 +516,16 @@ impl DevicesPanel {
             });
             if changed || self.list.filter != previous_filter || self.list.sort != previous_sort {
                 self.menu.dismiss(ui.ctx());
+                self.clicks.cancel();
                 self.rebuild_list();
             }
         }
         let mut menu_drawn = false;
+        let mut click_drawn = false;
+        let now = ui.ctx().input(|input| input.time);
+        let delay = ui
+            .ctx()
+            .options(|options| options.input_options.max_double_click_delay);
         if let DeviceView::Snapshot(snapshot) = &self.reading.view {
             ui.label("Unauthenticated observations; not verified identities.");
             ui.label(format!(
@@ -423,7 +537,7 @@ impl DevicesPanel {
                 ui.label("No devices match the current search and filter.");
             }
             if !self.list.indices().is_empty() {
-                ui.label("Select a device row for details; right-click for actions.");
+                ui.label("Click: details; double-click: conversation; right-click: actions.");
             }
             ui.label("State | Name | Endpoint | Interface | Host");
             let row_height = ui.text_style_height(&egui::TextStyle::Body);
@@ -452,12 +566,31 @@ impl DevicesPanel {
                             },
                         )
                         .inner;
-                    if response.clicked() {
-                        apply_row_action(RowAction::Details, row, &mut self.selected, ui.ctx());
+                    if response.clicked()
+                        && self.clicks.click(&row.key, response.double_clicked(), now, delay)
+                    {
+                        apply_row_action(
+                            RowAction::Conversation,
+                            row,
+                            &mut self.selected,
+                            &mut self.conversation,
+                            ui.ctx(),
+                        );
+                    }
+                    if response.secondary_clicked() {
+                        self.clicks.cancel();
                     }
                     if let Some(action) = self.menu.show(&response, row) {
-                        apply_row_action(action, row, &mut self.selected, ui.ctx());
+                        self.clicks.cancel();
+                        apply_row_action(
+                            action,
+                            row,
+                            &mut self.selected,
+                            &mut self.conversation,
+                            ui.ctx(),
+                        );
                     }
+                    click_drawn |= self.clicks.matches(&row.key);
                     menu_drawn |= self
                         .menu
                         .matches(&row.key, egui::Popup::default_response_id(&response));
@@ -469,7 +602,14 @@ impl DevicesPanel {
         if !menu_drawn {
             self.menu.dismiss(ui.ctx());
         }
+        if !click_drawn {
+            self.clicks.cancel();
+        }
+        if let Some(key) = self.clicks.due(now) {
+            self.selected = Some(key);
+        }
         self.draw_details(ui.ctx());
+        self.draw_conversation(ui.ctx());
     }
 }
 
@@ -873,8 +1013,15 @@ mod tests {
         let ctx = egui::Context::default();
         let row = snapshot(&[PeerState::Online]).rows()[0].clone();
         let mut selected = None;
+        let mut conversation = None;
         let details = ctx.run(egui::RawInput::default(), |ctx| {
-            apply_row_action(RowAction::Details, &row, &mut selected, ctx);
+            apply_row_action(
+                RowAction::Details,
+                &row,
+                &mut selected,
+                &mut conversation,
+                ctx,
+            );
         });
         assert_eq!(selected.as_ref(), Some(&row.key));
         assert!(
@@ -889,7 +1036,7 @@ mod tests {
             (RowAction::CopyEndpoint, "192.0.2.1:2425"),
         ] {
             let output = ctx.run(egui::RawInput::default(), |ctx| {
-                apply_row_action(action, &row, &mut selected, ctx);
+                apply_row_action(action, &row, &mut selected, &mut conversation, ctx);
             });
             let copied: Vec<_> = output
                 .platform_output
@@ -959,6 +1106,170 @@ mod tests {
         frame(&ctx, &mut menu, &row, vec![]);
         assert!(menu.target.is_none());
         assert!(!egui::Popup::is_id_open(&ctx, popup));
+    }
+
+    #[test]
+    fn row_clicks_distinguish_single_double_and_different_keys() {
+        let initial = snapshot(&[PeerState::Online, PeerState::Online]);
+        let first = &initial.rows()[0].key;
+        let second = &initial.rows()[1].key;
+        let mut clicks = RowClicks::default();
+        assert!(!clicks.click(first, false, 1.0, 0.3));
+        assert!(clicks.due(1.29).is_none());
+        assert_eq!(clicks.due(1.31).as_ref(), Some(first));
+        assert!(!clicks.click(first, false, 2.0, 0.3));
+        assert!(clicks.click(first, true, 2.2, 0.3));
+        assert!(clicks.due(3.0).is_none());
+        assert!(!clicks.click(first, false, 4.0, 0.3));
+        assert!(!clicks.click(second, true, 4.1, 0.3));
+        assert_eq!(clicks.due(4.5).as_ref(), Some(second));
+        assert!(!clicks.click(first, false, 5.0, 0.3));
+        clicks.cancel();
+        assert!(clicks.due(6.0).is_none());
+    }
+
+    #[test]
+    fn actual_egui_double_click_opens_conversation_without_single_action() {
+        fn frame(
+            ctx: &egui::Context,
+            clicks: &mut RowClicks,
+            key: &PeerKey,
+            time: f64,
+            events: Vec<egui::Event>,
+        ) -> (egui::Rect, bool) {
+            let mut rect = egui::Rect::NOTHING;
+            let mut opened = false;
+            let _ = ctx.run(
+                egui::RawInput {
+                    time: Some(time),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        let response =
+                            ui.add(egui::Label::new("Device").sense(egui::Sense::click()));
+                        rect = response.rect;
+                        if response.clicked() {
+                            opened = clicks.click(key, response.double_clicked(), time, 0.3);
+                        }
+                    });
+                },
+            );
+            (rect, opened)
+        }
+
+        let ctx = egui::Context::default();
+        let sample = snapshot(&[PeerState::Online]);
+        let key = &sample.rows()[0].key;
+        let mut clicks = RowClicks::default();
+        let (rect, _) = frame(&ctx, &mut clicks, key, 0.0, vec![]);
+        let pos = rect.center();
+        for (time, pressed, expected) in [
+            (1.0, true, false),
+            (1.05, false, false),
+            (1.15, true, false),
+            (1.2, false, true),
+        ] {
+            let (_, opened) = frame(
+                &ctx,
+                &mut clicks,
+                key,
+                time,
+                vec![
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+            );
+            assert_eq!(opened, expected);
+        }
+        assert!(clicks.due(2.0).is_none());
+    }
+
+    #[test]
+    fn conversation_action_uses_full_key_without_copying_or_sending() {
+        let initial = snapshot(&[PeerState::Online]);
+        let row = &initial.rows()[0];
+        let ctx = egui::Context::default();
+        let mut selected = Some(row.key.clone());
+        let mut conversation = None;
+        let output = ctx.run(egui::RawInput::default(), |ctx| {
+            apply_row_action(
+                RowAction::Conversation,
+                row,
+                &mut selected,
+                &mut conversation,
+                ctx,
+            );
+        });
+        assert!(selected.is_none());
+        assert_eq!(conversation.as_ref(), Some(&row.key));
+        assert!(
+            !output
+                .platform_output
+                .commands
+                .iter()
+                .any(|command| matches!(command, egui::OutputCommand::CopyText(_)))
+        );
+    }
+
+    #[test]
+    fn conversation_resolves_exact_key_and_closes_on_missing_or_disconnect() {
+        let initial = snapshot(&[PeerState::Online]);
+        let key = initial.rows()[0].key.clone();
+        let mut panel = DevicesPanel::default();
+        accept_view(&mut panel, DeviceView::Snapshot(initial));
+        panel.conversation = Some(key.clone());
+        assert!(panel.conversation_row().is_some());
+        accept_view(
+            &mut panel,
+            DeviceView::Snapshot(snapshot(&[PeerState::Stale])),
+        );
+        assert_eq!(
+            panel.conversation_row().unwrap().peer.state,
+            PeerState::Stale
+        );
+        let mut other = snapshot(&[PeerState::Online]).rows()[0].clone();
+        other.key.interface_scope += 1;
+        accept_view(&mut panel, DeviceView::Snapshot(snapshot_rows(vec![other])));
+        assert!(panel.conversation.is_none());
+        accept_view(
+            &mut panel,
+            DeviceView::Snapshot(snapshot(&[PeerState::Online])),
+        );
+        assert!(panel.conversation.is_none());
+        panel.conversation = Some(key);
+        panel.invalidate();
+        assert!(panel.conversation.is_none());
+    }
+
+    #[test]
+    fn conversation_window_renders_synthetic_observation_and_refresh_headlessly() {
+        let initial = snapshot(&[PeerState::Online]);
+        let key = initial.rows()[0].key.clone();
+        let mut panel = DevicesPanel::default();
+        accept_view(&mut panel, DeviceView::Snapshot(initial));
+        panel.conversation = Some(key.clone());
+        let ctx = egui::Context::default();
+        let output = ctx.run(egui::RawInput::default(), |ctx| {
+            panel.draw_conversation(ctx);
+        });
+        assert!(!output.shapes.is_empty());
+        assert_eq!(panel.conversation.as_ref(), Some(&key));
+        panel.reading.view = DeviceView::Checking;
+        let output = ctx.run(egui::RawInput::default(), |ctx| {
+            panel.draw_conversation(ctx);
+        });
+        assert!(!output.shapes.is_empty());
+        assert!(panel.conversation_row().is_none());
+        assert_eq!(panel.conversation.as_ref(), Some(&key));
+        accept_view(&mut panel, DeviceView::Disabled);
+        assert!(panel.conversation.is_none());
     }
 
     #[test]
