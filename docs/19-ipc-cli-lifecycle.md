@@ -147,3 +147,11 @@ C 分为 C1 status/stop 与 C2 start/后台进程启动、重复启动、就绪�
 | fmt、严格 Clippy、locked 构建与测试、归档及既有回归 | PASS | PASS |
 
 #74 fmt 失败；#75 Linux 完整通过（C2 10.664s），Windows 后台测试 2 分钟超时，runner 清理发现遗留 daemon。考虑 Windows 继承句柄导致捕获管道无法 EOF 的可能性，采用上述 native 无继承启动；#77 fmt、#78 未使用导入门禁失败，修正后 #79 双平台通过。未人为跳过失败。专项耗时包含故意提前退出且等待 10s 的负例，不代表正常启动性能。最终文档 head 与独立 main CI 见 PR #23 评论。下一步 P01.04 合成事件 listen/receive。
+
+### Issue #95 Linux 并发启动：端点发布顺序修正（2026-12-25，待 CI）
+
+- 事实：PR #94 的 [产品 CI #286 attempt 1](https://github.com/valuetodays/lanlink/actions/runs/51715900061/job/159870754573) 在 Ubuntu 下载 Release 并发 `/start --json` 第二调用返回 4 (ACCESS_DENIED)，预期 0；同 SHA attempt 2 全通过，main #287 两平台通过。重跑成功不证明缺陷消除。详见 [Issue #95](https://github.com/valuetodays/lanlink/issues/95)。
+- 代码发现：旧实现将 Socket 直接 bind 到客户端查找的正式路径，再 chmod 0600；客户端按安全契约拒绝其他模式。Linux pathname socket 初始模式受 umask/ACL 影响，存在可见的中间权限状态；该机制的确定性测试待 CI，不能从原日志确定当时具体 errno 来源。[unix(7)](https://man7.org/linux/man-pages/man7/unix.7.html)。
+- 修正：在持有既有 per-UID ownership lock、0700 私有目录内，先处理正式路径与独立同 namespace 的 .tmp staging Socket（只清理同 UID、单链接、可证明陈旧且 inode 未变化的 Socket），bind staging、chmod 0600、设置 nonblocking，复核 owner/type/nlink/mode/inode；用 Linux `renameat2(RENAME_NOREPLACE)` 原子发布为原 .sock 名称。目标已出现则失败、不覆盖；不支持原子操作的环境直接失败、不降级。staging 与正式 Socket 均沿用 inode 保护清理；异常退出留下 staging 可由下次安全恢复，活跃、异常路径保持不动。无需修改进程全局 umask；连接地址及认证契约不变。[rename(2)](https://man7.org/linux/man-pages/man2/rename.2.html)（Ubuntu 22.04+ 支持范围，仍以实测为准）。
+- 验证计划：Linux 实际 native socket 固定旧中间模式后通过真实 fixture client 验证 ACCESS_DENIED，chmod 后可连接；新流程在准备阶段正式路径 NOT_RUNNING，发布后 0600 同 inode、真实 owner 连接可用，禁止覆盖新目标，staging 活跃/陈旧/异常类型恢复；现有跨 UID 与客户端权限拒绝负例不变。Linux 两个实际 CLI 同步并发启动/正常停止 10 轮，逐轮准确检查两个 exit 0、单一 owner、状态、退出与日志；Windows 仍一轮，原产品/GUI 双平台门禁继续运行。
+- 不修改 CLI 错误映射、超时、Windows、网络功能、候选 #249 或安全边界；同 UID 信任模型不变。尚未执行 CI，尚未验证真实用户机器。

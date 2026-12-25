@@ -146,3 +146,8 @@ A–F 是本文件的局部 backlog ID，非 docs/01 的 F01–F03 产品 ID。P
 ## 5. 恢复实机验收
 
 维护者回家后先恢复 docs/24 当前 §8：核对当次授权私有网络、网卡编号、IP/prefix、账号和固定 ZIP，Ubuntu observer、Win11 subject；预计7–9分钟（未实测）。两端日志 exit=0 和七步状态完整通过后另行归档，后续普通账户、真实断链及飞秋兼容仍单独列项。不得提交原始网络映射/正文/秘密。
+
+### 01B4 实际验收及产品回归修正（2026-12-25）
+
+- PR #94 已合并；Desktop [PR CI #13](https://github.com/valuetodays/lanlink/actions/runs/51715900084) 两平台各 20/20，真实进程 Windows 9.813s、Ubuntu 10.776s。产品 [PR CI #286](https://github.com/valuetodays/lanlink/actions/runs/51715900061) attempt 1 Ubuntu 既有并发启动失误（exit 4），同 SHA attempt 2 两平台通过；[Issue #95](https://github.com/valuetodays/lanlink/issues/95) 仍跟踪，不宣称重跑已修复。Main `5aea6a4bf0ff6c8faf9aa0e9961fdfd93f881261`，[Desktop #14](https://github.com/valuetodays/lanlink/actions/runs/51718946727) / [产品 #287](https://github.com/valuetodays/lanlink/actions/runs/51718946747) 双平台 success。
+- 优先独立小 PR 处理 Issue #95 Linux IPC 端点原子发布与并发启动回归（docs/19），双平台门禁后再推进 01B5 设备详情弹框；不扩展 LAN、不改变 #249，实机验收仍延期。

@@ -9,8 +9,10 @@ use lanlink_ipc::linux::{
     denied, effective_uid, private_dir, probe_connect, runtime_path, socket_metadata,
     validate_address, verify_peer,
 };
+use std::ffi::{CString, c_char};
 use std::fs::{self, DirBuilder, File, OpenOptions, TryLockError};
 use std::io::{self, Read, Write};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
@@ -20,6 +22,13 @@ use std::time::{Duration, Instant};
 unsafe extern "C" {
     fn setsid() -> i32;
     fn signal(number: i32, handler: extern "C" fn(i32)) -> usize;
+    fn renameat2(
+        olddirfd: i32,
+        oldpath: *const c_char,
+        newdirfd: i32,
+        newpath: *const c_char,
+        flags: u32,
+    ) -> i32;
 }
 
 extern "C" fn stop_handler(_: i32) {
@@ -82,6 +91,43 @@ struct SocketPath {
     path: PathBuf,
     metadata: fs::Metadata,
     uid: u32,
+}
+
+impl SocketPath {
+    // Prepare under a noncanonical name while holding the ownership lock.
+    // Client probes cannot see the bind/chmod permission transition.
+    fn prepare(path: PathBuf, uid: u32) -> io::Result<(UnixListener, Self)> {
+        validate_address(&path)?;
+        remove_stale(&path, uid)?;
+        let listener = UnixListener::bind(&path)?;
+        let socket_path = Self {
+            metadata: socket_metadata(&path, uid)?,
+            path,
+            uid,
+        };
+        fs::set_permissions(&socket_path.path, fs::Permissions::from_mode(0o600))?;
+        listener.set_nonblocking(true)?;
+        Ok((listener, socket_path))
+    }
+
+    fn publish(mut self, path: PathBuf) -> io::Result<Self> {
+        let metadata = socket_metadata(&self.path, self.uid)?;
+        if !same_inode(&self.metadata, &metadata) || metadata.mode() & 0o7777 != 0o600 {
+            return Err(denied());
+        }
+        let old = CString::new(self.path.as_os_str().as_bytes())
+            .map_err(|_| io::ErrorKind::InvalidInput)?;
+        let new =
+            CString::new(path.as_os_str().as_bytes()).map_err(|_| io::ErrorKind::InvalidInput)?;
+        // Linux x86_64: AT_FDCWD=-100, RENAME_NOREPLACE=1. Never overwrite
+        // any newly appeared target; no non-atomic fallback.
+        // SAFETY: both paths are live, NUL-terminated C strings.
+        if unsafe { renameat2(-100, old.as_ptr(), -100, new.as_ptr(), 1) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        self.path = path;
+        Ok(self)
+    }
 }
 
 impl Drop for SocketPath {
@@ -198,14 +244,9 @@ impl Instance {
         let path = directory.join(format!("{namespace}.sock"));
         validate_address(&path)?;
         remove_stale(&path, uid)?;
-        let listener = UnixListener::bind(&path)?;
-        let socket_path = SocketPath {
-            metadata: socket_metadata(&path, uid)?,
-            path,
-            uid,
-        };
-        fs::set_permissions(&socket_path.path, fs::Permissions::from_mode(0o600))?;
-        listener.set_nonblocking(true)?;
+        let staging = directory.join(format!("{namespace}.tmp"));
+        let (listener, socket_path) = SocketPath::prepare(staging, uid)?;
+        let socket_path = socket_path.publish(path)?;
         Ok(Self {
             sessions: Vec::new(),
             hub: Hub::default(),
@@ -310,6 +351,8 @@ impl Instance {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use lanlink_core::ipc::ErrorCode;
+    use lanlink_ipc::test_fixture::Connection;
     use std::os::unix::fs::symlink;
 
     fn namespace(case: &str) -> String {
@@ -320,6 +363,117 @@ mod tests {
         runtime_dir(effective_uid())
             .unwrap()
             .join(format!("{name}.sock"))
+    }
+
+    #[test]
+    fn legacy_visible_intermediate_mode_is_denied() {
+        let name = namespace("legacy-mode");
+        let uid = effective_uid();
+        let path = endpoint(&name);
+        let _lock = OwnershipLock::acquire(&path.with_extension("lock"), uid).unwrap();
+        let listener = UnixListener::bind(&path).unwrap();
+        let guard = SocketPath {
+            metadata: socket_metadata(&path, uid).unwrap(),
+            path: path.clone(),
+            uid,
+        };
+        // Force the old bind-before-chmod intermediate mode, regardless
+        // of the test process's inherited umask.
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(matches!(
+            Connection::connect(&name),
+            Err(ErrorCode::AccessDenied)
+        ));
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(Connection::connect(&name).is_ok());
+        drop(listener);
+        drop(guard);
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn prepared_socket_is_invisible_until_secure_publication() {
+        let name = namespace("publish");
+        let uid = effective_uid();
+        let path = endpoint(&name);
+        let staging = path.with_extension("tmp");
+        let _lock = OwnershipLock::acquire(&path.with_extension("lock"), uid).unwrap();
+        let (listener, guard) = SocketPath::prepare(staging.clone(), uid).unwrap();
+        let prepared = socket_metadata(&staging, uid).unwrap();
+        assert_eq!(prepared.mode() & 0o7777, 0o600);
+        assert!(matches!(
+            Connection::connect(&name),
+            Err(ErrorCode::NotRunning)
+        ));
+        let guard = guard.publish(path.clone()).unwrap();
+        assert!(!staging.exists());
+        let published = socket_metadata(&path, uid).unwrap();
+        assert!(same_inode(&prepared, &published));
+        assert_eq!(published.mode() & 0o7777, 0o600);
+        let client = Connection::connect(&name).unwrap();
+        let (server, _) = listener.accept().unwrap();
+        verify_peer(&server, uid).unwrap();
+        drop(client);
+        drop(server);
+        drop(listener);
+        drop(guard);
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn publication_does_not_replace_new_target() {
+        let name = namespace("publish-conflict");
+        let uid = effective_uid();
+        let path = endpoint(&name);
+        let staging = path.with_extension("tmp");
+        let _lock = OwnershipLock::acquire(&path.with_extension("lock"), uid).unwrap();
+        let (_listener, guard) = SocketPath::prepare(staging.clone(), uid).unwrap();
+        fs::write(&path, b"fixture").unwrap();
+        assert_eq!(
+            guard.publish(path.clone()).err().unwrap().kind(),
+            io::ErrorKind::AlreadyExists
+        );
+        assert!(!staging.exists());
+        assert_eq!(fs::read(&path).unwrap(), b"fixture");
+        fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn stale_staging_recovers_but_live_and_unexpected_paths_are_preserved() {
+        let name = namespace("staging-recovery");
+        let path = endpoint(&name);
+        let staging = path.with_extension("tmp");
+        let live = UnixListener::bind(&staging).unwrap();
+        let metadata = fs::symlink_metadata(&staging).unwrap();
+        assert_eq!(
+            Instance::acquire(&name).err().unwrap().kind(),
+            io::ErrorKind::AddrInUse
+        );
+        assert!(same_inode(
+            &metadata,
+            &fs::symlink_metadata(&staging).unwrap()
+        ));
+        drop(live);
+        let recovered = Instance::acquire(&name).unwrap();
+        assert!(!staging.exists());
+        assert!(path.exists());
+        drop(recovered);
+        assert!(!path.exists());
+
+        symlink("/dev/null", &staging).unwrap();
+        assert_eq!(
+            Instance::acquire(&name).err().unwrap().kind(),
+            io::ErrorKind::PermissionDenied
+        );
+        assert!(
+            fs::symlink_metadata(&staging)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        fs::remove_file(&staging).unwrap();
+        let recovered = Instance::acquire(&name).unwrap();
+        drop(recovered);
     }
 
     #[test]
