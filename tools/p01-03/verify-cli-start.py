@@ -8,6 +8,7 @@ import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
+from threading import Barrier
 
 ROOT = Path(sys.argv[1] if len(sys.argv) == 2 else "target/release").resolve()
 SUFFIX = ".exe" if os.name == "nt" else ""
@@ -45,6 +46,11 @@ def stopped(root, env, count):
             return
         time.sleep(0.05)
     raise AssertionError("normal daemon stop log missing")
+
+
+def concurrent_start(env, command, barrier):
+    barrier.wait(timeout=5)
+    invoke(env, [command, "--json"], 0, RUNNING)
 
 
 def main():
@@ -86,14 +92,21 @@ def main():
                 require(daemon_logs(root).count("event=started") == 1, "duplicate daemon")
                 stopped(root, env, 1)
                 print("[PASS] detached readiness, sibling resolution, aliases, restartable stop", flush=True)
+                # Repeat the Linux publication race under synchronized launch.
+                # Windows retains the existing single concurrent-start round.
+                rounds = 10 if sys.platform.startswith("linux") else 1
                 with ThreadPoolExecutor(max_workers=2) as pool:
-                    first = pool.submit(invoke, env, ["start", "--json"], 0, RUNNING)
-                    second = pool.submit(invoke, env, ["/start", "--json"], 0, RUNNING)
-                    first.result(timeout=30)
-                    second.result(timeout=30)
-                invoke(env, ["/status"], 0, "running\n")
-                require(daemon_logs(root).count("event=started") == 2, "concurrent duplicate")
-                stopped(root, env, 2)
+                    for count in range(2, rounds + 2):
+                        barrier = Barrier(2)
+                        first = pool.submit(concurrent_start, env, "start", barrier)
+                        second = pool.submit(concurrent_start, env, "/start", barrier)
+                        first.result(timeout=30)
+                        second.result(timeout=30)
+                        invoke(env, ["/status"], 0, "running\n")
+                        require(daemon_logs(root).count("event=started") == count,
+                                "concurrent duplicate")
+                        stopped(root, env, count)
+                print(f"[PASS] concurrent start/restart rounds={rounds}", flush=True)
                 logs = "".join(p.read_text(encoding="utf-8") for p in root.glob("*.log"))
                 require("event=command_completed" in logs, "CLI success log missing")
                 require("event=command_rejected" in logs, "CLI rejection log missing")
