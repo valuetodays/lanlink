@@ -1330,17 +1330,8 @@ mod tests {
         assert_eq!(second.transport.sent.len(), 1);
     }
 
-    // Shared fixture setup. Actual discovery and native authorization are
-    // required before the private test owner can grant text access.
     #[cfg(target_os = "linux")]
-    fn native_text_fixture() -> (
-        Session<NativeUdp>,
-        InterfaceSelection,
-        PeerKey,
-        std::time::Instant,
-    ) {
-        use std::time::Instant;
-
+    fn require_native_text_lab() {
         let expected = std::env::var("LANLINK_D2_NETNS").unwrap();
         let host = std::env::var("LANLINK_D2_HOST_NETNS").unwrap();
         let current = std::fs::read_link("/proc/self/ns/net").unwrap();
@@ -1353,20 +1344,71 @@ mod tests {
                 .skip(1)
                 .any(|row| row.split_whitespace().nth(1) == Some("00000000"))
         );
+    }
 
+    #[cfg(target_os = "windows")]
+    fn require_native_text_lab() {
+        assert!(
+            matches!(
+                std::env::var("LANLINK_D2_WINDOWS_PRIVATE_LAB").as_deref(),
+                Ok("confirmed-three-private-guests")
+            ),
+            "D2c explicit Windows private lab confirmation required"
+        );
+        // Independent route/forwarding check before native bind. The Python
+        // controller checks the complete IPv4 inventory; only the operator
+        // can attest the actual hypervisor switch and NIC attachment layout.
+        let mut child = std::process::Command::new("powershell.exe")
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "$ErrorActionPreference='Stop'; if (@(Get-NetRoute | Where-Object { $_.DestinationPrefix -in @('0.0.0.0/0','::/0') }).Count -gt 0 -or @(Get-NetIPInterface | Where-Object { $_.Forwarding -eq 'Enabled' }).Count -gt 0) { exit 1 }; exit 0",
+            ])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .expect("D2c route inventory unavailable");
+        let deadline = std::time::Instant::now() + Duration::from_secs(15);
+        loop {
+            if let Some(status) = child.try_wait().expect("D2c route inventory failed") {
+                assert!(status.success(), "D2c private route guard failed");
+                break;
+            }
+            if std::time::Instant::now() >= deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("D2c route inventory deadline");
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    // Shared fixture setup. Actual discovery and native authorization are
+    // required before the private test owner can grant text access.
+    fn native_text_fixture() -> (
+        Session<NativeUdp>,
+        InterfaceSelection,
+        PeerKey,
+        std::time::Instant,
+    ) {
+        use std::time::Instant;
+
+        require_native_text_lab();
         let rows = crate::snapshot().unwrap();
         let mut addresses: Vec<_> = rows
             .iter()
             .map(|row| row.interface.selection.address)
             .collect();
         addresses.sort();
-        assert_eq!(
-            addresses,
-            [
-                Ipv4Addr::LOCALHOST,
-                Ipv4Addr::new(192, 0, 2, 1),
-                Ipv4Addr::new(198, 51, 100, 1),
-            ]
+        assert!(
+            addresses
+                == [
+                    Ipv4Addr::LOCALHOST,
+                    Ipv4Addr::new(192, 0, 2, 1),
+                    Ipv4Addr::new(198, 51, 100, 1),
+                ],
+            "unexpected private lab IPv4 inventory"
         );
         let selected = rows
             .iter()
@@ -1437,11 +1479,22 @@ mod tests {
     }
 
     // These unit-binary fixtures are intentionally excluded from ordinary
-    // cargo test and run explicitly in a fresh private user/net namespace.
+    // cargo test; the platform wrappers require an explicitly isolated lab.
     #[cfg(target_os = "linux")]
     #[test]
     #[ignore = "requires private D2a Linux namespace fixture"]
     fn native_text_session_roundtrip_in_private_namespace() {
+        native_text_roundtrip();
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    #[ignore = "requires explicit D2c Windows private three-guest lab"]
+    fn native_text_session_roundtrip_in_private_windows_lab() {
+        native_text_roundtrip();
+    }
+
+    fn native_text_roundtrip() {
         use std::time::Instant;
 
         let (mut session, selected, peer, start) = native_text_fixture();
@@ -1476,6 +1529,7 @@ mod tests {
         assert_eq!(received.peer, peer);
         assert_eq!(received.packet_number, 201);
         assert_eq!(received.body, "peer-fixture");
+        assert_eq!(session.scheduler.as_ref().unwrap().peers().peers().len(), 1);
         session.abort();
         assert!(session.scheduler.is_none());
         assert!(session.transport.is_revoked());
@@ -1487,7 +1541,6 @@ mod tests {
         println!("[PASS] D2a NativeUdp session ACK retry duplicate and port release");
     }
 
-    #[cfg(target_os = "linux")]
     fn native_wait(
         session: &mut Session<NativeUdp>,
         start: std::time::Instant,
@@ -1512,6 +1565,17 @@ mod tests {
     #[test]
     #[ignore = "requires private D2b Linux namespace fixture"]
     fn native_text_session_faults_in_private_namespace() {
+        native_text_faults();
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    #[ignore = "requires explicit D2c Windows private three-guest lab"]
+    fn native_text_session_faults_in_private_windows_lab() {
+        native_text_faults();
+    }
+
+    fn native_text_faults() {
         use lanlink_core::text_receive::INBOX_CAPACITY;
 
         let (mut session, selected, peer, start) = native_text_fixture();
@@ -1624,6 +1688,7 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
+        assert_eq!(session.scheduler.as_ref().unwrap().peers().peers().len(), 1);
         session.abort();
         assert!(session.transport.is_revoked());
         assert!(session.scheduler.is_none());

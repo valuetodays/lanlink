@@ -372,3 +372,41 @@ D2b 本批范围（待实际 PR/Main CI）：
 - 独立 UDP 对端发送先 301 后 300 的乱序号码及其余62条合成无 ACK 文本；总计64条，满载时额外 SENDMSG（请求 ACK）和独立 barrier ACK。验证满队列未 ACK、ACK 入站仍匹配发送记录、消费一条后重传被接纳并真实 ACK、全部 FIFO 顺序/编号/内容与容量。真实对端严格检查完整字节、源、共享号及无多余 ACK。
 - 独立发送记录不返回 ACK，真实单调时钟下只提交3次相同 wire bytes，最终 OutcomeUnknown而非断言未送达。终态后通过实际无 ACK 标记触发迟到 ACK 和入站 witness，验证旧状态不改变。随后有一条等待 ACK 的新消息过程中对端发送 EXIT/重新 ENTRY，确认已撤销授权不自动恢复，丢弃未消费 witness，待 ACK 记录变 OutcomeUnknown，拒绝重新出现后的文本及 ACK/新发送；等待超过重试间隔，检查无旧重试及无未授权 ACK，关闭、终态及原端口重新 bind。
 - 保留 D2a、P02、Desktop 所有门禁。新增 D2b exact test 使用同次 cargo JSON 获取的 lib test binary，执行要求 1 passed / 0 failed / 0 ignored 和两个专项 PASS marker。Linux 数据使用 TEST-NET、无默认路由、无宿主网卡，子进程组限时清理。不在本地运行 cargo/网络；以 GitHub 实际证据为准。此批验证 peer 逻辑撤销和重新发现，不证明物理断链、持久 epoch 或 Windows 多网卡；D2c、E 以及 P03.04 不提前，P02 固定 #249 与家庭实机遗留不变。
+
+
+## 27. P03.03D2b 实证与 D2c Windows 私有会话 fixture（2026-12-26）
+
+[PR #124](https://github.com/valuetodays/lanlink/pull/124) 首次产品 #362 因3处 rustfmt 差异失败，按日志修正；精确 head `ac7bccb36a3e915c5514a55f95d4e3f61f6a1768` 的 [PR 产品 #363](https://github.com/valuetodays/lanlink/actions/runs/51813477069) / [Desktop #77](https://github.com/valuetodays/lanlink/actions/runs/51813477055) 四 jobs success。独立 main `96c6d8795cb9e94a72f4a362cd83c514b304a543` 的 [Main 产品 #364](https://github.com/valuetodays/lanlink/actions/runs/51814015904) / [Desktop #78](https://github.com/valuetodays/lanlink/actions/runs/51814015901) 四 jobs success。实际 Core 143/143、Desktop 46/46 各平台，Windows Network 43/43；Ubuntu 常规37 passed / 0 failed / 2 ignored（专项后续强制执行），PR Ubuntu job 160183644699 / Main Ubuntu job 160185353561 的 D2a exact 各1/1（2.64s / 2.64s）、D2b exact 各1/1（8.35s / 8.33s），均 0 failed/ignored、对应 NativeUdp marker 及 peer wire assertions / excluded link quiet marker。D2b 仅验证实际受控 Linux UDP 与逻辑 peer 撤销，不代表物理断链或其他平台。
+
+### D2c 环境结论及实施范围
+
+Main #364 Windows job 160185353202 的只读 inventory 实际输出 Hyper-V feature True、private switch/VM cmdlet True、vmms Running、Docker CLI True、`private_lab_proven=false`。P02 §8.27–8.28 已由维护者暂缓 Windows Guest G0–G3 hosted 资格，没有获准 Windows guest 镜像/系统启动证据。本次不再次下载、安装、启用 Hyper-V、配置宿主网卡/防火墙或增付费 runner；不使用普通 Windows runner 实际 NIC。Windows 完整隔离会话正例状态明确 **blocked（授权三 guest 拓扑未提供）**，不是测试成功。
+
+- 复用同一 test-only Session/NativeUdp、D2a 正常/D2b 故障断言，将实际 native 测试主体及 fixture 初始化共用，保留 Linux exact 测试名及强制门禁。Windows 各新增一个独立 exact ignored wrapper；实际运行必须显式 opt-in，先进行有界 PowerShell 无 IPv4/IPv6 default route、无 forwarding 查询及严格本机合成 IPv4 snapshot、不同接口及前缀检查，才绑定正式 WindowsScopedUdp。实际发现后再授权，断言仅允许一个已发现对端、共享号、原包、重复/队列/迟到 ACK、终态、撤销、重新发现未授权、exclusive port release。没有测试授权绕过、无新产品接口。
+- 复用 P02 三 guest Python controller/peer（独立的两个 Linux 对端）；新增两个 text mode 及固定控制命令。先以真实 exclusive wildcard baseline 观察排除链路的 ENTRY、SENDMSG、ACK，关闭后再启动 exact test。允许端观察实际首次 SENDMSG 后通知 ACTIVE，controller 在真正 scoped 会话运行时要求排除端再次发送这三包，并确认 SENT，再允许正例继续。独立对端验证完整 wire bytes、源端口、共享序列、必要重试、ACK 及 quiet。结果必须含 exact 1 passed / 0 failed / 0 ignored、对应 Rust marker、独立 peer 验证及排除链路 quiet；失败不输出原始诊断或 native inventory，不自动重试、不假设可靠投递。controller 关闭 owned subprocess 和控制连接；只运行在独占、完全离线、由维护者确认实际 hypervisor Private switch 的 guest。
+- 普通 CI Windows 常规 Network 预计43 passed / 2 ignored（两个正例确实未执行）；新增独立必需 opt-in refusal step，显式 unset 环境标志后逐个执行 exact ignored wrapper，要求 cargo exit 101、特定拒绝 marker 及 0 passed / 1 failed / 0 ignored（故意拒绝，不能算正例通过），在任何 native 查询/bind 前拒绝；输出 BLOCKED。双平台 Python fixture 单测增加3项纯 mock（完整字节与选择、正常/故障独立对端脚本），既有 Winsock loopback、两平台产品/Desktop、Linux D2a/D2b 保留。未在本地运行 cargo；以实际 PR/Main 日志为准。正常 runner 的编译、mock、拒绝、loopback、Linux 结果均不能代替 Windows 正例。
+
+### 后续 Windows 正例复现（暂不要求维护者现在执行）
+
+按 P02 §8.17 topology：Windows x64 controller 两张 NIC 分别位于仅 guest 间通信的两个 Private switch；选中/排除 Ubuntu guest 各一 NIC。无宿主 vNIC、NAT、桥接、路由转发、默认网关和外联 NIC；先独立验证实际 hypervisor 附着关系，不把地址清单当作隔离证明。实验地址为 192.0.2.1/24 ↔ 192.0.2.2/24、198.51.100.1/24 ↔ 198.51.100.2/24，均为 TEST-NET 合成地址，与 P02 家庭实机实际 IP/网卡编号无关。仅在隔离、防火墙只开放本实验 UDP/2425、TCP/2426 且控制端独占的授权 guest 使用。工具不更改任何网卡、路由、防火墙或虚拟化配置。先在获准环境准备相同 commit 及锁定依赖、工具链和 test binary，断开外联后才测试；不复制 hosted OS，不使用未获准镜像。
+
+每次模式启动两个 Linux peer（两 guest 各运行一条）：
+
+```bash
+python3 tools/p02-04/verify-windows-isolation.py --private-lab --peer allowed
+python3 tools/p02-04/verify-windows-isolation.py --private-lab --peer excluded
+````
+
+Windows Git Bash（已准备好离线 Rust 依赖；在仓库根目录，预计首次构建数分钟、每 mode 测试约10–45秒，仅估计）：
+
+```bash
+cargo test -p lanlink-network --lib --no-run --locked --offline --message-format=json > d2c-cargo.json && test_binary=$(python -c 'import json; rows=[json.loads(line) for line in open("d2c-cargo.json",encoding="utf-8")]; paths=[r["executable"] for r in rows if r.get("reason")=="compiler-artifact" and r.get("target",{}).get("name")=="lanlink_network" and r.get("profile",{}).get("test") and r.get("executable")]; assert len(paths)==1; print(paths[0])') && python tools/p02-04/verify-windows-isolation.py --private-lab --controller "$test_binary" --text-session roundtrip
+```
+
+两个 peer 每次退出后重新启动，再执行第二模式（同一 Git Bash 会话）：
+
+```bash
+python tools/p02-04/verify-windows-isolation.py --private-lab --controller "$test_binary" --text-session faults
+```
+
+两次 mode 必须均 exit=0、D2c excluded-link baseline、exact 1/1、专用 Rust marker、selected peer wire assertions / excluded link quiet；只回传脱敏 marker/START/END 耗时。运行版本、hypervisor/guest OS、授权与拓扑由操作者另行归档。不用普通办公网络替代，不标记 D2 或 Windows LAN 完全 verified。D2c fixture 自动化门禁通过后仍保留正例 blocked；可按 §25 明确记录阻塞进入 E 的独立受控开发，实机及 Windows 完整正例不取消。P02 固定 #249 与全部实机遗留不变。
