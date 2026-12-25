@@ -173,3 +173,11 @@ A–F 是本文件的局部 backlog ID，非 docs/01 的 F01–F03 产品 ID。P
 01B7 (B07, C01 最小会话容器)：单击仍进入详情（等待 egui 双击判定窗口），同一完整 PeerKey 的双击打开单一独立 egui 会话窗口，右键 Open conversation 也可进入。会话窗口仅展示当前观察的名称、端点、接口、状态和明确的“Messaging is not available in this build.”；没有消息、输入框或发送占位操作。复用完整快照匹配，刷新中隐藏旧字段，精确键消失/disabled/失败、连接失效或关闭清除会话。待判定单击在刷新、断连、排序/筛选变化、行移出绘制范围时取消；双击不触发详情，不把不同键的两次点击当作同一设备。只保留一个会话，后续 C08 再独立推进多窗。无新 IPC、网络、依赖、日志或持久化；B07/C01 仅窗口骨架，非真实消息功能。
 
 新增5项 Desktop 单测：单击/双击/不同完整键及取消、实际 egui 合成双击事件、会话动作选择且无复制命令、快照替换及失联、会话窗口 headless 绘制与刷新/disabled；预计累计35项。保留原产品和 Desktop 双平台 CI 及实际本机 Release IPC 门禁。Rust 本地工具链不可用，尚未编译/执行新增测试；物理双击/剪贴板/实际 LAN 待家庭实机。固定 #249 不变。
+
+### 01B7 实际验收及 02A（2026-12-25）
+
+[PR #99](https://github.com/valuetodays/lanlink/pull/99) 精确 head `3212719360ec9bf62d22ebe58750c7ce965211d7`，[Desktop #24](https://github.com/valuetodays/lanlink/actions/runs/51730730891)、[产品 #297](https://github.com/valuetodays/lanlink/actions/runs/51730730898) 双平台 success，各35/35；Desktop #23 初次在 Rustfmt 一处换行检查失败，已修正并完整重跑。实际进程 Windows 9.734s、Ubuntu 9.594s exit=0。squash main `de889148d3e4edbd96c0e4cc7c0cddeb0d898c9c`，[Main Desktop #25](https://github.com/valuetodays/lanlink/actions/runs/51731719604)、[Main 产品 #298](https://github.com/valuetodays/lanlink/actions/runs/51731719933) 双平台 success，各35/35，实际进程 Windows 9.797s、Ubuntu 10.525s exit=0，Linux native smoke 通过。实际桌面单击/双击、剪贴板、真实 LAN 仍待实机。
+
+02A（D01/D02 最小状态弹框）：主界面 Status details 按钮由用户主动触发单个 egui Modal。复用真实 StatusPanel.Reading，不发起额外 IPC/网络查询；按实际 Status 与日志失败分类 Information（未检查、检查中、最近查询成功）、Warning（Daemon 未运行或日志不可用）、Error（权限、超时、协议等错误），日志异常不覆盖真实状态或降低错误级别。内容为固定文本和下一步操作提示，不显示秘密、路径、设备/消息正文。不自动启动或停止 Daemon，不修改权限，不自动在后台失败/重连时弹出。弹框随最新读取结果更新，OK/Escape/点击背景关闭，既有状态查询与订阅继续后台轮询。无新依赖、日志或持久化，确认/退出、Toast 留后续独立批次。
+
+新增3项 Desktop 测试：状态分级、日志失败叠加不掩盖错误、headless modal 显示及 Esc 关闭/后台失败不重开。预计累计38项。当前新增代码未执行，待精确 head 双平台 CI；CI headless 不等于实际桌面验证。保留固定 #249 与 P02 实机延期范围。

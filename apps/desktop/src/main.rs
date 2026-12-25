@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 
 mod device_list;
 mod devices;
+mod dialogs;
 mod live_devices;
 mod status;
 mod watch;
@@ -19,6 +20,7 @@ mod watch;
 struct Desktop {
     panel: StatusPanel,
     devices: LiveDevices,
+    status_dialog: dialogs::StatusDialog,
     smoke: Option<Arc<AtomicBool>>,
     frames: u32,
 }
@@ -40,10 +42,14 @@ impl eframe::App for Desktop {
             {
                 self.panel.refresh();
             }
+            if ui.button("Status details").clicked() {
+                self.status_dialog.open();
+            }
             ui.separator();
             ui.label("Messaging is not available in this build.");
             self.devices.draw(ui);
         });
+        self.status_dialog.draw(ctx, self.panel.reading);
         // Poll the bounded mailbox while the window is idle; no IPC here.
         ctx.request_repaint_after(Duration::from_millis(100));
         if self.panel.busy() {
@@ -83,6 +89,7 @@ fn native(smoke: bool) -> Result<(), String> {
             Ok(Box::new(Desktop {
                 panel,
                 devices,
+                status_dialog: dialogs::StatusDialog::default(),
                 smoke: app_done,
                 frames: 0,
             }))

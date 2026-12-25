@@ -1,6 +1,6 @@
 # 01B2A · 真实 Desktop 状态入口
 
-状态：01B2A/B 自动化已通过，01B3A 订阅桥接已通过，01B3B GUI 自动刷新已通过，01B4 搜索筛选排序已通过，01B5 设备详情弹框已通过，01B6 右键菜单已通过，01B7 会话窗口待 CI（主入口骨架，非发布候选）。基线 main `1b3ef235d6506171ca8ec6d3e22ca39f23179236`，Main GUI #4 与 Main 产品 #273 已成功。先暂用 egui/eframe 0.33.3 原型已验证的版本，Slint 保留备用，Qt 暂缓。没有最终框架或分发许可结论；后续完整核查依赖许可证与资源/IME/DPI。原始实验独立保留。
+状态：01B2A/B 自动化已通过，01B3A 订阅桥接已通过，01B3B GUI 自动刷新已通过，01B4 搜索筛选排序已通过，01B5 设备详情弹框已通过，01B6 右键菜单已通过，01B7 会话窗口已通过，02A 基础状态弹框待 CI（主入口骨架，非发布候选）。基线 main `1b3ef235d6506171ca8ec6d3e22ca39f23179236`，Main GUI #4 与 Main 产品 #273 已成功。先暂用 egui/eframe 0.33.3 原型已验证的版本，Slint 保留备用，Qt 暂缓。没有最终框架或分发许可结论；后续完整核查依赖许可证与资源/IME/DPI。原始实验独立保留。
 
 - 独立 apps/desktop workspace，复用已存在 lanlink-core、lanlink-ipc path dependency；不改变正式产品根 workspace 及锁、CLI、Daemon、协议、网络、CI #249 ZIP。
 - 01B2A 使用真实只读 Method::Status，既有 native 同用户校验及 3s connect + 5s frame budget；无 TCP 回退、无自动 Daemon 启动或停止、无网络监听。
@@ -22,7 +22,7 @@ cargo test --manifest-path apps/desktop/Cargo.toml --locked
 cargo build --workspace --release --locked && cargo build --manifest-path apps/desktop/Cargo.toml --release --locked && python tools/desktop/verify_status.py
 ```
 
-预计首次构建数分钟；01B2A 过程测试实测 Windows 0.625s、Ubuntu 1.249s；01B2B 主线 Windows 1.000s、Ubuntu 2.346s；01B3A 主线 Windows 5.375s、Ubuntu 5.106s；01B3B 主线 Windows 9.703s、Ubuntu 10.622s；01B4 主线 Windows 9.782s、Ubuntu 9.665s；01B5 主线 Windows 9.797s、Ubuntu 10.365s；01B6 主线 Windows 9.781s、Ubuntu 10.615s；01B7 待测；Windows 不执行 native smoke，Linux 需要与实验同样的图形依赖和 Xvfb。脚本拒绝未知现存 Daemon，仅清理自有进程，默认 discovery disabled，未访问实际 LAN。P02.07B3 保留原固定 #249 实机，普通账户、真实断链及飞秋兼容仍未验收。
+预计首次构建数分钟；01B2A 过程测试实测 Windows 0.625s、Ubuntu 1.249s；01B2B 主线 Windows 1.000s、Ubuntu 2.346s；01B3A 主线 Windows 5.375s、Ubuntu 5.106s；01B3B 主线 Windows 9.703s、Ubuntu 10.622s；01B4 主线 Windows 9.782s、Ubuntu 9.665s；01B5 主线 Windows 9.797s、Ubuntu 10.365s；01B6 主线 Windows 9.781s、Ubuntu 10.615s；01B7 主线 Windows 9.797s、Ubuntu 10.525s；02A 待测；Windows 不执行 native smoke，Linux 需要与实验同样的图形依赖和 Xvfb。脚本拒绝未知现存 Daemon，仅清理自有进程，默认 discovery disabled，未访问实际 LAN。P02.07B3 保留原固定 #249 实机，普通账户、真实断链及飞秋兼容仍未验收。
 
 ## 01B2A 实际验收
 
@@ -80,8 +80,16 @@ A 新增三项单测（重连 sticky resync、六类 peer 事件合并与 fixtur
 
 [PR #98](https://github.com/valuetodays/lanlink/pull/98) 精确 head `626978945ac50155813c532616321ccb5dd27c47`，[Desktop #21](https://github.com/valuetodays/lanlink/actions/runs/51728786253)、[产品 #294](https://github.com/valuetodays/lanlink/actions/runs/51728786306) 双平台 success；Desktop 各30/30，真实进程 Windows 9.750s、Ubuntu 9.715s exit=0。squash main `2e99b376a4c4fd80b2603c9912f9351c5e27b825`，[Main Desktop #22](https://github.com/valuetodays/lanlink/actions/runs/51729271528)、[Main 产品 #295](https://github.com/valuetodays/lanlink/actions/runs/51729271370) 双平台 success、各30/30，实际进程 Windows 9.781s、Ubuntu 10.615s exit=0；Linux native smoke 通过。实际系统剪贴板和物理窗口仍待实机。
 
-## 01B7 会话窗口（待 CI）
+## 01B7 会话窗口（CI verified）
 
 01B7 (B07, C01 最小会话容器)：单击仍进入详情（等待 egui 双击判定窗口），同一完整 PeerKey 的双击打开单一独立 egui 会话窗口，右键 Open conversation 也可进入。会话窗口仅展示当前观察的名称、端点、接口、状态和明确的“Messaging is not available in this build.”；没有消息、输入框或发送占位操作。复用完整快照匹配，刷新中隐藏旧字段，精确键消失/disabled/失败、连接失效或关闭清除会话。待判定单击在刷新、断连、排序/筛选变化、行移出绘制范围时取消；双击不触发详情，不把不同键的两次点击当作同一设备。只保留一个会话，后续 C08 再独立推进多窗。无新 IPC、网络、依赖、日志或持久化；B07/C01 仅窗口骨架，非真实消息功能。
 
 新增5项 Desktop 单测：单击/双击/不同完整键及取消、实际 egui 合成双击事件、会话动作选择且无复制命令、快照替换及失联、会话窗口 headless 绘制与刷新/disabled；预计累计35项。保留原产品和 Desktop 双平台 CI 及实际本机 Release IPC 门禁。Rust 本地工具链不可用，尚未编译/执行新增测试；物理双击/剪贴板/实际 LAN 待家庭实机。固定 #249 不变。
+
+[PR #99](https://github.com/valuetodays/lanlink/pull/99) 精确 head `3212719360ec9bf62d22ebe58750c7ce965211d7`，[Desktop #24](https://github.com/valuetodays/lanlink/actions/runs/51730730891)、[产品 #297](https://github.com/valuetodays/lanlink/actions/runs/51730730898) 双平台 success，各35/35；Desktop #23 初次在 Rustfmt 一处换行检查失败，已修正并完整重跑。实际进程 Windows 9.734s、Ubuntu 9.594s exit=0。squash main `de889148d3e4edbd96c0e4cc7c0cddeb0d898c9c`，[Main Desktop #25](https://github.com/valuetodays/lanlink/actions/runs/51731719604)、[Main 产品 #298](https://github.com/valuetodays/lanlink/actions/runs/51731719933) 双平台 success，各35/35，实际进程 Windows 9.797s、Ubuntu 10.525s exit=0，Linux native smoke 通过。实际桌面单击/双击、剪贴板、真实 LAN 仍待实机。
+
+## 02A 基础状态弹框（待 CI）
+
+02A（D01/D02 最小状态弹框）：主界面 Status details 按钮由用户主动触发单个 egui Modal。复用真实 StatusPanel.Reading，不发起额外 IPC/网络查询；按实际 Status 与日志失败分类 Information（未检查、检查中、最近查询成功）、Warning（Daemon 未运行或日志不可用）、Error（权限、超时、协议等错误），日志异常不覆盖真实状态或降低错误级别。内容为固定文本和下一步操作提示，不显示秘密、路径、设备/消息正文。不自动启动或停止 Daemon，不修改权限，不自动在后台失败/重连时弹出。弹框随最新读取结果更新，OK/Escape/点击背景关闭，既有状态查询与订阅继续后台轮询。无新依赖、日志或持久化，确认/退出、Toast 留后续独立批次。
+
+新增3项 Desktop 测试：状态分级、日志失败叠加不掩盖错误、headless modal 显示及 Esc 关闭/后台失败不重开。预计累计38项。当前新增代码未执行，待精确 head 双平台 CI；CI headless 不等于实际桌面验证。保留固定 #249 与 P02 实机延期范围。
