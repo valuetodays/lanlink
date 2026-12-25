@@ -185,9 +185,13 @@ def verify(binary, host_ns):
         require(command_line(denied, "text-send") == "SENT", "excluded text stimulus failed")
         require(command_line(allowed, "text-negative") == "SENT", "negative text stimulus failed")
         require(command_line(text_probe, "reject") == "REJECTED", "text rejection failed")
-        ip("route", "add", "blackhole", "192.0.2.2/32")
+        ip("route", "add", "192.0.2.2/32", "via", "192.0.2.254", "dev", "chosen")
+        routes = json.loads(ip("-j", "route", "get", "192.0.2.2", "from", "192.0.2.1",
+                               "oif", "chosen"))
+        require(len(routes) == 1 and routes[0].get("gateway") == "192.0.2.254"
+                and routes[0].get("dev") == "chosen", "gateway route stimulus not observed")
         require(command_line(text_probe, "route-failure") == "REVOKED", "bad route accepted")
-        ip("route", "del", "blackhole", "192.0.2.2/32")
+        ip("route", "del", "192.0.2.2/32", "via", "192.0.2.254", "dev", "chosen")
         require(command_line(text_probe, "revoked") == "REVOKED", "text revocation not sticky")
         require(command_line(allowed, "quiet") == "QUIET", "revoked text emitted")
         require(command_line(denied, "quiet") == "QUIET", "revoked text leaked")
