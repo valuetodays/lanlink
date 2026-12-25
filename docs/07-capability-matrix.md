@@ -9,7 +9,7 @@
 | C02 | UDP 数据报与广播 | 单播/广播、边界与范围 | EXP-02/03 | in-progress（P02.03 双平台 loopback；P02.05D3b/P02.06A Linux 隔离实际 UDP，Windows 正向发现与真实 LAN 待 P02.07） |
 | C03 | 正确分帧及拒绝坏帧 | 拆分、合并、截断、超长测试 | EXP-04 | planned |
 | C04 | 发现 ≤3 s（同网段候选目标） | ≥30 次启动样本、p50/p95、失败率 | EXP-06/09 | planned |
-| C05 | 消息确认与去重 | ACK 丢失、重复与超时 | EXP-10 | in-progress（P03.02A/B 纯 Core 接收去重/有限 ACK 决策、发送状态/ACK 匹配双平台 CI 通过；实际 ACK 丢失、超时/重试及真实 LAN 尚未验证；见 docs/26 §10） |
+| C05 | 消息确认与去重 | ACK 丢失、重复与超时 | EXP-10 | in-progress（P03.02A/B/C 纯 Core 接收去重/有限 ACK 决策、发送状态/ACK 匹配、超时/有限重试与恢复双平台 CI 通过；实际网络 ACK 丢失、超时/重试及真实 LAN 尚未验证；见 docs/26 §12） |
 | C06 | 10 GB+ 文件支持（候选） | 字节数、SHA-256、吞吐量、内存峰值 | EXP-08/11 | planned |
 | C07 | 连接异常可恢复 | RST、超时、断网、重连证据 | EXP-05/07 | planned |
 | C08 | 并发可控 | 连接数、延迟、RSS、错误率、背压 | EXP-12 | planned |
