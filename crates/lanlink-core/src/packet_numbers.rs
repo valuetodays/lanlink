@@ -300,10 +300,7 @@ mod tests {
             numbers.extend(11, 15),
             Err(PacketNumberError::RangeNotIncreasing)
         );
-        assert_eq!(
-            numbers.extend(15, 14),
-            Err(PacketNumberError::InvalidRange)
-        );
+        assert_eq!(numbers.extend(15, 14), Err(PacketNumberError::InvalidRange));
         assert_eq!(numbers.reserved_through(), 11);
         assert_eq!(numbers.extend(15, 16), Ok(()));
         assert_eq!(numbers.epoch(), 4);
