@@ -3,12 +3,18 @@
 
 use lanlink_core::discovery_policy::{
     AuthorizedInterfaces, DiscoveryAction, DiscoveryScheduler, Ingress, IngressOutcome,
-    InterfaceSelection,
+    InterfaceAddress, InterfaceSelection,
 };
 use lanlink_core::ipmsg_discovery::{DiscoveryEnvelope, DiscoveryMode};
+use lanlink_core::ipmsg_text::{TextEncoding, TextEnvelope, TextPayload};
 use lanlink_core::packet_numbers::DiscoveryNumbers;
+#[cfg(test)]
+use lanlink_core::packet_numbers::SharedPacketNumbers;
 use lanlink_core::peer_table::{PeerChange, PeerPolicy, PeerTable};
+use lanlink_core::text_policy::{Admission, TextPolicy};
+use lanlink_core::text_receive::TextInbox;
 use std::io;
+use std::net::SocketAddrV4;
 use std::time::Duration;
 
 #[cfg(target_os = "linux")]
@@ -18,15 +24,52 @@ use crate::windows_udp::WindowsScopedUdp as NativeUdp;
 
 /// Maximum native receive attempts per poll, including malformed packets.
 pub const MAX_RECEIVE_ATTEMPTS: usize = 32;
+const MAX_ACKS_PER_POLL: usize = 8;
 
 fn invalid(message: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, message)
 }
 
+// The shared in-memory source is available only to deterministic fixtures.
+// A durable owner and explicit native activation are separate later steps.
+enum Numbers {
+    Legacy(DiscoveryNumbers),
+    #[cfg(test)]
+    Shared(SharedPacketNumbers),
+}
+
+impl Numbers {
+    fn discovery(&mut self) -> io::Result<u64> {
+        match self {
+            Self::Legacy(numbers) => numbers.allocate(),
+            #[cfg(test)]
+            Self::Shared(numbers) => numbers.allocate().map(u64::from),
+        }
+        .map_err(|_| invalid("discovery packet sequence exhausted"))
+    }
+
+    fn text(&mut self) -> io::Result<u32> {
+        match self {
+            Self::Legacy(_) => Err(invalid("shared number owner required")),
+            #[cfg(test)]
+            Self::Shared(numbers) => numbers
+                .allocate()
+                .map_err(|_| invalid("shared packet sequence exhausted")),
+        }
+    }
+
+    fn close(&mut self) {
+        #[cfg(test)]
+        if let Self::Shared(numbers) = self {
+            numbers.close();
+        }
+    }
+}
+
 struct Identity {
     name: Vec<u8>,
     host: Vec<u8>,
-    numbers: DiscoveryNumbers,
+    numbers: Numbers,
 }
 
 impl Identity {
@@ -46,15 +89,12 @@ impl Identity {
         Ok(Self {
             name: name.to_vec(),
             host: host.to_vec(),
-            numbers,
+            numbers: Numbers::Legacy(numbers),
         })
     }
 
     fn encode(&mut self, mode: DiscoveryMode) -> io::Result<Vec<u8>> {
-        let number = self
-            .numbers
-            .allocate()
-            .map_err(|_| invalid("discovery packet sequence exhausted"))?;
+        let number = self.numbers.discovery()?;
         DiscoveryEnvelope {
             packet_number: number,
             sender_name: &self.name,
@@ -70,6 +110,29 @@ impl Identity {
         .encode()
         .map_err(|_| invalid("invalid discovery datagram"))
     }
+    fn encode_ack(&mut self, original_packet_number: u32) -> io::Result<Vec<u8>> {
+        let packet_number = self.numbers.text()?;
+        let sender_name =
+            std::str::from_utf8(&self.name).map_err(|_| invalid("invalid text identity"))?;
+        let sender_host =
+            std::str::from_utf8(&self.host).map_err(|_| invalid("invalid text identity"))?;
+        let encoding = if sender_name.is_ascii() && sender_host.is_ascii() {
+            TextEncoding::Ascii
+        } else {
+            TextEncoding::Utf8
+        };
+        TextEnvelope {
+            packet_number,
+            sender_name,
+            sender_host,
+            encoding,
+            payload: TextPayload::Ack {
+                original_packet_number,
+            },
+        }
+        .encode()
+        .map_err(|_| invalid("invalid ACK datagram"))
+    }
 }
 
 type Packet = (Ingress, Vec<u8>);
@@ -77,6 +140,18 @@ type Packet = (Ingress, Vec<u8>);
 trait Transport {
     fn send(&mut self, action: DiscoveryAction, bytes: &[u8]) -> io::Result<()>;
     fn receive(&mut self) -> io::Result<Option<Packet>>;
+    fn text_snapshot(&mut self) -> io::Result<Vec<InterfaceAddress>>;
+    fn preflight_text(
+        &mut self,
+        selection: InterfaceSelection,
+        destination: SocketAddrV4,
+    ) -> io::Result<()>;
+    fn send_text(
+        &mut self,
+        selection: InterfaceSelection,
+        destination: SocketAddrV4,
+        bytes: &[u8],
+    ) -> io::Result<()>;
     fn is_revoked(&self) -> bool;
     fn revoke(&mut self);
 }
@@ -91,6 +166,30 @@ impl Transport for NativeUdp {
             .map(|packet| packet.map(|packet| (packet.ingress, packet.bytes)))
     }
 
+    fn text_snapshot(&mut self) -> io::Result<Vec<InterfaceAddress>> {
+        Ok(crate::snapshot()?
+            .into_iter()
+            .map(|row| row.interface)
+            .collect())
+    }
+
+    fn preflight_text(
+        &mut self,
+        selection: InterfaceSelection,
+        destination: SocketAddrV4,
+    ) -> io::Result<()> {
+        NativeUdp::preflight_text(self, selection, destination)
+    }
+
+    fn send_text(
+        &mut self,
+        selection: InterfaceSelection,
+        destination: SocketAddrV4,
+        bytes: &[u8],
+    ) -> io::Result<()> {
+        NativeUdp::send_text(self, selection, destination, bytes)
+    }
+
     fn is_revoked(&self) -> bool {
         NativeUdp::is_revoked(self)
     }
@@ -100,10 +199,17 @@ impl Transport for NativeUdp {
     }
 }
 
+struct TextReceiver {
+    selection: InterfaceSelection,
+    policy: TextPolicy,
+    inbox: TextInbox,
+}
+
 struct Session<T: Transport> {
     transport: T,
     scheduler: Option<DiscoveryScheduler>,
     identity: Identity,
+    text: Option<TextReceiver>,
 }
 
 impl<T: Transport> Session<T> {
@@ -114,6 +220,7 @@ impl<T: Transport> Session<T> {
             transport,
             scheduler: Some(scheduler),
             identity,
+            text: None,
         })
     }
 
@@ -131,6 +238,11 @@ impl<T: Transport> Session<T> {
     fn abort(&mut self) {
         self.transport.revoke();
         self.scheduler = None;
+        if let Some(text) = self.text.as_mut() {
+            text.policy.close();
+            text.inbox.close();
+        }
+        self.identity.numbers.close();
     }
 
     fn poll(&mut self, now: Duration) -> io::Result<Vec<PeerChange>> {
@@ -141,12 +253,85 @@ impl<T: Transport> Session<T> {
         result
     }
 
+    fn refresh_text(&mut self, now: Duration, changes: &[PeerChange]) -> io::Result<()> {
+        let Some(text) = self.text.as_mut() else {
+            return Ok(());
+        };
+        let table = self
+            .scheduler
+            .as_ref()
+            .ok_or_else(|| invalid("discovery session ended"))?
+            .peers();
+        let snapshot = self.transport.text_snapshot()?;
+        text.policy
+            .refresh(now, &snapshot, table, changes)
+            .map_err(|_| invalid("text authorization refresh failed"))?;
+        for peer in text.policy.take_revoked() {
+            text.inbox.revoke_peer(&peer);
+        }
+        text.inbox
+            .advance(now)
+            .map_err(|_| invalid("text receive clock"))?;
+        Ok(())
+    }
+
+    fn receive_text(
+        &mut self,
+        now: Duration,
+        ingress: Ingress,
+        bytes: &[u8],
+        ack_budget: &mut usize,
+    ) -> io::Result<()> {
+        self.refresh_text(now, &[])?;
+        let Some(text) = self.text.as_mut() else {
+            return Ok(());
+        };
+        let table = self
+            .scheduler
+            .as_ref()
+            .ok_or_else(|| invalid("discovery session ended"))?
+            .peers();
+        let peer = text
+            .policy
+            .admit_ingress(now, table, ingress, bytes)
+            .map_err(|_| invalid("text ingress policy failed"))?;
+        let Some(peer) = peer else {
+            return Ok(());
+        };
+        let outcome = text
+            .inbox
+            .receive(now, ingress, Some(&peer), bytes)
+            .map_err(|_| invalid("text inbox admission failed"))?;
+        let Some(ack) = outcome.ack else {
+            return Ok(());
+        };
+        if *ack_budget == 0 {
+            return Ok(());
+        }
+        self.transport
+            .preflight_text(text.selection, ack.destination)?;
+        if text
+            .policy
+            .admit_outbound(now, table, &peer)
+            .map_err(|_| invalid("text outbound policy failed"))?
+            != Admission::Allowed
+        {
+            return Ok(());
+        }
+        *ack_budget -= 1;
+        let bytes = self.identity.encode_ack(ack.original_packet_number)?;
+        self.transport
+            .send_text(text.selection, ack.destination, &bytes)
+    }
+
     fn poll_inner(&mut self, now: Duration) -> io::Result<Vec<PeerChange>> {
         let tick = self
             .scheduler()?
             .tick(now)
             .map_err(|_| invalid("invalid discovery clock"))?;
         let mut changes = tick.changes;
+        self.refresh_text(now, &changes)?;
+        let mut ack_budget = MAX_ACKS_PER_POLL;
         for action in tick.actions {
             self.send(action)?;
         }
@@ -162,11 +347,16 @@ impl<T: Transport> Session<T> {
                 }
                 Err(error) => return Err(error),
             };
+            if self.text.is_some() && TextEnvelope::parse(&bytes).is_ok() {
+                self.receive_text(now, ingress, &bytes, &mut ack_budget)?;
+                continue;
+            }
             if let IngressOutcome::Observed { observation, reply } = self
                 .scheduler()?
                 .receive(now, ingress, &bytes)
                 .map_err(|_| invalid("discovery observation failed"))?
             {
+                self.refresh_text(now, &observation.changes)?;
                 changes.extend(observation.changes);
                 if let Some(action) = reply {
                     self.send(action)?;
@@ -253,8 +443,10 @@ impl DiscoverySession {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lanlink_core::discovery_policy::{DISCOVERY_PORT, InterfaceAddress};
+    use lanlink_core::discovery_policy::DISCOVERY_PORT;
     use lanlink_core::peer_table::ChangeKind;
+    use lanlink_core::peer_table::PeerKey;
+    use lanlink_core::text_receive::ReceivePolicy;
     use std::collections::VecDeque;
     use std::net::{Ipv4Addr, SocketAddrV4};
 
@@ -265,6 +457,11 @@ mod tests {
         attempts: usize,
         revoked: bool,
         fail_send: bool,
+        fail_preflight: bool,
+        fail_text_send: bool,
+        snapshot: Vec<InterfaceAddress>,
+        text_sent: Vec<(InterfaceSelection, SocketAddrV4, Vec<u8>)>,
+        preflights: usize,
     }
 
     impl Transport for Fake {
@@ -279,6 +476,38 @@ mod tests {
         fn receive(&mut self) -> io::Result<Option<Packet>> {
             self.attempts += 1;
             self.queue.pop_front().unwrap_or(Ok(None))
+        }
+
+        fn text_snapshot(&mut self) -> io::Result<Vec<InterfaceAddress>> {
+            Ok(self.snapshot.clone())
+        }
+
+        fn preflight_text(
+            &mut self,
+            interface: InterfaceSelection,
+            destination: SocketAddrV4,
+        ) -> io::Result<()> {
+            self.preflights += 1;
+            assert_eq!(interface, selection());
+            assert_eq!(destination.port(), DISCOVERY_PORT);
+            if self.fail_preflight {
+                return Err(io::Error::other("synthetic preflight failure"));
+            }
+            Ok(())
+        }
+
+        fn send_text(
+            &mut self,
+            interface: InterfaceSelection,
+            destination: SocketAddrV4,
+            bytes: &[u8],
+        ) -> io::Result<()> {
+            if self.fail_text_send || self.revoked {
+                return Err(io::Error::other("synthetic text send failure"));
+            }
+            self.text_sent
+                .push((interface, destination, bytes.to_vec()));
+            Ok(())
         }
 
         fn is_revoked(&self) -> bool {
@@ -326,6 +555,273 @@ mod tests {
             },
             b"1:1:remote:host:1:".to_vec(),
         )
+    }
+
+    fn key(n: u8) -> PeerKey {
+        PeerKey {
+            interface_scope: selection().index,
+            endpoint: SocketAddrV4::new(Ipv4Addr::new(192, 0, 2, n), DISCOVERY_PORT),
+            sender_name: b"remote".to_vec(),
+            sender_host: b"host".to_vec(),
+        }
+    }
+
+    fn text_packet(n: u8, number: u32, request_ack: bool) -> Packet {
+        let (mut ingress, _) = packet();
+        ingress.source = key(n).endpoint;
+        let bytes = TextEnvelope {
+            packet_number: number,
+            sender_name: "remote",
+            sender_host: "host",
+            encoding: TextEncoding::Ascii,
+            payload: TextPayload::Message {
+                body: "fixture",
+                request_ack,
+            },
+        }
+        .encode()
+        .unwrap();
+        (ingress, bytes)
+    }
+
+    fn enqueue(session: &mut Session<Fake>, packet: Packet) {
+        session.transport.queue.push_back(Ok(Some(packet)));
+    }
+
+    // The fake fixture selects the shared source before the first discovery
+    // header, and explicitly grants only peers observed in that same scope.
+    fn text_session(peers: &[u8], last: u32) -> Session<Fake> {
+        let mut session = session();
+        session.identity.numbers = Numbers::Shared(SharedPacketNumbers::new(1, 10, last).unwrap());
+        session.transport.snapshot = vec![InterfaceAddress {
+            selection: selection(),
+            up: true,
+            broadcast_capable: true,
+        }];
+        for &n in peers {
+            let (mut ingress, bytes) = packet();
+            ingress.source = key(n).endpoint;
+            enqueue(&mut session, (ingress, bytes));
+        }
+        session.poll(Duration::ZERO).unwrap();
+        let keys: Vec<_> = peers.iter().copied().map(key).collect();
+        let policy = TextPolicy::new(
+            Duration::ZERO,
+            &session.transport.snapshot,
+            selection(),
+            &keys,
+            session.scheduler.as_ref().unwrap().peers(),
+        )
+        .unwrap();
+        session.text = Some(TextReceiver {
+            selection: selection(),
+            policy,
+            inbox: TextInbox::new(ReceivePolicy::default()).unwrap(),
+        });
+        session
+    }
+
+    #[test]
+    fn discovery_only_never_admits_text_or_acknowledges() {
+        let mut session = session();
+        enqueue(&mut session, packet());
+        enqueue(&mut session, text_packet(2, 77, true));
+        session.poll(Duration::ZERO).unwrap();
+        assert_eq!(session.transport.sent.len(), 2);
+        assert!(session.transport.text_sent.is_empty());
+        assert_eq!(session.transport.preflights, 0);
+        assert!(session.text.is_none());
+    }
+
+    #[test]
+    fn text_dispatch_shares_numbers_and_suppresses_duplicates() {
+        let mut session = text_session(&[2], 100);
+        enqueue(&mut session, text_packet(2, 77, true));
+        enqueue(&mut session, text_packet(2, 77, true));
+        enqueue(&mut session, text_packet(2, 78, false));
+        session.poll(Duration::ZERO).unwrap();
+        assert_eq!(session.transport.text_sent.len(), 1);
+        let (interface, destination, bytes) = &session.transport.text_sent[0];
+        assert_eq!(*interface, selection());
+        assert_eq!(*destination, key(2).endpoint);
+        let ack = TextEnvelope::parse(bytes).unwrap();
+        assert_eq!(ack.packet_number, 12);
+        assert_eq!(
+            ack.payload,
+            TextPayload::Ack {
+                original_packet_number: 77
+            }
+        );
+        let inbox = &mut session.text.as_mut().unwrap().inbox;
+        assert_eq!(inbox.pop().unwrap().packet_number, 77);
+        assert_eq!(inbox.pop().unwrap().packet_number, 78);
+        assert!(inbox.is_empty());
+        enqueue(&mut session, text_packet(2, 77, true));
+        session.poll(Duration::from_secs(1)).unwrap();
+        assert_eq!(session.transport.text_sent.len(), 2);
+        assert_eq!(
+            TextEnvelope::parse(&session.transport.text_sent[1].2)
+                .unwrap()
+                .packet_number,
+            13
+        );
+        assert!(session.text.as_ref().unwrap().inbox.is_empty());
+        session.poll(Duration::from_secs(30)).unwrap();
+        assert_eq!(
+            DiscoveryEnvelope::parse(&session.transport.sent[2].1)
+                .unwrap()
+                .packet_number,
+            14
+        );
+    }
+
+    #[test]
+    fn text_dispatch_rejects_wrong_scope_source_identity_and_malformed() {
+        let mut session = text_session(&[2], 100);
+        enqueue(&mut session, text_packet(3, 77, true));
+        let (mut ingress, bytes) = text_packet(2, 77, true);
+        ingress.interface_index += 1;
+        enqueue(&mut session, (ingress, bytes.clone()));
+        ingress = packet().0;
+        ingress.destination.set_ip(Ipv4Addr::new(192, 0, 2, 255));
+        enqueue(&mut session, (ingress, bytes));
+        let (ingress, _) = packet();
+        enqueue(
+            &mut session,
+            (ingress, b"1:77:other:host:288:fixture\0".to_vec()),
+        );
+        enqueue(
+            &mut session,
+            (ingress, b"1:77:remote:host:288:fixture".to_vec()),
+        );
+        enqueue(
+            &mut session,
+            (ingress, b"1:78:remote:host:33:77\0".to_vec()),
+        );
+        session.poll(Duration::ZERO).unwrap();
+        assert!(session.text.as_ref().unwrap().inbox.is_empty());
+        assert!(session.transport.text_sent.is_empty());
+        assert_eq!(session.transport.preflights, 0);
+        enqueue(&mut session, text_packet(2, 77, true));
+        session.poll(Duration::ZERO).unwrap();
+        assert_eq!(
+            TextEnvelope::parse(&session.transport.text_sent[0].2)
+                .unwrap()
+                .packet_number,
+            12
+        );
+    }
+
+    #[test]
+    fn text_ack_poll_and_peer_budgets_do_not_allocate_for_dropped_decisions() {
+        let mut session = text_session(&[2, 3, 4], 100);
+        for n in 2..=4 {
+            for number in 1..=5 {
+                enqueue(&mut session, text_packet(n, number, true));
+            }
+        }
+        session.poll(Duration::ZERO).unwrap();
+        assert_eq!(session.text.as_ref().unwrap().inbox.len(), 15);
+        assert_eq!(session.transport.text_sent.len(), MAX_ACKS_PER_POLL);
+        for (i, (_, _, bytes)) in session.transport.text_sent.iter().enumerate() {
+            assert_eq!(
+                TextEnvelope::parse(bytes).unwrap().packet_number,
+                14 + u32::try_from(i).unwrap()
+            );
+        }
+        enqueue(&mut session, text_packet(4, 6, true));
+        session.poll(Duration::ZERO).unwrap();
+        assert_eq!(
+            TextEnvelope::parse(&session.transport.text_sent[8].2)
+                .unwrap()
+                .packet_number,
+            22
+        );
+    }
+
+    #[test]
+    fn full_inbox_and_shared_receive_budget_suppress_ack() {
+        let mut session = text_session(&[2], 100);
+        for number in 1..=65 {
+            enqueue(&mut session, text_packet(2, number, false));
+        }
+        let before = session.transport.attempts;
+        session.poll(Duration::ZERO).unwrap();
+        assert_eq!(session.transport.attempts - before, MAX_RECEIVE_ATTEMPTS);
+        session.poll(Duration::ZERO).unwrap();
+        assert_eq!(session.text.as_ref().unwrap().inbox.len(), 64);
+        enqueue(&mut session, text_packet(2, 66, true));
+        session.poll(Duration::ZERO).unwrap();
+        assert!(session.transport.text_sent.is_empty());
+        assert_eq!(session.transport.preflights, 0);
+        assert_eq!(
+            session
+                .text
+                .as_mut()
+                .unwrap()
+                .inbox
+                .pop()
+                .unwrap()
+                .packet_number,
+            1
+        );
+        enqueue(&mut session, text_packet(2, 66, true));
+        session.poll(Duration::ZERO).unwrap();
+        assert_eq!(
+            TextEnvelope::parse(&session.transport.text_sent[0].2)
+                .unwrap()
+                .packet_number,
+            12
+        );
+        assert_eq!(session.text.as_ref().unwrap().inbox.len(), 64);
+    }
+
+    #[test]
+    fn stale_peer_and_snapshot_change_revoke_queued_text_without_regrant() {
+        let mut session = text_session(&[2], 100);
+        enqueue(&mut session, text_packet(2, 77, true));
+        session.poll(Duration::ZERO).unwrap();
+        enqueue(&mut session, packet());
+        enqueue(&mut session, text_packet(2, 78, true));
+        session.poll(Duration::from_secs(60)).unwrap();
+        assert_eq!(session.text.as_ref().unwrap().policy.authorized_count(), 0);
+        assert!(session.text.as_ref().unwrap().inbox.is_empty());
+        assert_eq!(session.transport.text_sent.len(), 1);
+
+        let mut session = text_session(&[2], 100);
+        enqueue(&mut session, text_packet(2, 77, true));
+        session.poll(Duration::ZERO).unwrap();
+        session.transport.snapshot.clear();
+        session.poll(Duration::from_secs(1)).unwrap();
+        session.transport.snapshot.push(InterfaceAddress {
+            selection: selection(),
+            up: true,
+            broadcast_capable: true,
+        });
+        enqueue(&mut session, text_packet(2, 78, true));
+        session.poll(Duration::from_secs(2)).unwrap();
+        assert!(session.text.as_ref().unwrap().inbox.is_empty());
+        assert_eq!(session.transport.text_sent.len(), 1);
+    }
+
+    #[test]
+    fn text_preflight_send_and_number_exhaustion_are_terminal() {
+        for (last, fail_preflight, fail_text_send) in
+            [(100, true, false), (100, false, true), (11, false, false)]
+        {
+            let mut session = text_session(&[2], last);
+            session.transport.fail_preflight = fail_preflight;
+            session.transport.fail_text_send = fail_text_send;
+            enqueue(&mut session, text_packet(2, 77, true));
+            assert!(session.poll(Duration::ZERO).is_err());
+            assert!(session.transport.revoked);
+            assert!(session.scheduler.is_none());
+            assert!(session.text.as_ref().unwrap().inbox.is_empty());
+            assert_eq!(session.text.as_ref().unwrap().policy.authorized_count(), 0);
+            assert!(session.transport.text_sent.is_empty());
+            assert!(session.stop(Duration::ZERO).unwrap().is_empty());
+            assert_eq!(session.transport.sent.len(), 2);
+        }
     }
 
     #[test]
@@ -422,7 +918,7 @@ mod tests {
         assert!(first.scheduler.is_none());
 
         let mut second = session();
-        second.identity.numbers = DiscoveryNumbers::new(u64::MAX - 1).unwrap();
+        second.identity.numbers = Numbers::Legacy(DiscoveryNumbers::new(u64::MAX - 1).unwrap());
         second.poll(Duration::ZERO).unwrap();
         assert!(second.poll(Duration::from_secs(30)).is_err());
         assert!(second.transport.revoked);
