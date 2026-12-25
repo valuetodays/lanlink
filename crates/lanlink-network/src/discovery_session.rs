@@ -10,9 +10,12 @@ use lanlink_core::ipmsg_text::{TextEncoding, TextEnvelope, TextPayload};
 use lanlink_core::packet_numbers::DiscoveryNumbers;
 #[cfg(test)]
 use lanlink_core::packet_numbers::SharedPacketNumbers;
-use lanlink_core::peer_table::{PeerChange, PeerPolicy, PeerTable};
+use lanlink_core::peer_table::{PeerChange, PeerKey, PeerPolicy, PeerTable};
 use lanlink_core::text_policy::{Admission, TextPolicy};
-use lanlink_core::text_receive::TextInbox;
+use lanlink_core::text_receive::{ReceiveDisposition, TextInbox};
+#[cfg(test)]
+use lanlink_core::text_send::TextDraft;
+use lanlink_core::text_send::{LocalSendResult, MessageId, SendState, SendStatus};
 use std::io;
 use std::net::SocketAddrV4;
 use std::time::Duration;
@@ -25,6 +28,7 @@ use crate::windows_udp::WindowsScopedUdp as NativeUdp;
 /// Maximum native receive attempts per poll, including malformed packets.
 pub const MAX_RECEIVE_ATTEMPTS: usize = 32;
 const MAX_ACKS_PER_POLL: usize = 8;
+const MAX_RETRY_CANDIDATES_PER_POLL: usize = 8;
 
 fn invalid(message: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, message)
@@ -203,6 +207,11 @@ struct TextReceiver {
     selection: InterfaceSelection,
     policy: TextPolicy,
     inbox: TextInbox,
+    epoch: u64,
+    send: SendState,
+    retry_cursor: Option<MessageId>,
+    retry_first: bool,
+    closed_results: Vec<(MessageId, SendStatus)>,
 }
 
 struct Session<T: Transport> {
@@ -241,6 +250,7 @@ impl<T: Transport> Session<T> {
         if let Some(text) = self.text.as_mut() {
             text.policy.close();
             text.inbox.close();
+            text.closed_results.extend(text.send.close());
         }
         self.identity.numbers.close();
     }
@@ -268,10 +278,14 @@ impl<T: Transport> Session<T> {
             .map_err(|_| invalid("text authorization refresh failed"))?;
         for peer in text.policy.take_revoked() {
             text.inbox.revoke_peer(&peer);
+            text.send.invalidate_peer(&peer);
         }
         text.inbox
             .advance(now)
             .map_err(|_| invalid("text receive clock"))?;
+        text.send
+            .advance(now)
+            .map_err(|_| invalid("text send clock"))?;
         Ok(())
     }
 
@@ -302,6 +316,16 @@ impl<T: Transport> Session<T> {
             .inbox
             .receive(now, ingress, Some(&peer), bytes)
             .map_err(|_| invalid("text inbox admission failed"))?;
+        if outcome.disposition == ReceiveDisposition::IncomingAck {
+            text.send.receive_ack(
+                text.epoch,
+                ingress.interface_index,
+                ingress.source,
+                Some(&peer),
+                bytes,
+            );
+            return Ok(());
+        }
         let Some(ack) = outcome.ack else {
             return Ok(());
         };
@@ -324,6 +348,152 @@ impl<T: Transport> Session<T> {
             .send_text(text.selection, ack.destination, &bytes)
     }
 
+    // Reserve an attempt only after the caller has checked native preflight
+    // and charged the same C1 buckets used by ACKs. A transport error is
+    // conservatively indeterminate; poll/submit then closes the session.
+    fn dispatch_attempt(
+        transport: &mut T,
+        text: &mut TextReceiver,
+        id: MessageId,
+        peer: &PeerKey,
+    ) -> io::Result<()> {
+        let token = text
+            .send
+            .begin_attempt(id, Some(peer))
+            .map_err(|_| invalid("invalid send attempt"))?;
+        let record = text
+            .send
+            .record(id)
+            .ok_or_else(|| invalid("missing send record"))?;
+        let result = transport.send_text(text.selection, peer.endpoint, record.datagram());
+        text.send
+            .record_attempt_result(
+                token,
+                if result.is_ok() {
+                    LocalSendResult::Submitted
+                } else {
+                    LocalSendResult::Indeterminate
+                },
+            )
+            .map_err(|_| invalid("invalid send result"))?;
+        result
+    }
+
+    fn retry_ready(&mut self, now: Duration) -> io::Result<()> {
+        let Some(text) = self.text.as_ref() else {
+            return Ok(());
+        };
+        let mut ready = text.send.ready_ids();
+        if let Some(cursor) = text.retry_cursor {
+            let start = ready.partition_point(|id| *id <= cursor);
+            ready.rotate_left(start);
+        }
+        for id in ready.into_iter().take(MAX_RETRY_CANDIDATES_PER_POLL) {
+            self.refresh_text(now, &[])?;
+            let text = self
+                .text
+                .as_mut()
+                .ok_or_else(|| invalid("missing text state"))?;
+            text.retry_cursor = Some(id);
+            let Some(record) = text.send.record(id) else {
+                continue;
+            };
+            let peer = record.peer().clone();
+            if record.status().is_terminal() || !text.policy.has_grant(&peer) {
+                continue;
+            }
+            let table = self
+                .scheduler
+                .as_ref()
+                .ok_or_else(|| invalid("discovery session ended"))?
+                .peers();
+            self.transport
+                .preflight_text(text.selection, peer.endpoint)?;
+            if text
+                .policy
+                .admit_outbound(now, table, &peer)
+                .map_err(|_| invalid("text outbound policy failed"))?
+                == Admission::Allowed
+            {
+                Self::dispatch_attempt(&mut self.transport, text, id, &peer)?;
+            }
+        }
+        Ok(())
+    }
+
+    // Fixture-only caller-driven initial submission. No unbounded pending
+    // draft queue; None means the caller must not assume a message exists.
+    #[cfg(test)]
+    fn submit_text(
+        &mut self,
+        now: Duration,
+        peer: &PeerKey,
+        body: &str,
+        request_ack: bool,
+    ) -> io::Result<Option<MessageId>> {
+        let result = self.submit_text_inner(now, peer, body, request_ack);
+        if result.is_err() {
+            self.abort();
+        }
+        result
+    }
+
+    #[cfg(test)]
+    fn submit_text_inner(
+        &mut self,
+        now: Duration,
+        peer: &PeerKey,
+        body: &str,
+        request_ack: bool,
+    ) -> io::Result<Option<MessageId>> {
+        self.refresh_text(now, &[])?;
+        let Some(text) = self.text.as_mut() else {
+            return Ok(None);
+        };
+        if !text.policy.has_grant(peer) || text.send.check_capacity(peer).is_err() {
+            return Ok(None);
+        }
+        let table = self
+            .scheduler
+            .as_ref()
+            .ok_or_else(|| invalid("discovery session ended"))?
+            .peers();
+        self.transport
+            .preflight_text(text.selection, peer.endpoint)?;
+        if text
+            .policy
+            .admit_outbound(now, table, peer)
+            .map_err(|_| invalid("text outbound policy failed"))?
+            != Admission::Allowed
+        {
+            return Ok(None);
+        }
+        let packet_number = self.identity.numbers.text()?;
+        let sender_name = std::str::from_utf8(&self.identity.name)
+            .map_err(|_| invalid("invalid text identity"))?;
+        let sender_host = std::str::from_utf8(&self.identity.host)
+            .map_err(|_| invalid("invalid text identity"))?;
+        let encoding = if sender_name.is_ascii() && sender_host.is_ascii() && body.is_ascii() {
+            TextEncoding::Ascii
+        } else {
+            TextEncoding::Utf8
+        };
+        let Ok(id) = text.send.enqueue(TextDraft {
+            peer,
+            packet_number,
+            sender_name,
+            sender_host,
+            encoding,
+            body,
+            request_ack,
+        }) else {
+            // The number was already reserved and is never returned.
+            return Ok(None);
+        };
+        Self::dispatch_attempt(&mut self.transport, text, id, peer)?;
+        Ok(Some(id))
+    }
+
     fn poll_inner(&mut self, now: Duration) -> io::Result<Vec<PeerChange>> {
         let tick = self
             .scheduler()?
@@ -334,6 +504,13 @@ impl<T: Transport> Session<T> {
         let mut ack_budget = MAX_ACKS_PER_POLL;
         for action in tick.actions {
             self.send(action)?;
+        }
+        let retry_first = self.text.as_mut().is_some_and(|text| {
+            text.retry_first = !text.retry_first;
+            text.retry_first
+        });
+        if retry_first {
+            self.retry_ready(now)?;
         }
         for _ in 0..MAX_RECEIVE_ATTEMPTS {
             let (ingress, bytes) = match self.transport.receive() {
@@ -362,6 +539,9 @@ impl<T: Transport> Session<T> {
                     self.send(action)?;
                 }
             }
+        }
+        if !retry_first {
+            self.retry_ready(now)?;
         }
         Ok(changes)
     }
@@ -445,7 +625,6 @@ mod tests {
     use super::*;
     use lanlink_core::discovery_policy::DISCOVERY_PORT;
     use lanlink_core::peer_table::ChangeKind;
-    use lanlink_core::peer_table::PeerKey;
     use lanlink_core::text_receive::ReceivePolicy;
     use std::collections::VecDeque;
     use std::net::{Ipv4Addr, SocketAddrV4};
@@ -592,7 +771,9 @@ mod tests {
     // header, and explicitly grants only peers observed in that same scope.
     fn text_session(peers: &[u8], last: u32) -> Session<Fake> {
         let mut session = session();
-        session.identity.numbers = Numbers::Shared(SharedPacketNumbers::new(1, 10, last).unwrap());
+        let numbers = SharedPacketNumbers::new(1, 10, last).unwrap();
+        let epoch = numbers.epoch();
+        session.identity.numbers = Numbers::Shared(numbers);
         session.transport.snapshot = vec![InterfaceAddress {
             selection: selection(),
             up: true,
@@ -617,8 +798,232 @@ mod tests {
             selection: selection(),
             policy,
             inbox: TextInbox::new(ReceivePolicy::default()).unwrap(),
+            epoch,
+            send: SendState::new(epoch).unwrap(),
+            retry_cursor: None,
+            retry_first: false,
+            closed_results: Vec::new(),
         });
         session
+    }
+
+    fn ack_packet(n: u8, header: u32, original: u32) -> Packet {
+        let (mut ingress, _) = packet();
+        ingress.source = key(n).endpoint;
+        let bytes = TextEnvelope {
+            packet_number: header,
+            sender_name: "remote",
+            sender_host: "host",
+            encoding: TextEncoding::Ascii,
+            payload: TextPayload::Ack {
+                original_packet_number: original,
+            },
+        }
+        .encode()
+        .unwrap();
+        (ingress, bytes)
+    }
+
+    fn submitted(session: &mut Session<Fake>, n: u8, now: u64, ack: bool) -> MessageId {
+        session
+            .submit_text(Duration::from_secs(now), &key(n), "fixture", ack)
+            .unwrap()
+            .unwrap()
+    }
+
+    fn send_record(session: &Session<Fake>, id: MessageId) -> &lanlink_core::text_send::SendRecord {
+        session.text.as_ref().unwrap().send.record(id).unwrap()
+    }
+
+    #[test]
+    fn outbound_ack_matches_exact_authorized_peer_and_original_number() {
+        let mut session = text_session(&[2, 3], 100);
+        let id = submitted(&mut session, 2, 0, true);
+        assert_eq!(id.session, 1);
+        assert_eq!(send_record(&session, id).packet_number(), 13);
+        assert_eq!(
+            send_record(&session, id).status(),
+            SendStatus::WaitingForAck
+        );
+        enqueue(&mut session, ack_packet(3, 80, 13));
+        enqueue(&mut session, ack_packet(2, 13, 80));
+        let (mut ingress, bytes) = ack_packet(2, 81, 13);
+        ingress.destination.set_ip(Ipv4Addr::new(192, 0, 2, 255));
+        enqueue(&mut session, (ingress, bytes));
+        session.poll(Duration::ZERO).unwrap();
+        assert_eq!(
+            send_record(&session, id).status(),
+            SendStatus::WaitingForAck
+        );
+        enqueue(&mut session, ack_packet(2, 82, 13));
+        enqueue(&mut session, ack_packet(2, 83, 13));
+        session.poll(Duration::from_secs(1)).unwrap();
+        assert_eq!(send_record(&session, id).status(), SendStatus::AckMatched);
+        assert_eq!(session.transport.text_sent.len(), 1);
+        assert!(session.text.as_ref().unwrap().inbox.is_empty());
+        session.poll(Duration::from_secs(9)).unwrap();
+        assert_eq!(session.transport.text_sent.len(), 1);
+    }
+
+    #[test]
+    fn retries_reuse_bytes_and_numbers_without_catch_up() {
+        let mut session = text_session(&[2], 100);
+        let id = submitted(&mut session, 2, 0, true);
+        let bytes = session.transport.text_sent[0].2.clone();
+        session.poll(Duration::from_secs(1)).unwrap();
+        assert_eq!(send_record(&session, id).attempts(), 1);
+        session.poll(Duration::from_secs(4)).unwrap();
+        assert_eq!(send_record(&session, id).attempts(), 2);
+        session.poll(Duration::from_secs(4)).unwrap();
+        assert_eq!(send_record(&session, id).attempts(), 2);
+        session.poll(Duration::from_secs(6)).unwrap();
+        assert_eq!(send_record(&session, id).attempts(), 3);
+        assert_eq!(session.transport.text_sent.len(), 3);
+        assert!(session.transport.text_sent.iter().all(|row| row.2 == bytes));
+        session.poll(Duration::from_secs(8)).unwrap();
+        assert_eq!(
+            send_record(&session, id).status(),
+            SendStatus::OutcomeUnknown
+        );
+        let next = submitted(&mut session, 2, 8, false);
+        assert_eq!(send_record(&session, next).packet_number(), 13);
+        assert_eq!(
+            send_record(&session, next).status(),
+            SendStatus::SentWithoutAck
+        );
+    }
+
+    #[test]
+    fn initial_sends_and_ack_share_tokens_without_skipped_wire_numbers() {
+        let mut session = text_session(&[2], 100);
+        assert!(
+            session
+                .submit_text(Duration::ZERO, &key(3), "fixture", true)
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(session.transport.preflights, 0);
+        for _ in 0..4 {
+            submitted(&mut session, 2, 0, false);
+        }
+        assert!(
+            session
+                .submit_text(Duration::ZERO, &key(2), "fixture", true)
+                .unwrap()
+                .is_none()
+        );
+        enqueue(&mut session, text_packet(2, 77, true));
+        session.poll(Duration::ZERO).unwrap();
+        assert_eq!(session.transport.text_sent.len(), 4);
+        assert_eq!(session.text.as_ref().unwrap().inbox.len(), 1);
+        let id = submitted(&mut session, 2, 1, false);
+        assert_eq!(send_record(&session, id).packet_number(), 16);
+        assert_eq!(id.sequence, 5);
+    }
+
+    #[test]
+    fn bounded_retry_cursor_rotates_past_first_eight_candidates() {
+        let mut session = text_session(&[2, 3, 4], 100);
+        let mut ids = Vec::new();
+        for n in 2..=4 {
+            for _ in 0..4 {
+                ids.push(submitted(&mut session, n, 0, true));
+            }
+        }
+        let before = session.transport.preflights;
+        session.poll(Duration::from_secs(2)).unwrap();
+        assert_eq!(session.transport.preflights - before, 8);
+        assert!(
+            ids[..8]
+                .iter()
+                .all(|id| send_record(&session, *id).attempts() == 2)
+        );
+        assert!(
+            ids[8..]
+                .iter()
+                .all(|id| send_record(&session, *id).attempts() == 1)
+        );
+        session.poll(Duration::from_secs(2)).unwrap();
+        assert!(
+            ids.iter()
+                .all(|id| send_record(&session, *id).attempts() == 2)
+        );
+        assert_eq!(session.transport.text_sent.len(), 24);
+    }
+
+    #[test]
+    fn limited_retry_does_not_reserve_attempt_and_deadline_wins_over_late_ack() {
+        let mut session = text_session(&[2], 100);
+        let id = submitted(&mut session, 2, 0, true);
+        for _ in 0..4 {
+            submitted(&mut session, 2, 2, false);
+        }
+        session.poll(Duration::from_secs(2)).unwrap();
+        assert_eq!(send_record(&session, id).attempts(), 1);
+        session.poll(Duration::from_secs(3)).unwrap();
+        assert_eq!(send_record(&session, id).attempts(), 2);
+        enqueue(&mut session, ack_packet(2, 80, 12));
+        session.poll(Duration::from_secs(10)).unwrap();
+        assert_eq!(
+            send_record(&session, id).status(),
+            SendStatus::OutcomeUnknown
+        );
+        assert_eq!(send_record(&session, id).attempts(), 2);
+    }
+
+    #[test]
+    fn retry_and_ack_alternate_priority_under_shared_peer_budget() {
+        let mut session = text_session(&[2], 100);
+        let id = submitted(&mut session, 2, 0, true);
+        for number in 1..=4 {
+            enqueue(&mut session, text_packet(2, number, true));
+        }
+        session.poll(Duration::from_secs(2)).unwrap();
+        assert_eq!(send_record(&session, id).attempts(), 2);
+        assert_eq!(session.transport.text_sent.len(), 5);
+        assert_eq!(
+            session.transport.text_sent[0].2,
+            session.transport.text_sent[1].2
+        );
+        for number in 5..=8 {
+            enqueue(&mut session, text_packet(2, number, true));
+        }
+        session.poll(Duration::from_secs(4)).unwrap();
+        assert_eq!(send_record(&session, id).attempts(), 2);
+        assert_eq!(session.transport.text_sent.len(), 9);
+        session.poll(Duration::from_secs(5)).unwrap();
+        assert_eq!(send_record(&session, id).attempts(), 3);
+    }
+
+    #[test]
+    fn revocation_and_indeterminate_io_preserve_terminal_results() {
+        let mut session = text_session(&[2], 100);
+        let id = submitted(&mut session, 2, 0, true);
+        session.transport.snapshot.clear();
+        session.poll(Duration::from_secs(2)).unwrap();
+        assert_eq!(
+            send_record(&session, id).status(),
+            SendStatus::OutcomeUnknown
+        );
+        assert_eq!(session.transport.text_sent.len(), 1);
+        session.abort();
+        assert_eq!(
+            session.text.as_ref().unwrap().closed_results,
+            vec![(id, SendStatus::OutcomeUnknown)]
+        );
+        session.abort();
+        assert_eq!(session.text.as_ref().unwrap().closed_results.len(), 1);
+
+        let mut session = text_session(&[2], 100);
+        let id = submitted(&mut session, 2, 0, true);
+        session.transport.fail_text_send = true;
+        assert!(session.poll(Duration::from_secs(2)).is_err());
+        assert!(session.transport.revoked);
+        assert_eq!(
+            session.text.as_ref().unwrap().closed_results,
+            vec![(id, SendStatus::OutcomeUnknown)]
+        );
+        assert_eq!(session.transport.text_sent.len(), 1);
     }
 
     #[test]
