@@ -567,7 +567,9 @@ impl DevicesPanel {
                         )
                         .inner;
                     if response.clicked()
-                        && self.clicks.click(&row.key, response.double_clicked(), now, delay)
+                        && self
+                            .clicks
+                            .click(&row.key, response.double_clicked(), now, delay)
                     {
                         apply_row_action(
                             RowAction::Conversation,
