@@ -410,3 +410,16 @@ python tools/p02-04/verify-windows-isolation.py --private-lab --controller "$tes
 ```
 
 两次 mode 必须均 exit=0、D2c excluded-link baseline、exact 1/1、专用 Rust marker、selected peer wire assertions / excluded link quiet；只回传脱敏 marker/START/END 耗时。运行版本、hypervisor/guest OS、授权与拓扑由操作者另行归档。不用普通办公网络替代，不标记 D2 或 Windows LAN 完全 verified。D2c fixture 自动化门禁通过后仍保留正例 blocked；可按 §25 明确记录阻塞进入 E 的独立受控开发，实机及 Windows 完整正例不取消。P02 固定 #249 与全部实机遗留不变。
+
+
+## 28. P03.03D2c 实证与 E1 持久编号会话适配（2026-12-26）
+
+[PR #125](https://github.com/valuetodays/lanlink/pull/125) 精确 head `d6091dc34f6978cee2e8de1a960f0ae7c8cae9ed` 的 [PR 产品 #365](https://github.com/valuetodays/lanlink/actions/runs/51815458679) / [Desktop #79](https://github.com/valuetodays/lanlink/actions/runs/51815458694) 四 jobs success。独立 main `96d962144a81445826e3a530c0a04e56eef2950b` 的 [Main 产品 #366](https://github.com/valuetodays/lanlink/actions/runs/51815951817) / [Desktop #80](https://github.com/valuetodays/lanlink/actions/runs/51815951840) 四 jobs success。实际双平台 Core 各143/143、Desktop 各46/46、Python fixture 各6/6；Windows Network 43 passed / 0 failed / 2 ignored，两个独立 opt-in refusal 门禁均 PASS、正例 BLOCKED；Ubuntu Network 37 passed / 0 failed / 2 ignored，D2a/D2b exact 均各1/1、0 failed/ignored（PR 2.64s/8.34s，Main 2.63s/8.34s）。Windows private guest 正例仍未执行，D2 不标记完全 verified。允许 E 独立推进，不降低最终验收要求。
+
+### E 分批边界
+
+- E1：将已锁定并完成范围预留的 PersistentPacketNumbers 作为 DiscoverySession 可选的独占编号来源，复用原生 bind 边界及现有发现/文本/ACK/重试路径。正常停止或错误永久关闭编号而不提前释放日志锁；失败绝不回退 legacy 或重新 provision。原有 bind/默认启动不变；持久 bind 仍仅发现，不创建文本授权；文本测试仅合成 Transport。当前批次不变更生产 Daemon、CLI、IPC 或 GUI 入口。
+- E2：显式 foreground opt-in 配置与同一 Instance owner 生命周期；先验证文本身份、隔离拓扑及精确授权约束，再绑定网络，默认无文本。已使用 legacy 时间种子的身份不能直接切换到从1开始的持久号段；必须使用明确的新未使用身份命名空间或另行论证迁移，不声称不同身份或历史之间全局不重复。不得仅以文件缺失推定新命名空间。文本接入前核查 epoch/授权与身份一致性。
+- E3：有限状态消费、撤销和终止清理、实际 binary 正负例与 P02 回归；使用授权隔离环境，Windows 私有正例仍按 D2c 阻塞条件，不以拒绝测试替代。形成 P03.04 IPC/GUI/CLI 的接口交接，不在 E 扩张正式文本 IPC 或启用默认文本。
+
+E1 验证计划（待实际 PR/Main CI）：Core 新增 close 幂等、锁持有及恢复跳号；Network 复用 fake 会话验证真实临时 journal 的 ENTRY/ANSENTRY/SENDMSG/ACK/EXIT 序列连续、重试 wire bytes 不变、epoch 关联、stop 后拒绝分配、owner 存续时拒绝 reopen，drop 后跳过保留范围；关闭来源后初始 poll 失败并 revoke、无报文；持久 bind 无选择或身份不合法时在 native bind 前拒绝并烧号段。Daemon 使用真实独占 Instance/本机验证日志检查无效 bind 的失败不释放 Instance，再恢复不复用号段。无实际产品网络或物理 LAN 变更。所有既有 Windows/Ubuntu 产品、Desktop、Linux D2a/D2b、Windows D2c refusal 保持；未执行本地 cargo，以实际 CI 为准。P02 固定 #249 与实机遗留不变。

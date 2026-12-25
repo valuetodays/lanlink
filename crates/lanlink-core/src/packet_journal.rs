@@ -315,10 +315,16 @@ impl PersistentPacketNumbers {
         }
         let result = self.allocate_inner();
         if result.is_err() {
-            self.failed = true;
-            self.numbers.close();
+            self.close();
         }
         result
+    }
+
+    /// Permanently stop issuing numbers without releasing the journal lock.
+    /// The reserved range is never returned; only dropping the owner unlocks it.
+    pub fn close(&mut self) {
+        self.failed = true;
+        self.numbers.close();
     }
 
     fn allocate_inner(&mut self) -> io::Result<u32> {
@@ -390,6 +396,23 @@ mod tests {
         PersistentPacketNumbers::inspect_verified(&path, no_extra_verification).unwrap();
         assert!(PersistentPacketNumbers::open_verified(&path, reject).is_err());
         assert_eq!(fs::read(&path).unwrap(), initial);
+    }
+
+    #[test]
+    fn close_is_sticky_and_retains_lock_until_drop() {
+        let fixture = Fixture::new();
+        let path = fixture.path();
+        PersistentPacketNumbers::provision(&path).unwrap();
+        let mut owner = PersistentPacketNumbers::open(&path).unwrap();
+        assert_eq!(owner.allocate().unwrap(), 1);
+        owner.close();
+        owner.close();
+        assert!(owner.allocate().is_err());
+        assert!(PersistentPacketNumbers::open(&path).is_err());
+        drop(owner);
+        let mut reopened = PersistentPacketNumbers::open(&path).unwrap();
+        assert_eq!(reopened.epoch(), 2);
+        assert_eq!(reopened.allocate().unwrap(), RESERVATION_SIZE + 1);
     }
 
     #[test]
