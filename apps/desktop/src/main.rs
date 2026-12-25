@@ -21,6 +21,7 @@ struct Desktop {
     panel: StatusPanel,
     devices: LiveDevices,
     status_dialog: dialogs::StatusDialog,
+    exit_dialog: dialogs::ExitDialog,
     smoke: Option<Arc<AtomicBool>>,
     frames: u32,
 }
@@ -29,7 +30,15 @@ impl eframe::App for Desktop {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.panel.poll();
         self.devices.poll();
+        self.exit_dialog.intercept_close(ctx);
+        if self.exit_dialog.pending() {
+            self.status_dialog.dismiss();
+            egui::Popup::close_all(ctx);
+        }
         egui::CentralPanel::default().show(ctx, |ui| {
+            if self.exit_dialog.pending() {
+                ui.disable();
+            }
             ui.heading("LanLink");
             ui.separator();
             ui.label(self.panel.reading.status.label());
@@ -49,7 +58,11 @@ impl eframe::App for Desktop {
             ui.label("Messaging is not available in this build.");
             self.devices.draw(ui);
         });
-        self.status_dialog.draw(ctx, self.panel.reading);
+        if self.exit_dialog.pending() {
+            self.exit_dialog.draw(ctx);
+        } else {
+            self.status_dialog.draw(ctx, self.panel.reading);
+        }
         // Poll the bounded mailbox while the window is idle; no IPC here.
         ctx.request_repaint_after(Duration::from_millis(100));
         if self.panel.busy() {
@@ -64,7 +77,7 @@ impl eframe::App for Desktop {
                 && self.devices.ready_disabled()
             {
                 done.store(true, Ordering::Relaxed);
-                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                self.exit_dialog.approve_smoke_exit(ctx);
             } else {
                 ctx.request_repaint_after(Duration::from_millis(50));
             }
@@ -90,6 +103,7 @@ fn native(smoke: bool) -> Result<(), String> {
                 panel,
                 devices,
                 status_dialog: dialogs::StatusDialog::default(),
+                exit_dialog: dialogs::ExitDialog::default(),
                 smoke: app_done,
                 frames: 0,
             }))

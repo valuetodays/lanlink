@@ -181,3 +181,11 @@ A–F 是本文件的局部 backlog ID，非 docs/01 的 F01–F03 产品 ID。P
 02A（D01/D02 最小状态弹框）：主界面 Status details 按钮由用户主动触发单个 egui Modal。复用真实 StatusPanel.Reading，不发起额外 IPC/网络查询；按实际 Status 与日志失败分类 Information（未检查、检查中、最近查询成功）、Warning（Daemon 未运行或日志不可用）、Error（权限、超时、协议等错误），日志异常不覆盖真实状态或降低错误级别。内容为固定文本和下一步操作提示，不显示秘密、路径、设备/消息正文。不自动启动或停止 Daemon，不修改权限，不自动在后台失败/重连时弹出。弹框随最新读取结果更新，OK/Escape/点击背景关闭，既有状态查询与订阅继续后台轮询。无新依赖、日志或持久化，确认/退出、Toast 留后续独立批次。
 
 新增3项 Desktop 测试：状态分级、日志失败叠加不掩盖错误、headless modal 显示及 Esc 关闭/后台失败不重开。预计累计38项。当前新增代码未执行，待精确 head 双平台 CI；CI headless 不等于实际桌面验证。保留固定 #249 与 P02 实机延期范围。
+
+### 02A 实际验收及 02B（2026-12-25）
+
+[PR #100](https://github.com/valuetodays/lanlink/pull/100) 精确 head `e8920f91dd7bada8305b4308914704681e9540ec`，[Desktop #26](https://github.com/valuetodays/lanlink/actions/runs/51732381297)、[产品 #299](https://github.com/valuetodays/lanlink/actions/runs/51732381312) 双平台 success，各38/38；实际进程 Windows 9.734s、Ubuntu 12.679s exit=0。squash main `5223fd60c425b81dad8fe38add8cebda34413802`，[Main Desktop #27](https://github.com/valuetodays/lanlink/actions/runs/51733073034)、[Main 产品 #300](https://github.com/valuetodays/lanlink/actions/runs/51733073030) 双平台 success、各38/38，真实进程 Windows 9.781s、Ubuntu 11.765s exit=0；Linux native smoke 通过。实际弹框、系统剪贴板和 LAN 仍待实机。
+
+02B（D03/D09 退出确认）：拦截正常 Desktop 根 viewport close_requested，在未确认时发 CancelClose，单一 Modal 显示退出 Desktop 不会停止本机 Daemon。状态 Idle / Pending / Approved，重复关闭请求合并；Cancel / Escape / 点击背景均取消，只有明确 Exit Desktop 确认才将状态置 Approved 并发送一次 Close。退出确认优先于状态对话框与设备 popup，不修改 IPC、权限、网络、配置、日志和 Daemon 生命周期。保留原后台轮询；显式 --window-smoke 无人工参与，沿同一状态机自动确认，仅用于本机 CI 原生窗口和独立 Daemon 回归（不声称验证真实人工 X/Alt+F4）。下一步 02C Toast 独立实现。
+
+新增3项 Desktop 单测：合成根 viewport Close 请求拦截/合并与取消再请求，只有 Pending 明确确认后发 Close 且只发一次，headless Modal Escape 取消不退出。预计累计41项；待双平台 fmt/Clippy/test/Release 及实际本机 IPC 和 Linux native smoke。未验证物理桌面、系统强制结束等场景；固定 #249 与实机延期边界不变。

@@ -81,6 +81,10 @@ impl StatusDialog {
         self.open = true;
     }
 
+    pub fn dismiss(&mut self) {
+        self.open = false;
+    }
+
     pub fn draw(&mut self, ctx: &egui::Context, reading: Reading) {
         if !self.open {
             return;
@@ -102,6 +106,93 @@ impl StatusDialog {
         if result.inner || result.should_close() {
             self.open = false;
         }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+enum ExitState {
+    #[default]
+    Idle,
+    Pending,
+    Approved,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ExitChoice {
+    Cancel,
+    Confirm,
+}
+
+/// Only the Desktop viewport may close. Never request Daemon shutdown here.
+#[derive(Default)]
+pub struct ExitDialog {
+    state: ExitState,
+}
+
+impl ExitDialog {
+    pub fn pending(&self) -> bool {
+        self.state == ExitState::Pending
+    }
+
+    fn request(&mut self) {
+        if self.state == ExitState::Idle {
+            self.state = ExitState::Pending;
+        }
+    }
+
+    pub fn intercept_close(&mut self, ctx: &egui::Context) {
+        if ctx.input(|input| input.viewport().close_requested())
+            && self.state != ExitState::Approved
+        {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.request();
+        }
+    }
+
+    fn resolve(&mut self, ctx: &egui::Context, choice: ExitChoice) {
+        if !self.pending() {
+            return;
+        }
+        match choice {
+            ExitChoice::Cancel => self.state = ExitState::Idle,
+            ExitChoice::Confirm => {
+                self.state = ExitState::Approved;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+        }
+    }
+
+    pub fn draw(&mut self, ctx: &egui::Context) {
+        if !self.pending() {
+            return;
+        }
+        let result = egui::Modal::new(egui::Id::new("exit_desktop")).show(ctx, |ui| {
+            ui.heading("Exit LanLink Desktop?");
+            ui.label("Closing Desktop does not stop the local Daemon.");
+            ui.horizontal(|ui| {
+                let cancel = ui.button("Cancel").clicked();
+                let confirm = ui.button("Exit Desktop").clicked();
+                if cancel {
+                    Some(ExitChoice::Cancel)
+                } else if confirm {
+                    Some(ExitChoice::Confirm)
+                } else {
+                    None
+                }
+            })
+            .inner
+        });
+        if let Some(choice) = result.inner {
+            self.resolve(ctx, choice);
+        } else if result.should_close() {
+            self.resolve(ctx, ExitChoice::Cancel);
+        }
+    }
+
+    // Explicit native smoke mode has no human operator.
+    pub fn approve_smoke_exit(&mut self, ctx: &egui::Context) {
+        self.request();
+        self.resolve(ctx, ExitChoice::Confirm);
     }
 }
 
@@ -186,5 +277,100 @@ mod tests {
             dialog.draw(ctx, failed);
         });
         assert!(!dialog.open);
+    }
+
+    fn close_input() -> egui::RawInput {
+        let mut input = egui::RawInput::default();
+        input
+            .viewports
+            .get_mut(&egui::ViewportId::ROOT)
+            .unwrap()
+            .events
+            .push(egui::ViewportEvent::Close);
+        input
+    }
+
+    fn has_close(output: &egui::FullOutput) -> bool {
+        output.viewport_output[&egui::ViewportId::ROOT]
+            .commands
+            .iter()
+            .any(|command| matches!(command, egui::ViewportCommand::Close))
+    }
+
+    fn has_cancel_close(output: &egui::FullOutput) -> bool {
+        output.viewport_output[&egui::ViewportId::ROOT]
+            .commands
+            .iter()
+            .any(|command| matches!(command, egui::ViewportCommand::CancelClose))
+    }
+
+    #[test]
+    fn native_close_requests_are_intercepted_and_coalesced() {
+        let ctx = egui::Context::default();
+        let mut exit = ExitDialog::default();
+        for _ in 0..2 {
+            let output = ctx.run(close_input(), |ctx| exit.intercept_close(ctx));
+            assert!(has_cancel_close(&output));
+            assert!(!has_close(&output));
+            assert!(exit.pending());
+        }
+        let output = ctx.run(egui::RawInput::default(), |ctx| {
+            exit.resolve(ctx, ExitChoice::Cancel);
+        });
+        assert!(!has_close(&output));
+        assert_eq!(exit.state, ExitState::Idle);
+        let output = ctx.run(close_input(), |ctx| exit.intercept_close(ctx));
+        assert!(has_cancel_close(&output));
+        assert!(exit.pending());
+    }
+
+    #[test]
+    fn confirmation_is_required_and_emits_close_only_once() {
+        let ctx = egui::Context::default();
+        let mut exit = ExitDialog::default();
+        let ignored = ctx.run(egui::RawInput::default(), |ctx| {
+            exit.resolve(ctx, ExitChoice::Confirm);
+        });
+        assert!(!has_close(&ignored));
+        exit.request();
+        let approved = ctx.run(egui::RawInput::default(), |ctx| {
+            exit.resolve(ctx, ExitChoice::Confirm);
+        });
+        assert!(has_close(&approved));
+        assert_eq!(exit.state, ExitState::Approved);
+        let output = ctx.run(close_input(), |ctx| {
+            exit.intercept_close(ctx);
+            exit.resolve(ctx, ExitChoice::Confirm);
+        });
+        assert!(!has_cancel_close(&output));
+        assert!(!has_close(&output));
+    }
+
+    #[test]
+    fn escape_cancels_exit_modal_without_approving_close() {
+        let ctx = egui::Context::default();
+        let mut exit = ExitDialog::default();
+        let output = ctx.run(close_input(), |ctx| {
+            exit.intercept_close(ctx);
+            exit.draw(ctx);
+        });
+        assert!(has_cancel_close(&output));
+        assert!(!output.shapes.is_empty());
+        assert!(exit.pending());
+        let output = ctx.run(
+            egui::RawInput {
+                events: vec![egui::Event::Key {
+                    key: egui::Key::Escape,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+                ..Default::default()
+            },
+            |ctx| exit.draw(ctx),
+        );
+        assert_eq!(exit.state, ExitState::Idle);
+        assert!(!has_close(&output));
     }
 }
