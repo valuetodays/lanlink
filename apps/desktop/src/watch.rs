@@ -66,7 +66,12 @@ impl Update {
 
 fn transition(shared: &Mutex<Update>, link: Link) {
     // No file operations or IPC while holding the mailbox lock.
-    if shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner).link == link {
+    if shared
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .link
+        == link
+    {
         return;
     }
     let log_failed = LogConfig::from_env()
@@ -153,7 +158,10 @@ impl Watch {
                 log_failed: false,
             };
         }
-        self.shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take()
+        self.shared
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
     }
 }
 
