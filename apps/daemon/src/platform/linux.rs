@@ -449,7 +449,10 @@ mod tests {
             Instance::acquire(&name).err().unwrap().kind(),
             io::ErrorKind::AddrInUse
         );
-        assert!(same_inode(&metadata, &fs::symlink_metadata(&staging).unwrap()));
+        assert!(same_inode(
+            &metadata,
+            &fs::symlink_metadata(&staging).unwrap()
+        ));
         drop(live);
         let recovered = Instance::acquire(&name).unwrap();
         assert!(!staging.exists());
