@@ -1,0 +1,91 @@
+name: EXP-15 egui prototype
+
+on:
+  pull_request:
+    paths:
+      - 'experiments/15-desktop/egui-prototype/**'
+      - 'experiments/15-desktop/scenario.json'
+      - 'experiments/15-desktop/verify_prototype.py'
+      - '.github/workflows/desktop-prototype.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'experiments/15-desktop/egui-prototype/**'
+      - 'experiments/15-desktop/scenario.json'
+      - 'experiments/15-desktop/verify_prototype.py'
+      - '.github/workflows/desktop-prototype.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  candidate:
+    name: EXP-15 egui (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-22.04, windows-2022]
+    env:
+      MANIFEST: experiments/15-desktop/egui-prototype/Cargo.toml
+      CANDIDATE_DIR: experiments/15-desktop/egui-prototype
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Install pinned Rust toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy
+          rustc -Vv
+          cargo -V
+      - name: Require committed candidate lock (draft bootstrap only)
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ ! -f "$CANDIDATE_DIR/Cargo.lock" ]]; then
+            if [[ "$RUNNER_OS" == Linux && "$GITHUB_EVENT_NAME" == pull_request ]]; then
+              cargo generate-lockfile --manifest-path "$MANIFEST"
+              echo '[LOCK_BEGIN]'
+              cat "$CANDIDATE_DIR/Cargo.lock"
+              echo '[LOCK_END]'
+              cargo fmt --manifest-path "$MANIFEST"
+              echo '[FORMATTED_BEGIN]'
+              cat "$CANDIDATE_DIR/src/main.rs"
+              echo '[FORMATTED_END]'
+            fi
+            echo 'Candidate lock must be committed; bootstrap intentionally fails.'
+            exit 1
+          fi
+      - name: Linux GUI build and virtual display dependencies
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libgl1-mesa-dev libgl1-mesa-dri libx11-dev libxkbcommon-dev libwayland-dev xvfb xauth
+      - name: Candidate locked formatting, clippy and tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo fmt --manifest-path "$MANIFEST" -- --check
+          cargo clippy --manifest-path "$MANIFEST" --all-targets --locked -- -D warnings
+          cargo test --manifest-path "$MANIFEST" --locked
+      - name: Candidate locked Release and headless UI trace
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build --manifest-path "$MANIFEST" --release --locked
+          binary="$CANDIDATE_DIR/target/release/lanlink-egui-prototype"
+          if [[ "$RUNNER_OS" == Windows ]]; then binary="$binary.exe"; fi
+          python experiments/15-desktop/verify_prototype.py "$binary" --candidate egui --mode headless
+      - name: Native window smoke on Linux virtual display
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          export LIBGL_ALWAYS_SOFTWARE=1
+          timeout 30s xvfb-run -a "$CANDIDATE_DIR/target/release/lanlink-egui-prototype" --window-smoke
