@@ -1,4 +1,5 @@
 //! Windows x64 named pipe transport shared by client and daemon.
+pub mod packet_state;
 use crate::{Method, exchange, protocol_error};
 use lanlink_core::ipc::{self, CONNECT_BUDGET, ErrorCode, FRAME_BUDGET, State};
 use std::cell::UnsafeCell;
