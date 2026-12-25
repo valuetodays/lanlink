@@ -305,3 +305,22 @@ C2b 实施（待本 PR/Main 精确证据）：
 - 原始接收接口保留；已解析为有效文本/ACK 时仅接受所选本地单播 UDP/2425，其他目的丢弃。缺失/截断/超限 metadata/data 保持原拒绝，malformed 字节不作为文本交付，未来 D1 仍必须执行 C1 精确 peer 授权、限流及 Core 状态机。单播原生路径不等于认证或可靠投递。
 - Windows 新增四项测试及共享 scope 测试启用：真实 Winsock loopback 双向文本/ACK（两个私有 ephemeral 测试 socket，复用正式 send_packet/receive_packet，真实 source/destination/interface metadata）和超限拒绝；专用入口错误模式、接口、未授权与撤销零发送；纯 ingress 目的过滤；纯路由谓词拒绝 loopback/gateway/错误 LUID/源/前缀/寿命。loopback 不用生产授权替身，不证明 WindowsScopedUdp 的正向真实 LAN preflight/发送，也不运行宿主实际网卡通信。原 Linux 双 veth 与 P02 产品/desktop 门禁保留。Windows 私有多网卡网络正向/隔离、普通账户、真实断链仍待后续授权目标环境，禁止以 CI loopback 替代。未在本地执行 cargo，实际以 GitHub CI 为准。
 - 不提前 D1/D2/Daemon/IPC/GUI/CLI。P02 固定 #249 与全部家庭实机遗留保持不变。
+
+
+## 22. P03.03C2b 实证与 P03.03D1 分批：D1a 接收队列原子准入（2026-12-25）
+
+[PR #119](https://github.com/valuetodays/lanlink/pull/119) 初次产品 #346 因 11 处 rustfmt 排版失败，按实际差异修正；最终 head `87b209aa7ff5540239e5024b4ac3c82c420a3887`，[PR 产品 #347](https://github.com/valuetodays/lanlink/actions/runs/51798626149) / [Desktop #61](https://github.com/valuetodays/lanlink/actions/runs/51798626089) 四 jobs success。独立 main `e9f718b26b5c640305e909f426e2e6390d1a2345` 的 [Main 产品 #348](https://github.com/valuetodays/lanlink/actions/runs/51799136342) / [Desktop #62](https://github.com/valuetodays/lanlink/actions/runs/51799136353) 四 jobs success；实际 Main 日志 Windows/Ubuntu 各 Core 137/137、Desktop 46/46，Windows Network 29/29（新增/启用文本专项 5/5），以上零失败/忽略。Ubuntu 实际双 veth 回归 9.506s exit=0。Windows 正向实际 LAN route/多 NIC 不由本机 loopback 证明。
+
+为避免将接收缓存、ACK 与发送状态机一次性大改，D1 细化为三次独立可回归 PR：
+
+| 子任务 | 实施范围 | 验收 |
+| --- | --- | --- |
+| D1a | Core 有界 FIFO、接收去重和 ACK 决策原子准入 | 满队列新包及重复包均不 ACK、不提交；具备容量后新重试可接纳；已消费去重等边界、撤销/关闭 |
+| D1b | 同一 DiscoverySession、共享报文号/epoch、C1 policy 与 D1a inbox 绑定；fake Transport 发现/文本分流、ACK 决策原生预检/节流、撤销 | 保持默认纯发现和 32 次收包预算；精准 allowlist、无额外 socket、ACK 只在准入后发出，混合编号、错源及失效封闭 |
+| D1c | 同一 owner 接入 SendState、发送准入、错/迟到 ACK、超时重试及公平调度 | 初次发送与重试共享限流，无权/限流不分配号/attempt，重试原字节，有限每 poll 预算及无赶工重试，完整 fake Transport 状态断言 |
+
+D1a 本次边界：
+- 在 `text_receive.rs` 新增 `TextInbox`，候选固定 64 条 FIFO，继续受严格 codec 单包 8192-byte 限制；原 ReceiveState 纯分类 API 仍保持，TextInbox 通过相同私有接收过程在一次同步 owner 借用中先校验身份、完整 envelope、时钟/缓存及队列容量，提交 dedup 和入队后才返回 ACK 决策。满队列按 §13.3 保守拒绝所有文本（包括重复，不消耗 ACK 次数），独立 ACK 入站分类不中断；满去重缓存不挤掉未过期记录。FIFO 消费不删除仍有效的去重记录。
+- 过期按原 first_seen TTL 清理；若尚未消费的 FIFO 项已超过 TTL，同键重传不能再次入队或获得新的 ACK 决策，内容/标志冲突拒绝。FIFO 不因 TTL 静默丢弃已接纳消息，消费且过期后仍仅是有界去重，不承诺永久抗重放。精确 peer revoke 丢弃该 peer 的未消费项与 dedup，close 永久封闭并清空；取得的 ACK 决策须由未来 owner 在撤销/关闭时丢弃。授权由 C1 为实际 ingress/bytes 独立给出，本模块不自证授权且不发送任何包。无 IPC、GUI、持久文本或外部依赖。
+- 新增 6 项确定性测试：64 满队列/重试/ACK 分类/FIFO、消费后重复及 ACK 上限、缓存容量、未消费跨 TTL、精确撤销/永久关闭、错误身份/接口/畸形/时钟回退。保留 P03.02A 原 13 项测试及全部 P02 和适用 Desktop 门禁；预计 Core 143、Desktop 46，以 CI 实际为准，未运行本地 cargo。
+- D1a 不改 DiscoverySession，不启用真实/模拟网络路径；完成精确 PR/Main CI 后才进入 D1b，D1c 后才 D2；不将已接纳或 ACK 决策称为实际可靠投递。P02 固定 #249、家庭实机及全部遗留不变。
