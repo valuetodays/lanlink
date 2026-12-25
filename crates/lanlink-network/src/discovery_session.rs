@@ -13,9 +13,9 @@ use lanlink_core::packet_numbers::SharedPacketNumbers;
 use lanlink_core::peer_table::{PeerChange, PeerKey, PeerPolicy, PeerTable};
 use lanlink_core::text_policy::{Admission, TextPolicy};
 use lanlink_core::text_receive::{ReceiveDisposition, TextInbox};
-use lanlink_core::text_send::{LocalSendResult, MessageId, SendState, SendStatus};
 #[cfg(test)]
 use lanlink_core::text_send::TextDraft;
+use lanlink_core::text_send::{LocalSendResult, MessageId, SendState, SendStatus};
 use std::io;
 use std::net::SocketAddrV4;
 use std::time::Duration;
@@ -361,7 +361,10 @@ impl<T: Transport> Session<T> {
             .send
             .begin_attempt(id, Some(peer))
             .map_err(|_| invalid("invalid send attempt"))?;
-        let record = text.send.record(id).ok_or_else(|| invalid("missing send record"))?;
+        let record = text
+            .send
+            .record(id)
+            .ok_or_else(|| invalid("missing send record"))?;
         let result = transport.send_text(text.selection, peer.endpoint, record.datagram());
         text.send
             .record_attempt_result(
@@ -387,7 +390,10 @@ impl<T: Transport> Session<T> {
         }
         for id in ready.into_iter().take(MAX_RETRY_CANDIDATES_PER_POLL) {
             self.refresh_text(now, &[])?;
-            let text = self.text.as_mut().ok_or_else(|| invalid("missing text state"))?;
+            let text = self
+                .text
+                .as_mut()
+                .ok_or_else(|| invalid("missing text state"))?;
             text.retry_cursor = Some(id);
             let Some(record) = text.send.record(id) else {
                 continue;
@@ -396,11 +402,19 @@ impl<T: Transport> Session<T> {
             if record.status().is_terminal() || !text.policy.has_grant(&peer) {
                 continue;
             }
-            let table = self.scheduler.as_ref()
-                .ok_or_else(|| invalid("discovery session ended"))?.peers();
-            self.transport.preflight_text(text.selection, peer.endpoint)?;
-            if text.policy.admit_outbound(now, table, &peer)
-                .map_err(|_| invalid("text outbound policy failed"))? == Admission::Allowed {
+            let table = self
+                .scheduler
+                .as_ref()
+                .ok_or_else(|| invalid("discovery session ended"))?
+                .peers();
+            self.transport
+                .preflight_text(text.selection, peer.endpoint)?;
+            if text
+                .policy
+                .admit_outbound(now, table, &peer)
+                .map_err(|_| invalid("text outbound policy failed"))?
+                == Admission::Allowed
+            {
                 Self::dispatch_attempt(&mut self.transport, text, id, &peer)?;
             }
         }
@@ -439,11 +453,19 @@ impl<T: Transport> Session<T> {
         if !text.policy.has_grant(peer) || text.send.check_capacity(peer).is_err() {
             return Ok(None);
         }
-        let table = self.scheduler.as_ref()
-            .ok_or_else(|| invalid("discovery session ended"))?.peers();
-        self.transport.preflight_text(text.selection, peer.endpoint)?;
-        if text.policy.admit_outbound(now, table, peer)
-            .map_err(|_| invalid("text outbound policy failed"))? != Admission::Allowed {
+        let table = self
+            .scheduler
+            .as_ref()
+            .ok_or_else(|| invalid("discovery session ended"))?
+            .peers();
+        self.transport
+            .preflight_text(text.selection, peer.endpoint)?;
+        if text
+            .policy
+            .admit_outbound(now, table, peer)
+            .map_err(|_| invalid("text outbound policy failed"))?
+            != Admission::Allowed
+        {
             return Ok(None);
         }
         let packet_number = self.identity.numbers.text()?;
@@ -819,14 +841,20 @@ mod tests {
         let id = submitted(&mut session, 2, 0, true);
         assert_eq!(id.session, 1);
         assert_eq!(send_record(&session, id).packet_number(), 13);
-        assert_eq!(send_record(&session, id).status(), SendStatus::WaitingForAck);
+        assert_eq!(
+            send_record(&session, id).status(),
+            SendStatus::WaitingForAck
+        );
         enqueue(&mut session, ack_packet(3, 80, 13));
         enqueue(&mut session, ack_packet(2, 13, 80));
         let (mut ingress, bytes) = ack_packet(2, 81, 13);
         ingress.destination.set_ip(Ipv4Addr::new(192, 0, 2, 255));
         enqueue(&mut session, (ingress, bytes));
         session.poll(Duration::ZERO).unwrap();
-        assert_eq!(send_record(&session, id).status(), SendStatus::WaitingForAck);
+        assert_eq!(
+            send_record(&session, id).status(),
+            SendStatus::WaitingForAck
+        );
         enqueue(&mut session, ack_packet(2, 82, 13));
         enqueue(&mut session, ack_packet(2, 83, 13));
         session.poll(Duration::from_secs(1)).unwrap();
@@ -853,21 +881,37 @@ mod tests {
         assert_eq!(session.transport.text_sent.len(), 3);
         assert!(session.transport.text_sent.iter().all(|row| row.2 == bytes));
         session.poll(Duration::from_secs(8)).unwrap();
-        assert_eq!(send_record(&session, id).status(), SendStatus::OutcomeUnknown);
+        assert_eq!(
+            send_record(&session, id).status(),
+            SendStatus::OutcomeUnknown
+        );
         let next = submitted(&mut session, 2, 8, false);
         assert_eq!(send_record(&session, next).packet_number(), 13);
-        assert_eq!(send_record(&session, next).status(), SendStatus::SentWithoutAck);
+        assert_eq!(
+            send_record(&session, next).status(),
+            SendStatus::SentWithoutAck
+        );
     }
 
     #[test]
     fn initial_sends_and_ack_share_tokens_without_skipped_wire_numbers() {
         let mut session = text_session(&[2], 100);
-        assert!(session.submit_text(Duration::ZERO, &key(3), "fixture", true).unwrap().is_none());
+        assert!(
+            session
+                .submit_text(Duration::ZERO, &key(3), "fixture", true)
+                .unwrap()
+                .is_none()
+        );
         assert_eq!(session.transport.preflights, 0);
         for _ in 0..4 {
             submitted(&mut session, 2, 0, false);
         }
-        assert!(session.submit_text(Duration::ZERO, &key(2), "fixture", true).unwrap().is_none());
+        assert!(
+            session
+                .submit_text(Duration::ZERO, &key(2), "fixture", true)
+                .unwrap()
+                .is_none()
+        );
         enqueue(&mut session, text_packet(2, 77, true));
         session.poll(Duration::ZERO).unwrap();
         assert_eq!(session.transport.text_sent.len(), 4);
@@ -889,10 +933,21 @@ mod tests {
         let before = session.transport.preflights;
         session.poll(Duration::from_secs(2)).unwrap();
         assert_eq!(session.transport.preflights - before, 8);
-        assert!(ids[..8].iter().all(|id| send_record(&session, *id).attempts() == 2));
-        assert!(ids[8..].iter().all(|id| send_record(&session, *id).attempts() == 1));
+        assert!(
+            ids[..8]
+                .iter()
+                .all(|id| send_record(&session, *id).attempts() == 2)
+        );
+        assert!(
+            ids[8..]
+                .iter()
+                .all(|id| send_record(&session, *id).attempts() == 1)
+        );
         session.poll(Duration::from_secs(2)).unwrap();
-        assert!(ids.iter().all(|id| send_record(&session, *id).attempts() == 2));
+        assert!(
+            ids.iter()
+                .all(|id| send_record(&session, *id).attempts() == 2)
+        );
         assert_eq!(session.transport.text_sent.len(), 24);
     }
 
@@ -909,7 +964,10 @@ mod tests {
         assert_eq!(send_record(&session, id).attempts(), 2);
         enqueue(&mut session, ack_packet(2, 80, 12));
         session.poll(Duration::from_secs(10)).unwrap();
-        assert_eq!(send_record(&session, id).status(), SendStatus::OutcomeUnknown);
+        assert_eq!(
+            send_record(&session, id).status(),
+            SendStatus::OutcomeUnknown
+        );
         assert_eq!(send_record(&session, id).attempts(), 2);
     }
 
@@ -923,7 +981,10 @@ mod tests {
         session.poll(Duration::from_secs(2)).unwrap();
         assert_eq!(send_record(&session, id).attempts(), 2);
         assert_eq!(session.transport.text_sent.len(), 5);
-        assert_eq!(session.transport.text_sent[0].2, session.transport.text_sent[1].2);
+        assert_eq!(
+            session.transport.text_sent[0].2,
+            session.transport.text_sent[1].2
+        );
         for number in 5..=8 {
             enqueue(&mut session, text_packet(2, number, true));
         }
@@ -940,10 +1001,16 @@ mod tests {
         let id = submitted(&mut session, 2, 0, true);
         session.transport.snapshot.clear();
         session.poll(Duration::from_secs(2)).unwrap();
-        assert_eq!(send_record(&session, id).status(), SendStatus::OutcomeUnknown);
+        assert_eq!(
+            send_record(&session, id).status(),
+            SendStatus::OutcomeUnknown
+        );
         assert_eq!(session.transport.text_sent.len(), 1);
         session.abort();
-        assert_eq!(session.text.as_ref().unwrap().closed_results, vec![(id, SendStatus::OutcomeUnknown)]);
+        assert_eq!(
+            session.text.as_ref().unwrap().closed_results,
+            vec![(id, SendStatus::OutcomeUnknown)]
+        );
         session.abort();
         assert_eq!(session.text.as_ref().unwrap().closed_results.len(), 1);
 
@@ -952,7 +1019,10 @@ mod tests {
         session.transport.fail_text_send = true;
         assert!(session.poll(Duration::from_secs(2)).is_err());
         assert!(session.transport.revoked);
-        assert_eq!(session.text.as_ref().unwrap().closed_results, vec![(id, SendStatus::OutcomeUnknown)]);
+        assert_eq!(
+            session.text.as_ref().unwrap().closed_results,
+            vec![(id, SendStatus::OutcomeUnknown)]
+        );
         assert_eq!(session.transport.text_sent.len(), 1);
     }
 
