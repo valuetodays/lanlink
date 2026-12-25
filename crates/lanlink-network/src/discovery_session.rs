@@ -1330,6 +1330,122 @@ mod tests {
         assert_eq!(second.transport.sent.len(), 1);
     }
 
+    // This unit-binary fixture is intentionally excluded from ordinary cargo
+    // test. CI runs the exact test in a fresh user/net namespace with two
+    // synthetic veth links; no test-only authorization bypass exists.
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "requires private D2a Linux namespace fixture"]
+    fn native_text_session_roundtrip_in_private_namespace() {
+        use std::time::Instant;
+
+        let expected = std::env::var("LANLINK_D2_NETNS").unwrap();
+        let host = std::env::var("LANLINK_D2_HOST_NETNS").unwrap();
+        let current = std::fs::read_link("/proc/self/ns/net").unwrap();
+        assert_ne!(expected, host);
+        assert_eq!(current.to_str(), Some(expected.as_str()));
+        let routes = std::fs::read_to_string("/proc/net/route").unwrap();
+        assert!(!routes.lines().skip(1).any(|row| row.split_whitespace().nth(1) == Some("00000000")));
+
+        let rows = crate::snapshot().unwrap();
+        let mut addresses: Vec<_> = rows.iter().map(|row| row.interface.selection.address).collect();
+        addresses.sort();
+        assert_eq!(
+            addresses,
+            [
+                Ipv4Addr::LOCALHOST,
+                Ipv4Addr::new(192, 0, 2, 1),
+                Ipv4Addr::new(198, 51, 100, 1),
+            ]
+        );
+        let selected = rows.iter()
+            .find(|row| row.interface.selection.address == Ipv4Addr::new(192, 0, 2, 1))
+            .unwrap().interface.selection;
+        let excluded = rows.iter()
+            .find(|row| row.interface.selection.address == Ipv4Addr::new(198, 51, 100, 1))
+            .unwrap().interface.selection;
+        assert_eq!(selected.prefix, 24);
+        assert_eq!(excluded.prefix, 24);
+        assert_ne!(selected.index, excluded.index);
+
+        let native = NativeUdp::bind(selected).unwrap();
+        let scope = native.scheduler_scope();
+        let mut identity = Identity::new(b"fixture", b"host", 100).unwrap();
+        let numbers = SharedPacketNumbers::new(1, 100, 1000).unwrap();
+        let epoch = numbers.epoch();
+        identity.numbers = Numbers::Shared(numbers);
+        let mut session = Session::new(native, scope, identity).unwrap();
+        let peer = PeerKey {
+            interface_scope: selected.index,
+            endpoint: SocketAddrV4::new(Ipv4Addr::new(192, 0, 2, 2), DISCOVERY_PORT),
+            sender_name: b"allowed".to_vec(),
+            sender_host: b"host".to_vec(),
+        };
+        let start = Instant::now();
+        loop {
+            let now = start.elapsed();
+            session.poll(now).unwrap();
+            if session.scheduler.as_ref().unwrap().peers().is_online_at(&peer, now) {
+                break;
+            }
+            assert!(now < Duration::from_secs(3), "private discovery deadline");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let now = start.elapsed();
+        let snapshot = session.transport.text_snapshot().unwrap();
+        let policy = TextPolicy::new(
+            now,
+            &snapshot,
+            selected,
+            std::slice::from_ref(&peer),
+            session.scheduler.as_ref().unwrap().peers(),
+        ).unwrap();
+        session.text = Some(TextReceiver {
+            selection: selected,
+            policy,
+            inbox: TextInbox::new(ReceivePolicy::default()).unwrap(),
+            epoch,
+            send: SendState::new(epoch).unwrap(),
+            retry_cursor: None,
+            retry_first: false,
+            closed_results: Vec::new(),
+        });
+        let id = session.submit_text(start.elapsed(), &peer, "synthetic", true)
+            .unwrap().unwrap();
+        assert_eq!(id.session, epoch);
+        let submitted = Instant::now();
+        let mut settled = None;
+        loop {
+            session.poll(start.elapsed()).unwrap();
+            let text = session.text.as_ref().unwrap();
+            let record = text.send.record(id).unwrap();
+            if record.status() == SendStatus::AckMatched && !text.inbox.is_empty() {
+                let first = *settled.get_or_insert_with(Instant::now);
+                if first.elapsed() >= Duration::from_millis(600) {
+                    assert_eq!(record.attempts(), 2);
+                    assert_eq!(record.packet_number(), 102);
+                    assert_eq!(text.inbox.len(), 1);
+                    break;
+                }
+            }
+            assert!(submitted.elapsed() < Duration::from_secs(7), "private exchange deadline");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let received = session.text.as_mut().unwrap().inbox.pop().unwrap();
+        assert_eq!(received.peer, peer);
+        assert_eq!(received.packet_number, 201);
+        assert_eq!(received.body, "peer-fixture");
+        session.abort();
+        assert!(session.scheduler.is_none());
+        assert!(session.transport.is_revoked());
+        assert_eq!(
+            session.text.as_ref().unwrap().closed_results,
+            vec![(id, SendStatus::AckMatched)]
+        );
+        let _replacement = NativeUdp::bind(selected).unwrap();
+        println!("[PASS] D2a NativeUdp session ACK retry duplicate and port release");
+    }
+
     #[test]
     fn public_constructor_rejects_invalid_inputs_before_network() {
         let selected = selection();
