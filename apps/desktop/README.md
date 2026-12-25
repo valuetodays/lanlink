@@ -1,6 +1,6 @@
 # 01B2A · 真实 Desktop 状态入口
 
-状态：01B2A/B 自动化已通过，01B3A 订阅桥接已通过，01B3B GUI 自动刷新已通过，01B4 搜索筛选排序已通过，01B5 设备详情弹框待 CI（主入口骨架，非发布候选）。基线 main `1b3ef235d6506171ca8ec6d3e22ca39f23179236`，Main GUI #4 与 Main 产品 #273 已成功。先暂用 egui/eframe 0.33.3 原型已验证的版本，Slint 保留备用，Qt 暂缓。没有最终框架或分发许可结论；后续完整核查依赖许可证与资源/IME/DPI。原始实验独立保留。
+状态：01B2A/B 自动化已通过，01B3A 订阅桥接已通过，01B3B GUI 自动刷新已通过，01B4 搜索筛选排序已通过，01B5 设备详情弹框已通过，01B6 右键菜单待 CI（主入口骨架，非发布候选）。基线 main `1b3ef235d6506171ca8ec6d3e22ca39f23179236`，Main GUI #4 与 Main 产品 #273 已成功。先暂用 egui/eframe 0.33.3 原型已验证的版本，Slint 保留备用，Qt 暂缓。没有最终框架或分发许可结论；后续完整核查依赖许可证与资源/IME/DPI。原始实验独立保留。
 
 - 独立 apps/desktop workspace，复用已存在 lanlink-core、lanlink-ipc path dependency；不改变正式产品根 workspace 及锁、CLI、Daemon、协议、网络、CI #249 ZIP。
 - 01B2A 使用真实只读 Method::Status，既有 native 同用户校验及 3s connect + 5s frame budget；无 TCP 回退、无自动 Daemon 启动或停止、无网络监听。
@@ -22,7 +22,7 @@ cargo test --manifest-path apps/desktop/Cargo.toml --locked
 cargo build --workspace --release --locked && cargo build --manifest-path apps/desktop/Cargo.toml --release --locked && python tools/desktop/verify_status.py
 ```
 
-预计首次构建数分钟；01B2A 过程测试实测 Windows 0.625s、Ubuntu 1.249s；01B2B 主线 Windows 1.000s、Ubuntu 2.346s；01B3A 主线 Windows 5.375s、Ubuntu 5.106s；01B3B 主线 Windows 9.703s、Ubuntu 10.622s；01B4 主线 Windows 9.782s、Ubuntu 9.665s；01B5 待测；Windows 不执行 native smoke，Linux 需要与实验同样的图形依赖和 Xvfb。脚本拒绝未知现存 Daemon，仅清理自有进程，默认 discovery disabled，未访问实际 LAN。P02.07B3 保留原固定 #249 实机，普通账户、真实断链及飞秋兼容仍未验收。
+预计首次构建数分钟；01B2A 过程测试实测 Windows 0.625s、Ubuntu 1.249s；01B2B 主线 Windows 1.000s、Ubuntu 2.346s；01B3A 主线 Windows 5.375s、Ubuntu 5.106s；01B3B 主线 Windows 9.703s、Ubuntu 10.622s；01B4 主线 Windows 9.782s、Ubuntu 9.665s；01B5 主线 Windows 9.797s、Ubuntu 10.365s；01B6 待测；Windows 不执行 native smoke，Linux 需要与实验同样的图形依赖和 Xvfb。脚本拒绝未知现存 Daemon，仅清理自有进程，默认 discovery disabled，未访问实际 LAN。P02.07B3 保留原固定 #249 实机，普通账户、真实断链及飞秋兼容仍未验收。
 
 ## 01B2A 实际验收
 
@@ -64,8 +64,16 @@ A 新增三项单测（重连 sticky resync、六类 peer 事件合并与 fixtur
 
 实际 PR #94 / Main Desktop #14、产品 #287 通过（Ubuntu PR 产品 #286 首次并发启动失败、重跑成功，Issue #95 后由 PR #96 / main 产品 #290、Desktop #17 修正且双平台验收通过）；详细证据见 docs/25 及 docs/19。
 
-## 01B5 设备详情弹框（待 CI）
+## 01B5 设备详情弹框（CI verified）
 
 01B5（B06）：点击设备列表行打开单一只读详情弹框，展示可逆转义名称/主机、IPv4/端口、接口范围、观测状态、最近 packet number、session elapsed 毫秒值及原始 discovery options（不解释未知标志、不冒充墙钟/在线时长或认证身份）。长字段可滚动，窗口关闭清除选中键。仅保留一份完整 PeerKey（scope/endpoint/raw name/raw host），行响应 ID 按该键构建，查找已接受的完整有序快照而非搜索/排序索引；过滤不改变选中对象。普通刷新时保留键但隐藏旧字段，新快照只在精确键仍存在时展示最新状态；缺失/disabled/失败、worker 终止、断开与重连 epoch 清除选中键，不自动重开。无新查询、网络报文、依赖、日志或持久化，不改变 Daemon/IPC、候选 #249 或权限边界。
 
 新增6项 Desktop 单测：排序/过滤/重新索引、同端点不同完整键、刷新隐藏旧数据及失败、missing/disabled/断连/在途旧结果、字段转义与时间语义、合成非空详情 headless 绘制。预计累计26项，保留原真实本机 status/users/watch/live 和 Linux native smoke；合成非空 UI 不等同真实 LAN 或 Windows 实际窗口操作，仍待家庭实机。
+
+[PR #97](https://github.com/valuetodays/lanlink/pull/97) 精确 head `6cb56ea9497066deedc6af975730b3a313cfe2b5`，[Desktop #19](https://github.com/valuetodays/lanlink/actions/runs/51727557619)、[产品 #292](https://github.com/valuetodays/lanlink/actions/runs/51727557595) 双平台 success，各26/26；Desktop #18 初次 Clippy fixture 初始化失败，修正后通过（未跳过门禁）。实际 Release IPC Windows 9.719s、Ubuntu 9.762s。squash main `5683dedd2c97b21958b8189b62b0e06f7dcae69c`，[Main Desktop #20](https://github.com/valuetodays/lanlink/actions/runs/51728172455)、[Main 产品 #293](https://github.com/valuetodays/lanlink/actions/runs/51728172453) 双平台 success，各26/26，真实进程 Windows 9.797s、Ubuntu 10.365s exit=0，Linux native smoke 通过。
+
+## 01B6 设备右键菜单（待 CI）
+
+01B6：在设备列表行提供右键菜单（Device details / Copy IP address / Copy endpoint），保留单击详情。动作仅来自当前快照中精确 PeerKey 与 egui popup ID 对应的可见行；刷新开始/结束、快照失效、断开、连接 epoch、查询控件变化或行不再绘制均关闭旧菜单，禁止旧索引或同端点不同键误操作。仅用户明确点击复制时向 egui 发送纯数值 IP 或 IP:port 的剪贴板命令，不复制名称、主机、日志或任何正文；不自动读取剪贴板，不增加网络通信、IPC、依赖、日志或持久化。未实现的聊天/发送动作不提供占位按钮。
+
+新增4项 Desktop 测试：完整键与 popup ID、刷新/替换/断连失效、显式复制命令内容与详情选择、合成右键交互及失效后不重开。预计累计30项。继续保留真实本机 Release IPC、Linux native smoke 和产品 CI。测试仅核验 headless egui 输出命令，不声称已验证真实 OS 剪贴板、Windows 实际窗口或真实 LAN；Rust 编译与门禁待 CI。固定候选 #249 和 P02 实机延期范围不变。
