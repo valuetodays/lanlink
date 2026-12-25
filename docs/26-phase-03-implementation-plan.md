@@ -1,6 +1,6 @@
 # 26 · P03 文本消息实施计划
 
-状态：2026-12-25 · P03.01A/B 双平台 CI 已通过；P03.02A 纯 Core 接收状态实现待 CI，尚未接入真实文本收发，尚未实机验收。依据 [产品路线](01-product-roadmap.md)、[通信协议设计](06-protocol-design.md) 和 [并行研发计划](25-parallel-development-and-desktop-plan.md) §0，GUI 为主要产品入口，CLI 为调试、自动化、无桌面环境的正式核心辅助入口。
+状态：2026-12-25 · P03.01A/B 双平台 CI 已通过；P03.02A 纯 Core 接收状态双平台 CI 已通过，尚未接入真实文本收发，尚未实机验收。依据 [产品路线](01-product-roadmap.md)、[通信协议设计](06-protocol-design.md) 和 [并行研发计划](25-parallel-development-and-desktop-plan.md) §0，GUI 为主要产品入口，CLI 为调试、自动化、无桌面环境的正式核心辅助入口。
 
 ## 1. 研发基线与边界
 
@@ -82,7 +82,7 @@ P03.01A 已通过 [PR #103](https://github.com/valuetodays/lanlink/pull/103)、[
 | P03.02B | 消息 ID、发送状态与 ACK 匹配 | 独立应用 ID、原报文号/来源/scope/会话匹配、乱序及异常状态 |
 | P03.02C | 超时、有限重试、资源限制及异常恢复 | 单调时钟、不可变重试 bytes、次数/间隔/总时限、在途容量、重启及失效 |
 
-### P03.02A 纯 Core 接收状态契约（待 CI）
+### P03.02A 纯 Core 接收状态契约（实际证据见 §8）
 
 - 新增 `crates/lanlink-core/src/text_receive.rs`，复用 `TextEnvelope::parse`、`PeerKey`、`valid_source`。调用者必须独立提供经过当前文本单播授权的精确 PeerKey 以及实际入口 scope/endpoint；发现本身不构成授权。拒绝缺失授权、scope 0、非法来源、scope/endpoint 及原始身份 bytes 不匹配。不触发网络、日志或持久化。
 - 以完整 PeerKey + u32 报文号为键，保存准确正文、encoding 和 ACK 请求标志，避免哈希碰撞误判；等价的数字前导零仍为同一消息。新键 Accepted（仅 Core 接纳，不是 UI 投递），相同内容与标志 Duplicate（不重复投递），不同内容或标志 Conflict（不覆盖、不 ACK）。不同 peer/scope/报文号独立，乱序、回绕本身不作丢弃理由；接收 ACK 仅分类 IncomingAck，不进入去重或产生回复，匹配留 B。
@@ -90,3 +90,14 @@ P03.01A 已通过 [PR #103](https://github.com/valuetodays/lanlink/pull/103)、[
 - 请求 ACK 的新消息产生一次即时回复决定（scope、原来源 endpoint、原 SENDMSG 报文号）；相同有效重复最多追加两次，任意两次至少间隔 1 秒，每键总计最多 3 次决定，不排队，不代表实际发包。无 ACK 请求、冲突、容量满、非法或未授权数据均不回复。P03.03 接入时须先确保接收队列可接纳、将首次接纳与投递协调，重新验证授权及当前会话、实际入口单播/完整报文、全局及每来源节流；此处不实现真实网络或声称防重放、可靠投递。以上容量、期限、ACK 次数/间隔为初始工程参数，后续按实际测试调整。
 - 新增 13 项单测：首次接纳及 ACK 路由、无 ACK、重复节流与次数、内容/标志冲突、数字规范化、完整身份隔离、乱序/回绕、容量满、首次接纳到期、授权负例、坏报文及 ACK 不循环、时钟与会话清除、非法策略。预计 Core 85 项、Desktop 46 项（未执行）。本地无 Rust/cargo/rustfmt，待实际精确 head 双平台产品及 Desktop CI；不跳过 fmt、Clippy、locked test/build、产物及原有真实进程回归。
 - P03.02B/C、P03.03、Daemon/IPC/GUI/CLI 暂不开发；P02 固定 #249 与实机遗留不变。本阶段不改变网络默认关闭或产品行为。
+
+## 8. P03.02A 实际 CI 验收（2026-12-25）
+
+[PR #105](https://github.com/valuetodays/lanlink/pull/105) 首次 head `0c070edb74536219cd9e742207573ccdc7bacfd6`，[产品 CI #309](https://github.com/valuetodays/lanlink/actions/runs/51760193239) Windows/Ubuntu 在 cargo fmt 检查因三个排版差异失败；依据实际诊断修复，不改变业务逻辑、不降低门禁。精确修正 head `8891f8ad290c09c9248fe4448001db92e7a571fe`，[产品 #310](https://github.com/valuetodays/lanlink/actions/runs/51760356425)、[Desktop #35](https://github.com/valuetodays/lanlink/actions/runs/51760356438) 四个 Windows/Ubuntu jobs success，实际 Core 各85/85（text_receive 13/13），Desktop 各46/46，均0 failed、0 ignored。实际 main squash `47cf0dd788a8c26df34ebade04c9da4ed7f3987e`，[Main 产品 #311](https://github.com/valuetodays/lanlink/actions/runs/51760905869)、[Main Desktop #36](https://github.com/valuetodays/lanlink/actions/runs/51760905813) 四个 jobs success，独立 main 日志确认 Windows/Ubuntu Core 各85/85（text_receive 13/13）、Desktop 各46/46，均0 failed、0 ignored。
+
+| 平台 | Main Core | 新增接收状态 | Main Desktop |
+| --- | --- | --- | --- |
+| Windows Server 2022 | 85/85 | 13/13 | 46/46 |
+| Ubuntu 22.04 | 85/85 | 13/13 | 46/46 |
+
+本地执行环境没有 Rust/cargo/rustfmt，未声称本地执行。上述为实际 GitHub CI，含既有 fmt、严格 Clippy、locked 构建/测试、产物及进程回归；仅 P03.02A Core V0/V1 自动化范围通过，不表示真实网络、持久化、GUI 文本功能、飞秋互通、吞吐/RSS 或整个 P03 verified。下一步 P03.02B（应用消息 ID、发送状态、ACK 匹配），未开始。P03.02C、后续网络/Daemon/IPC/GUI/CLI 留独立增量。P02 固定产品候选 #249（run 51605936870，commit e1ccdec2707f083abcad0da9c7c93197f1a58e8f）及实机遗留不变。
