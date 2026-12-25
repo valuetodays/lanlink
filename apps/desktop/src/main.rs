@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 
 mod devices;
 mod status;
+mod watch;
 
 struct Desktop {
     panel: StatusPanel,
@@ -134,6 +135,7 @@ fn main() -> std::process::ExitCode {
     let result = match args.as_slice() {
         [] => native(false),
         [arg] if arg == "--window-smoke" => native(true),
+        [arg] if arg == "--watch-probe" => watch::probe(),
         [arg] if arg == "--status-probe" => return probe(),
         [arg] if arg == "--devices-probe" => return devices::probe(),
         _ => Err("Unsupported desktop arguments".to_owned()),
