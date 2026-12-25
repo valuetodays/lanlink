@@ -6,6 +6,7 @@ use lanlink_core::discovery_policy::{
     DISCOVERY_PORT, DiscoveryAction, Ingress, InterfaceSelection, Subnet,
 };
 use lanlink_core::ipmsg_discovery::{DiscoveryEnvelope, DiscoveryMode, MAX_DATAGRAM_BYTES};
+use lanlink_core::ipmsg_text::TextEnvelope;
 use std::ffi::{c_int, c_void};
 use std::io;
 use std::mem::{offset_of, size_of};
@@ -750,6 +751,50 @@ impl WindowsScopedUdp {
         result
     }
 
+    /// Read-only native text preflight, before the owner reserves a packet
+    /// number or send attempt. Never cache success; send_text repeats it.
+    pub fn preflight_text(
+        &mut self,
+        interface: InterfaceSelection,
+        destination: SocketAddrV4,
+    ) -> io::Result<()> {
+        if interface != self.selection {
+            return Err(input("invalid scoped text interface"));
+        }
+        self.check_scope()?;
+        let result = self.authorization.preflight_text(interface, destination);
+        if self.authorization.is_revoked() {
+            self.revoke();
+        }
+        result
+    }
+
+    /// One immediate strict SENDMSG or RECVMSG on the existing scoped socket.
+    /// No discovery action impersonation, new socket, retry or fallback.
+    /// Peer authorization/rate limits remain the session owner's responsibility.
+    pub fn send_text(
+        &mut self,
+        interface: InterfaceSelection,
+        destination: SocketAddrV4,
+        bytes: &[u8],
+    ) -> io::Result<()> {
+        TextEnvelope::parse(bytes).map_err(|_| input("invalid scoped text datagram"))?;
+        self.preflight_text(interface, destination)?;
+        let socket = self.socket()?;
+        let result = send_packet(
+            &socket.socket,
+            socket.send_msg,
+            self.selection.index,
+            self.selection.address,
+            bytes,
+            destination,
+        );
+        if result.is_err() {
+            self.revoke();
+        }
+        result
+    }
+
     pub fn try_receive(&mut self) -> io::Result<Option<ReceivedPacket>> {
         self.check_scope()?;
         if let Err(error) = self.authorization.refresh() {
@@ -774,7 +819,12 @@ impl WindowsScopedUdp {
             }
         };
         match self.authorization.check_ingress(packet.ingress) {
-            Ok(Some(selection)) if selection == self.selection => Ok(Some(packet)),
+            Ok(Some(selection)) if selection == self.selection => {
+                if !text_destination_allowed(&packet, selection) {
+                    return Ok(None);
+                }
+                Ok(Some(packet))
+            }
             Ok(_) => Ok(None),
             Err(error) => {
                 self.revoke();
@@ -782,6 +832,13 @@ impl WindowsScopedUdp {
             }
         }
     }
+}
+
+// Preserve discovery's raw receive API. Only parsed text/ACK gets the
+// extra destination check; the owner still authenticates no peer here.
+fn text_destination_allowed(packet: &ReceivedPacket, selection: InterfaceSelection) -> bool {
+    TextEnvelope::parse(&packet.bytes).is_err()
+        || packet.ingress.destination == SocketAddrV4::new(selection.address, DISCOVERY_PORT)
 }
 
 #[cfg(test)]
@@ -837,6 +894,172 @@ mod tests {
         assert_eq!(
             packet.ingress.destination,
             SocketAddrV4::new(Ipv4Addr::LOCALHOST, port)
+        );
+    }
+
+    #[test]
+    fn native_text_and_ack_loopback_metadata_and_oversize() {
+        let index = localhost_selection().index;
+        let a = bind_scoped(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0), index, false).unwrap();
+        let b = bind_scoped(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0), index, false).unwrap();
+        let a_port = a.socket.local_addr().unwrap().port();
+        let b_port = b.socket.local_addr().unwrap().port();
+        let mut buffer = vec![0; RECEIVE_BUFFER_BYTES];
+        for (sender, receiver, from_port, to_port, bytes) in [
+            (
+                &a,
+                &b,
+                a_port,
+                b_port,
+                b"1:101:fixture:host:288:synthetic\0".as_slice(),
+            ),
+            (
+                &b,
+                &a,
+                b_port,
+                a_port,
+                b"1:102:fixture:host:33:101\0".as_slice(),
+            ),
+        ] {
+            let expected = TextEnvelope::parse(bytes).unwrap();
+            let destination = SocketAddrV4::new(Ipv4Addr::LOCALHOST, to_port);
+            verify_scope(&sender.socket, index).unwrap();
+            verify_scope(&receiver.socket, index).unwrap();
+            send_packet(
+                &sender.socket,
+                sender.send_msg,
+                index,
+                Ipv4Addr::LOCALHOST,
+                bytes,
+                destination,
+            )
+            .unwrap();
+            let start = std::time::Instant::now();
+            loop {
+                if let Some(packet) =
+                    receive_packet(&receiver.socket, receiver.recv_msg, &mut buffer, to_port)
+                        .unwrap()
+                {
+                    assert_eq!(packet.bytes, bytes);
+                    assert_eq!(TextEnvelope::parse(&packet.bytes).unwrap(), expected);
+                    assert_eq!(packet.ingress.interface_index, index);
+                    assert_eq!(packet.ingress.destination, destination);
+                    assert_eq!(
+                        packet.ingress.source,
+                        SocketAddrV4::new(Ipv4Addr::LOCALHOST, from_port)
+                    );
+                    break;
+                }
+                assert!(start.elapsed() < std::time::Duration::from_secs(2));
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        }
+
+        // Inject an oversized datagram only through the private loopback fixture.
+        let bytes = vec![0; MAX_DATAGRAM_BYTES + 1];
+        send_packet(
+            &a.socket,
+            a.send_msg,
+            index,
+            Ipv4Addr::LOCALHOST,
+            &bytes,
+            SocketAddrV4::new(Ipv4Addr::LOCALHOST, b_port),
+        )
+        .unwrap();
+        let start = std::time::Instant::now();
+        loop {
+            match receive_packet(&b.socket, b.recv_msg, &mut buffer, b_port) {
+                Ok(None) => {}
+                Err(error) if error.kind() == io::ErrorKind::InvalidData => break,
+                _ => panic!("oversized text fixture was not rejected"),
+            }
+            assert!(start.elapsed() < std::time::Duration::from_secs(2));
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn text_destination_filter_preserves_discovery_but_rejects_broadcast_text() {
+        let selection = InterfaceSelection {
+            index: 7,
+            address: Ipv4Addr::new(192, 0, 2, 1),
+            prefix: 24,
+        };
+        let mut packet = ReceivedPacket {
+            ingress: Ingress {
+                interface_index: selection.index,
+                source: SocketAddrV4::new(Ipv4Addr::new(192, 0, 2, 2), DISCOVERY_PORT),
+                destination: SocketAddrV4::new(selection.address, DISCOVERY_PORT),
+            },
+            bytes: b"1:101:fixture:host:288:synthetic\0".to_vec(),
+        };
+        for bytes in [
+            b"1:101:fixture:host:288:synthetic\0".as_slice(),
+            b"1:102:fixture:host:33:101\0".as_slice(),
+        ] {
+            packet.bytes = bytes.to_vec();
+            packet.ingress.destination = SocketAddrV4::new(selection.address, DISCOVERY_PORT);
+            assert!(text_destination_allowed(&packet, selection));
+            packet
+                .ingress
+                .destination
+                .set_ip(Ipv4Addr::new(192, 0, 2, 255));
+            assert!(!text_destination_allowed(&packet, selection));
+            packet.ingress.destination.set_ip(Ipv4Addr::BROADCAST);
+            assert!(!text_destination_allowed(&packet, selection));
+        }
+        packet.bytes = b"1:1:fixture:host:1:x".to_vec();
+        assert!(text_destination_allowed(&packet, selection));
+    }
+
+    #[test]
+    fn scoped_text_rejects_invalid_payload_interface_and_ungranted_scope() {
+        let selection = localhost_selection();
+        let socket = bind_scoped(
+            SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0),
+            selection.index,
+            false,
+        )
+        .unwrap();
+        let receiver = bind_scoped(
+            SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0),
+            selection.index,
+            false,
+        )
+        .unwrap();
+        let port = receiver.socket.local_addr().unwrap().port();
+        let destination = SocketAddrV4::new(Ipv4Addr::LOCALHOST, port);
+        let mut scoped = WindowsScopedUdp {
+            socket: Some(socket),
+            selection,
+            authorization: NativeAuthorization::authorize(&[]).unwrap(),
+            buffer: vec![0; RECEIVE_BUFFER_BYTES],
+        };
+        let message = b"1:101:fixture:host:288:synthetic\0";
+        let mut other = selection;
+        other.index = 0;
+        assert_eq!(
+            scoped
+                .send_text(other, destination, message)
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::InvalidInput
+        );
+        assert_eq!(
+            scoped
+                .send_text(selection, destination, b"1:1:fixture:host:1:x")
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::InvalidInput
+        );
+        assert!(scoped.send_text(selection, destination, message).is_err());
+        scoped.revoke();
+        assert!(scoped.send_text(selection, destination, message).is_err());
+        let mut buffer = vec![0; RECEIVE_BUFFER_BYTES];
+        assert!(
+            receive_packet(&receiver.socket, receiver.recv_msg, &mut buffer, port)
+                .unwrap()
+                .is_none()
         );
     }
 

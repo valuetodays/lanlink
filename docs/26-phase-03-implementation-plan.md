@@ -292,3 +292,16 @@ C2a 实施边界（待当前 PR/Main CI 实证）：
 - C1 peer allowlist/节流尚未接入该 native API；Windows C2b、D1 owner/队列/ACK 状态、D2 全链路隔离、E Daemon opt-in、P03.04 IPC/GUI/CLI 均不提前。C2a 不代表文本产品可用或真实 LAN/飞秋兼容。P02 固定候选 #249 及家庭实机遗留不变。
 
 **PR #118 首轮诊断**：产品 #342 两端 fmt 失败；按实际差异修正后 #343 Ubuntu 编译、单测及前置回归通过，但隔离 fixture 在 blackhole 负例失败（job 160130907077），未达到预期撤销。native 查询显式指定源与出站接口，blackhole 刺激未产生预期拒绝，不能将该负例当作实证；改为同一隔离链路上 gateway /32 路由，并用相同 source/oif 的实际只读 route get 确认 stimulus，既有 native 无 gateway 判据不变。修改后重新执行全量 CI，不提高超时、不跳过测试。
+
+
+## 21. P03.03C2a 实证与 P03.03C2b Windows 原生文本单播（2026-12-25）
+
+[PR #118](https://github.com/valuetodays/lanlink/pull/118) 最终 head `2d580eda16dffe80abf1da51c13262c46af33d48`，[PR 产品 #344](https://github.com/valuetodays/lanlink/actions/runs/51797159377) / [Desktop #58](https://github.com/valuetodays/lanlink/actions/runs/51797159366) 四 jobs success。main `fa6afa1d11f84372117c21d04c7e7ca606580b94` 的独立 [Main 产品 #345](https://github.com/valuetodays/lanlink/actions/runs/51797711676) / [Desktop #59](https://github.com/valuetodays/lanlink/actions/runs/51797711724) 四 jobs success；实际 Main 日志 Windows/Ubuntu 各 Core 137/137、Desktop 46/46，以上零失败/忽略。Ubuntu Main job 160133476768 的 native scope 单测及真实 scoped SENDMSG/RECVMSG、negative ingress/egress、route revocation 均通过，隔离 fixture 9.500s exit=0（PR 9.352s exit=0）。保留 §20 首轮失败与修复记录；C2a 通过独立双平台门禁，不代表 Windows 真实 LAN。
+
+C2b 实施（待本 PR/Main 精确证据）：
+
+- WindowsScopedUdp 与 LinuxScopedUdp 同名专用 preflight_text/send_text，复用既有 exclusive、IP_IFLIST、IP_UNICAST_IF、IP_PKTINFO、TTL 及 WSASendMsg/WSARecvMsg；不新增 socket、普通 UDP fallback、自动重试或 DiscoveryAction 伪装。先严格解析 SENDMSG/RECVMSG，错误接口、非选定直连远端、本地地址及零端口拒绝；NativeAuthorization 共享原 scope/完整 snapshot refresh 与 sticky revoke。预检可由 owner 在分配编号及发送 attempt 前调用，实际 send 再次预检。
+- Windows 共享原 GetBestRoute2 及地址状态两次观察：指定源及接口/对应 LUID、匹配路由前缀、无 next hop、有效 lifetime；专用文本路径明确不允许原发现定向广播的特例 loopback route，既有 discovery 门禁不改。观察失败撤销并关闭 socket，非法调用不发包。
+- 原始接收接口保留；已解析为有效文本/ACK 时仅接受所选本地单播 UDP/2425，其他目的丢弃。缺失/截断/超限 metadata/data 保持原拒绝，malformed 字节不作为文本交付，未来 D1 仍必须执行 C1 精确 peer 授权、限流及 Core 状态机。单播原生路径不等于认证或可靠投递。
+- Windows 新增四项测试及共享 scope 测试启用：真实 Winsock loopback 双向文本/ACK（两个私有 ephemeral 测试 socket，复用正式 send_packet/receive_packet，真实 source/destination/interface metadata）和超限拒绝；专用入口错误模式、接口、未授权与撤销零发送；纯 ingress 目的过滤；纯路由谓词拒绝 loopback/gateway/错误 LUID/源/前缀/寿命。loopback 不用生产授权替身，不证明 WindowsScopedUdp 的正向真实 LAN preflight/发送，也不运行宿主实际网卡通信。原 Linux 双 veth 与 P02 产品/desktop 门禁保留。Windows 私有多网卡网络正向/隔离、普通账户、真实断链仍待后续授权目标环境，禁止以 CI loopback 替代。未在本地执行 cargo，实际以 GitHub CI 为准。
+- 不提前 D1/D2/Daemon/IPC/GUI/CLI。P02 固定 #249 与全部家庭实机遗留保持不变。
