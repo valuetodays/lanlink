@@ -1345,10 +1345,18 @@ mod tests {
         assert_ne!(expected, host);
         assert_eq!(current.to_str(), Some(expected.as_str()));
         let routes = std::fs::read_to_string("/proc/net/route").unwrap();
-        assert!(!routes.lines().skip(1).any(|row| row.split_whitespace().nth(1) == Some("00000000")));
+        assert!(
+            !routes
+                .lines()
+                .skip(1)
+                .any(|row| row.split_whitespace().nth(1) == Some("00000000"))
+        );
 
         let rows = crate::snapshot().unwrap();
-        let mut addresses: Vec<_> = rows.iter().map(|row| row.interface.selection.address).collect();
+        let mut addresses: Vec<_> = rows
+            .iter()
+            .map(|row| row.interface.selection.address)
+            .collect();
         addresses.sort();
         assert_eq!(
             addresses,
@@ -1358,12 +1366,18 @@ mod tests {
                 Ipv4Addr::new(198, 51, 100, 1),
             ]
         );
-        let selected = rows.iter()
+        let selected = rows
+            .iter()
             .find(|row| row.interface.selection.address == Ipv4Addr::new(192, 0, 2, 1))
-            .unwrap().interface.selection;
-        let excluded = rows.iter()
+            .unwrap()
+            .interface
+            .selection;
+        let excluded = rows
+            .iter()
             .find(|row| row.interface.selection.address == Ipv4Addr::new(198, 51, 100, 1))
-            .unwrap().interface.selection;
+            .unwrap()
+            .interface
+            .selection;
         assert_eq!(selected.prefix, 24);
         assert_eq!(excluded.prefix, 24);
         assert_ne!(selected.index, excluded.index);
@@ -1385,7 +1399,13 @@ mod tests {
         loop {
             let now = start.elapsed();
             session.poll(now).unwrap();
-            if session.scheduler.as_ref().unwrap().peers().is_online_at(&peer, now) {
+            if session
+                .scheduler
+                .as_ref()
+                .unwrap()
+                .peers()
+                .is_online_at(&peer, now)
+            {
                 break;
             }
             assert!(now < Duration::from_secs(3), "private discovery deadline");
@@ -1399,7 +1419,8 @@ mod tests {
             selected,
             std::slice::from_ref(&peer),
             session.scheduler.as_ref().unwrap().peers(),
-        ).unwrap();
+        )
+        .unwrap();
         session.text = Some(TextReceiver {
             selection: selected,
             policy,
@@ -1410,8 +1431,10 @@ mod tests {
             retry_first: false,
             closed_results: Vec::new(),
         });
-        let id = session.submit_text(start.elapsed(), &peer, "synthetic", true)
-            .unwrap().unwrap();
+        let id = session
+            .submit_text(start.elapsed(), &peer, "synthetic", true)
+            .unwrap()
+            .unwrap();
         assert_eq!(id.session, epoch);
         let submitted = Instant::now();
         let mut settled = None;
@@ -1428,7 +1451,10 @@ mod tests {
                     break;
                 }
             }
-            assert!(submitted.elapsed() < Duration::from_secs(7), "private exchange deadline");
+            assert!(
+                submitted.elapsed() < Duration::from_secs(7),
+                "private exchange deadline"
+            );
             std::thread::sleep(Duration::from_millis(10));
         }
         let received = session.text.as_mut().unwrap().inbox.pop().unwrap();
