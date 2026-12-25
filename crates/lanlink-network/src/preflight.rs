@@ -178,13 +178,14 @@ mod platform {
 mod platform {
     use super::*;
     use crate::windows_route::{self, AddressState, RouteObservation};
-    use lanlink_core::discovery_policy::{DISCOVERY_PORT, Subnet};
+    use lanlink_core::discovery_policy::{DISCOVERY_PORT, InterfaceSelection, Subnet};
+    use std::net::Ipv4Addr;
     use lanlink_core::ipmsg_discovery::DiscoveryMode;
 
     const MIB_IPPROTO_LOCAL: u32 = 2;
 
-    fn preferred(action: DiscoveryAction, state: AddressState) -> bool {
-        state.selection == action.interface && state.interface_luid != 0 && state.preferred()
+    fn preferred(interface: InterfaceSelection, state: AddressState) -> bool {
+        state.selection == interface && state.interface_luid != 0 && state.preferred()
     }
 
     // Windows can mark the exact subnet broadcast host route as loopback
@@ -200,53 +201,82 @@ mod platform {
                 .is_ok_and(|subnet| subnet.broadcast() == *action.destination.ip())
     }
 
-    fn acceptable(action: DiscoveryAction, state: AddressState, route: &RouteObservation) -> bool {
-        if !matches!(
-            action.mode,
-            DiscoveryMode::Entry | DiscoveryMode::Exit | DiscoveryMode::AnswerEntry
-        ) || route.prefix_length < action.interface.prefix
-            || !(16..=32).contains(&route.prefix_length)
-        {
+    fn acceptable_route(
+        interface: InterfaceSelection,
+        destination: Ipv4Addr,
+        state: AddressState,
+        route: &RouteObservation,
+        allow_loopback: bool,
+    ) -> bool {
+        if route.prefix_length < interface.prefix || !(16..=32).contains(&route.prefix_length) {
             return false;
         }
         let mask = u32::MAX << (32 - route.prefix_length);
-        route.destination == *action.destination.ip()
+        route.destination == destination
             && u32::from(route.destination) & mask == u32::from(route.route_prefix)
-            && route.interface_index == action.interface.index
+            && route.interface_index == interface.index
             && route.interface_luid == state.interface_luid
-            && route.best_source == action.interface.address
+            && route.best_source == interface.address
             && route.next_hop.is_unspecified()
-            && (!route.loopback || local_broadcast_route(action, route))
+            && (!route.loopback || allow_loopback)
             && route.valid_lifetime > 0
             && route.preferred_lifetime > 0
             && route.preferred_lifetime <= route.valid_lifetime
     }
 
-    pub(super) fn check(action: DiscoveryAction) -> io::Result<()> {
-        let state = windows_route::address_state(action.interface)?;
-        if !preferred(action, state) {
-            return Err(rejected());
-        }
-        let route = windows_route::route(
-            action.interface.address,
+    fn acceptable(action: DiscoveryAction, state: AddressState, route: &RouteObservation) -> bool {
+        matches!(
+            action.mode,
+            DiscoveryMode::Entry | DiscoveryMode::Exit | DiscoveryMode::AnswerEntry
+        ) && acceptable_route(
+            action.interface,
             *action.destination.ip(),
-            action.interface.index,
-        )?;
-        if !acceptable(action, state, &route) {
+            state,
+            route,
+            local_broadcast_route(action, route),
+        )
+    }
+
+    fn check_route(
+        interface: InterfaceSelection,
+        destination: Ipv4Addr,
+        validate: impl FnOnce(AddressState, &RouteObservation) -> bool,
+    ) -> io::Result<()> {
+        let state = windows_route::address_state(interface)?;
+        if !preferred(interface, state) {
             return Err(rejected());
         }
-        let after = windows_route::address_state(action.interface)?;
-        if !preferred(action, after) || after.interface_luid != state.interface_luid {
+        let route = windows_route::route(interface.address, destination, interface.index)?;
+        if !validate(state, &route) {
+            return Err(rejected());
+        }
+        let after = windows_route::address_state(interface)?;
+        if !preferred(interface, after) || after.interface_luid != state.interface_luid {
             return Err(rejected());
         }
         Ok(())
+    }
+
+    pub(super) fn check(action: DiscoveryAction) -> io::Result<()> {
+        check_route(action.interface, *action.destination.ip(), |state, route| {
+            acceptable(action, state, route)
+        })
+    }
+
+    pub(super) fn check_text(
+        interface: InterfaceSelection,
+        destination: Ipv4Addr,
+    ) -> io::Result<()> {
+        check_route(interface, destination, |state, route| {
+            // Text never inherits the exact discovery broadcast loopback exception.
+            acceptable_route(interface, destination, state, route, false)
+        })
     }
 
     #[cfg(test)]
     mod tests {
         use super::*;
         use crate::preflight::tests::{action, selection};
-        use std::net::Ipv4Addr;
 
         fn state() -> AddressState {
             AddressState {
@@ -280,19 +310,19 @@ mod platform {
         #[test]
         fn exact_preferred_address_required() {
             let action = action(DiscoveryMode::Entry);
-            assert!(preferred(action, state()));
+            assert!(preferred(action.interface, state()));
             let mut changed = state();
             changed.interface_luid = 0;
-            assert!(!preferred(action, changed));
+            assert!(!preferred(action.interface, changed));
             let mut changed = state();
             changed.skip_as_source = true;
-            assert!(!preferred(action, changed));
+            assert!(!preferred(action.interface, changed));
             let mut changed = state();
             changed.dad_state = 3;
-            assert!(!preferred(action, changed));
+            assert!(!preferred(action.interface, changed));
             let mut changed = state();
             changed.valid_lifetime = 0;
-            assert!(!preferred(action, changed));
+            assert!(!preferred(action.interface, changed));
         }
 
         #[test]
@@ -362,6 +392,39 @@ mod platform {
         }
 
         #[test]
+        fn text_route_requires_direct_non_loopback_unicast() {
+            let action = action(DiscoveryMode::AnswerEntry);
+            let valid = |row: &RouteObservation| {
+                acceptable_route(action.interface, *action.destination.ip(), state(), row, false)
+            };
+            let mut row = route(action);
+            assert!(valid(&row));
+            row.loopback = true;
+            row.route_prefix = row.destination;
+            row.prefix_length = 32;
+            assert!(!valid(&row));
+            row.loopback = false;
+            assert!(valid(&row));
+            row.next_hop = Ipv4Addr::new(192, 0, 2, 254);
+            assert!(!valid(&row));
+            let mut row = route(action);
+            row.interface_luid += 1;
+            assert!(!valid(&row));
+            let mut row = route(action);
+            row.interface_index += 1;
+            assert!(!valid(&row));
+            let mut row = route(action);
+            row.best_source = Ipv4Addr::LOCALHOST;
+            assert!(!valid(&row));
+            let mut row = route(action);
+            row.preferred_lifetime = 0;
+            assert!(!valid(&row));
+            let mut row = route(action);
+            row.route_prefix = Ipv4Addr::LOCALHOST;
+            assert!(!valid(&row));
+        }
+
+        #[test]
         fn route_identity_prefix_source_next_hop_and_lifetime_required() {
             for mode in [
                 DiscoveryMode::Entry,
@@ -420,7 +483,10 @@ pub(crate) fn check(action: DiscoveryAction) -> io::Result<()> {
     }
 }
 
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[cfg(any(
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(target_os = "windows", target_arch = "x86_64"),
+))]
 pub(crate) fn check_text(
     interface: lanlink_core::discovery_policy::InterfaceSelection,
     destination: std::net::Ipv4Addr,
