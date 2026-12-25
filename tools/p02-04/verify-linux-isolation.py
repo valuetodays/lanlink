@@ -113,6 +113,27 @@ def peer(network, name, host_ns):
                     "unexpected discovery envelope",
                 )
                 print("RECEIVED", flush=True)
+            elif command == "text-receive":
+                for expected in (b"1:101:fixture:host:288:synthetic\0",
+                                 b"1:102:fixture:host:33:201\0"):
+                    data, source = receive_peer(sock, network, name, 3)
+                    require(source == (network + ".1", PORT) and data == expected,
+                            "unexpected native text egress")
+                print("RECEIVED", flush=True)
+            elif command == "text-send":
+                for data in (b"1:201:allowed:host:288:synthetic\0",
+                             b"1:202:allowed:host:33:101\0"):
+                    sock.sendto(data, (network + ".1", PORT))
+                print("SENT", flush=True)
+            elif command == "text-negative":
+                sock.sendto(b"1:203:allowed:host:32:broadcast\0", (network + ".255", PORT))
+                sock.sendto(b"x" * 65000, (network + ".1", PORT))
+                # Consume our own directed broadcast before later discovery checks.
+                sock.settimeout(2)
+                data, source = sock.recvfrom(8192)
+                require(data == b"1:203:allowed:host:32:broadcast\0"
+                        and source == (network + ".2", PORT), "broadcast stimulus failed")
+                print("SENT", flush=True)
             elif command == "quiet":
                 try:
                     receive_peer(sock, network, name, 0.4)
@@ -153,6 +174,26 @@ def verify(binary, host_ns):
         allowed = add_peer(processes, "chosen", "192.0.2", "allowed", host_ns)
         denied = add_peer(processes, "excluded", "198.51.100", "excluded", host_ns)
         require(not json.loads(ip("-j", "route", "show", "default")), "default route refused")
+        text_probe = start(str(binary), namespace(), host_ns, "--text")
+        processes.append(text_probe)
+        require(command_line(text_probe) == "READY", "native text bind failed")
+        require(command_line(text_probe, "send") == "SENT", "native text send failed")
+        require(command_line(allowed, "text-receive") == "RECEIVED", "text or ACK missing")
+        require(command_line(denied, "quiet") == "QUIET", "text leaked")
+        require(command_line(allowed, "text-send") == "SENT", "text ingress stimulus failed")
+        require(command_line(text_probe, "receive") == "RECEIVED", "text metadata mismatch")
+        require(command_line(denied, "text-send") == "SENT", "excluded text stimulus failed")
+        require(command_line(allowed, "text-negative") == "SENT", "negative text stimulus failed")
+        require(command_line(text_probe, "reject") == "REJECTED", "text rejection failed")
+        ip("route", "add", "blackhole", "192.0.2.2/32")
+        require(command_line(text_probe, "route-failure") == "REVOKED", "bad route accepted")
+        ip("route", "del", "blackhole", "192.0.2.2/32")
+        require(command_line(text_probe, "revoked") == "REVOKED", "text revocation not sticky")
+        require(command_line(allowed, "quiet") == "QUIET", "revoked text emitted")
+        require(command_line(denied, "quiet") == "QUIET", "revoked text leaked")
+        cleanup(text_probe)
+        processes.remove(text_probe)
+        print("[PASS] real scoped SENDMSG/RECVMSG, negative ingress/egress, route revocation", flush=True)
         probe = start_probe(processes, binary, host_ns)
 
         require(command_line(probe, "poll") == "PEERS 0 0", "unexpected initial peer")
