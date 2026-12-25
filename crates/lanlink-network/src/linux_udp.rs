@@ -6,6 +6,7 @@ use lanlink_core::discovery_policy::{
     DISCOVERY_PORT, DiscoveryAction, Ingress, InterfaceSelection, Subnet,
 };
 use lanlink_core::ipmsg_discovery::{DiscoveryEnvelope, DiscoveryMode, MAX_DATAGRAM_BYTES};
+use lanlink_core::ipmsg_text::TextEnvelope;
 use std::ffi::{c_int, c_uint, c_void};
 use std::io;
 use std::mem::{offset_of, size_of};
@@ -519,6 +520,49 @@ impl LinuxScopedUdp {
         result
     }
 
+    /// Read-only native text preflight, before the owner reserves a packet
+    /// number or send attempt. Never cache success; send_text repeats it.
+    pub fn preflight_text(
+        &mut self,
+        interface: InterfaceSelection,
+        destination: SocketAddrV4,
+    ) -> io::Result<()> {
+        if interface != self.selection {
+            return Err(input("invalid scoped text interface"));
+        }
+        self.check_device()?;
+        let result = self.authorization.preflight_text(interface, destination);
+        if self.authorization.is_revoked() {
+            self.revoke();
+        }
+        result
+    }
+
+    /// One immediate strict SENDMSG or RECVMSG on the existing scoped socket.
+    /// No discovery action impersonation, new socket, retry or fallback.
+    /// Peer authorization/rate limits remain the session owner's responsibility.
+    pub fn send_text(
+        &mut self,
+        interface: InterfaceSelection,
+        destination: SocketAddrV4,
+        bytes: &[u8],
+    ) -> io::Result<()> {
+        TextEnvelope::parse(bytes).map_err(|_| input("invalid scoped text datagram"))?;
+        self.preflight_text(interface, destination)?;
+        let result = send_packet(
+            self.socket()?,
+            self.selection.index,
+            self.selection.address,
+            bytes,
+            destination,
+            MSG_DONTROUTE,
+        );
+        if result.is_err() {
+            self.revoke();
+        }
+        result
+    }
+
     /// One nonblocking receive; invalid or out-of-scope packets are consumed
     /// without delivery. A native authorization/IO failure closes the socket.
     pub fn try_receive(&mut self) -> io::Result<Option<ReceivedPacket>> {
@@ -540,7 +584,18 @@ impl LinuxScopedUdp {
             }
         };
         match self.authorization.check_ingress(packet.ingress) {
-            Ok(Some(selection)) if selection == self.selection => Ok(Some(packet)),
+            Ok(Some(selection)) if selection == self.selection => {
+                // Text and ACK can only arrive at the selected local unicast
+                // destination. Preserve discovery's existing raw receive API;
+                // malformed envelopes never qualify as text in the owner.
+                if TextEnvelope::parse(&packet.bytes).is_ok()
+                    && packet.ingress.destination
+                        != SocketAddrV4::new(selection.address, DISCOVERY_PORT)
+                {
+                    return Ok(None);
+                }
+                Ok(Some(packet))
+            }
             Ok(_) => Ok(None),
             Err(error) => {
                 self.revoke();
