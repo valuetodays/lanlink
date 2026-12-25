@@ -125,6 +125,35 @@ def peer(network, name, host_ns):
                              b"1:202:allowed:host:33:101\0"):
                     sock.sendto(data, (network + ".1", PORT))
                 print("SENT", flush=True)
+            elif command == "session-exchange":
+                data, source = receive_peer(sock, network, name, 3)
+                require(source == (network + ".1", PORT)
+                        and data == b"1:100:fixture:host:1:", "session ENTRY mismatch")
+                sock.sendto(b"1:1:allowed:host:1:", (network + ".255", PORT))
+                data, source = receive_peer(sock, network, name, 3)
+                require(source == (network + ".1", PORT)
+                        and data == b"1:101:fixture:host:3:", "session ANSENTRY mismatch")
+                first, source = receive_peer(sock, network, name, 3)
+                require(source == (network + ".1", PORT)
+                        and first == b"1:102:fixture:host:288:synthetic\0",
+                        "session initial SENDMSG mismatch")
+                # Deliberately do not send a valid ACK for the first packet.
+                sock.sendto(b"1:200:allowed:host:33:999\0", (network + ".1", PORT))
+                retry, source = receive_peer(sock, network, name, 4)
+                require(source == (network + ".1", PORT) and retry == first,
+                        "session retry changed wire bytes")
+                sock.sendto(b"1:202:allowed:host:33:102\0", (network + ".1", PORT))
+                for _ in range(2):
+                    sock.sendto(b"1:201:allowed:host:288:peer-fixture\0", (network + ".1", PORT))
+                data, source = receive_peer(sock, network, name, 3)
+                require(source == (network + ".1", PORT)
+                        and data == b"1:103:fixture:host:33:201\0", "session ACK mismatch")
+                try:
+                    receive_peer(sock, network, name, 0.4)
+                except TimeoutError:
+                    print("SESSION-PASS", flush=True)
+                else:
+                    raise RuntimeError("unexpected duplicate ACK or text datagram")
             elif command == "text-negative":
                 sock.sendto(b"1:203:allowed:host:32:broadcast\0", (network + ".255", PORT))
                 sock.sendto(b"x" * 65000, (network + ".1", PORT))
@@ -259,6 +288,43 @@ def verify(binary, host_ns):
         require(command_line(denied, "quiet") == "QUIET", "revoked session leaked packet")
         start_probe(processes, binary, host_ns)
         print("[PASS] topology revocation, no implicit recovery, immediate port rebind", flush=True)
+    finally:
+        for process in reversed(processes):
+            cleanup(process)
+
+
+def verify_session(binary, host_ns):
+    require(namespace() != host_ns, "host network namespace refused")
+    empty_namespace()
+    processes = []
+    try:
+        ip("link", "set", "lo", "up")
+        allowed = add_peer(processes, "chosen", "192.0.2", "allowed", host_ns)
+        denied = add_peer(processes, "excluded", "198.51.100", "excluded", host_ns)
+        require(not json.loads(ip("-j", "-4", "route", "show", "default")),
+                "default route refused")
+        # Start the peer script before the first real discovery announcement.
+        allowed.stdin.write("session-exchange\n")
+        allowed.stdin.flush()
+        env = os.environ.copy()
+        env["LANLINK_D2_NETNS"] = namespace()
+        env["LANLINK_D2_HOST_NETNS"] = host_ns
+        result = subprocess.run(
+            [str(binary), "--exact",
+             "discovery_session::tests::native_text_session_roundtrip_in_private_namespace",
+             "--ignored", "--nocapture"],
+            env=env, capture_output=True, text=True, timeout=15,
+        )
+        print(result.stdout, end="", flush=True)
+        if result.stderr:
+            print(result.stderr, end="", file=sys.stderr, flush=True)
+        require(result.returncode == 0
+                and "1 passed; 0 failed; 0 ignored" in result.stdout
+                and "[PASS] D2a NativeUdp session ACK retry duplicate and port release" in result.stdout,
+                "exact D2a native session test did not pass")
+        require(command_line(allowed) == "SESSION-PASS", "peer wire assertions failed")
+        require(command_line(denied, "quiet") == "QUIET", "session traffic leaked")
+        print("[PASS] D2a isolated peer wire assertions and excluded link quiet", flush=True)
     finally:
         for process in reversed(processes):
             cleanup(process)
@@ -456,12 +522,13 @@ def verify_daemon(release, host_ns, host_mount):
             cleanup(process)
 
 
-def isolated_run(binary, daemon=False):
+def isolated_run(binary, daemon=False, session=False):
     args = ["unshare", "--user", "--map-root-user", "--net"]
     if daemon:
         args += ["--mount", "--propagation", "private"]
     args += ["--", sys.executable, str(SCRIPT),
-             "--daemon-inside" if daemon else "--inside", str(binary), namespace()]
+             "--daemon-inside" if daemon else "--session-inside" if session else "--inside",
+             str(binary), namespace()]
     if daemon:
         args += [os.readlink("/proc/self/ns/mnt")]
     child = subprocess.Popen(args, start_new_session=True)
@@ -481,6 +548,8 @@ def main():
     parser.add_argument("--peer", nargs=3)
     parser.add_argument("--inside", nargs=2)
     parser.add_argument("--daemon-inside", nargs=3)
+    parser.add_argument("--session-inside", nargs=2)
+    parser.add_argument("--session-test", type=Path)
     parser.add_argument("binary", nargs="?")
     parser.add_argument("--release-dir", type=Path)
     args = parser.parse_args()
@@ -490,6 +559,20 @@ def main():
         verify(Path(args.inside[0]), args.inside[1])
     elif args.daemon_inside:
         verify_daemon(Path(args.daemon_inside[0]), *args.daemon_inside[1:])
+    elif args.session_inside:
+        verify_session(Path(args.session_inside[0]), args.session_inside[1])
+    elif args.session_test:
+        require(args.binary is None and args.release_dir is None, "session-only fixture required")
+        binary = args.session_test.resolve(strict=True)
+        started = time.monotonic()
+        result = 1
+        print("[START]", datetime.datetime.now(datetime.timezone.utc).isoformat(), flush=True)
+        try:
+            result = isolated_run(binary, session=True)
+        finally:
+            print("[END]", datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                  f"elapsed={time.monotonic() - started:.3f}s exit={result}", flush=True)
+        sys.exit(result)
     else:
         require(args.binary is not None, "compiled fixture path required")
         require(args.release_dir is not None, "explicit Release directory required")
