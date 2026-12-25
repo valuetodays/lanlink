@@ -1,0 +1,122 @@
+//! Minimal desktop entry; no discovery or message sending yet.
+#![forbid(unsafe_code)]
+use eframe::egui;
+use lanlink_core::ipc::ErrorCode;
+use status::{Status, StatusPanel};
+use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
+use std::time::{Duration, Instant};
+
+mod status;
+
+struct Desktop {
+    panel: StatusPanel,
+    smoke: Option<Arc<AtomicBool>>,
+    frames: u32,
+}
+
+impl eframe::App for Desktop {
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.panel.poll();
+        egui::CentralPanel::default().show(ctx, |ui| {
+            ui.heading("LanLink");
+            ui.separator();
+            ui.label(self.panel.reading.status.label());
+            if self.panel.reading.log_failed {
+                ui.label("File logging unavailable");
+            }
+            if ui.add_enabled(!self.panel.busy(), egui::Button::new("Refresh status")).clicked() {
+                self.panel.refresh();
+            }
+            ui.separator();
+            ui.label("Device list and messaging are not available in this build.");
+        });
+        if self.panel.busy() {
+            ctx.request_repaint_after(Duration::from_millis(50));
+        }
+        if let Some(done) = &self.smoke {
+            self.frames = self.frames.saturating_add(1);
+            if self.frames >= 3 && !self.panel.busy() && !self.panel.reading.log_failed
+                && matches!(self.panel.reading.status, Status::Running | Status::Failed(ErrorCode::NotRunning)) {
+                done.store(true, Ordering::Relaxed);
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            } else {
+                ctx.request_repaint_after(Duration::from_millis(50));
+            }
+        }
+    }
+}
+
+fn native(smoke: bool) -> Result<(), String> {
+    let done = smoke.then(|| Arc::new(AtomicBool::new(false)));
+    let app_done = done.clone();
+    eframe::run_native(
+        "LanLink",
+        eframe::NativeOptions {
+            viewport: egui::ViewportBuilder::default().with_inner_size([680.0, 540.0]),
+            ..Default::default()
+        },
+        Box::new(move |cc| {
+            cc.egui_ctx.set_visuals(egui::Visuals::light());
+            let mut panel = StatusPanel::default();
+            panel.refresh();
+            Ok(Box::new(Desktop { panel, smoke: app_done, frames: 0 }))
+        }),
+    ).map_err(|_| "Desktop window failed".to_owned())?;
+    if let Some(done) = done {
+        if !done.load(Ordering::Relaxed) {
+            return Err("Native desktop smoke incomplete".to_owned());
+        }
+        println!("[PASS] desktop native window and real status query");
+    }
+    Ok(())
+}
+
+// CI entry: same status worker as the GUI; no synthetic result.
+fn probe() -> std::process::ExitCode {
+    let mut panel = StatusPanel::default();
+    panel.refresh();
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while panel.busy() {
+        panel.poll();
+        if Instant::now() >= deadline {
+            eprintln!("Status probe deadline exceeded");
+            return std::process::ExitCode::FAILURE;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    if panel.reading.log_failed {
+        eprintln!("File logging unavailable");
+        return std::process::ExitCode::FAILURE;
+    }
+    match panel.reading.status {
+        Status::Running => {
+            println!("RUNNING");
+            std::process::ExitCode::SUCCESS
+        }
+        Status::Failed(ErrorCode::NotRunning) => {
+            println!("NOT_RUNNING");
+            std::process::ExitCode::from(3)
+        }
+        _ => {
+            eprintln!("{}", panel.reading.status.label());
+            std::process::ExitCode::FAILURE
+        }
+    }
+}
+
+fn main() -> std::process::ExitCode {
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    let result = match args.as_slice() {
+        [] => native(false),
+        [arg] if arg == "--window-smoke" => native(true),
+        [arg] if arg == "--status-probe" => return probe(),
+        _ => Err("Unsupported desktop arguments".to_owned()),
+    };
+    match result {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::ExitCode::FAILURE
+        }
+    }
+}
