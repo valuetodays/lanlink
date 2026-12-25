@@ -8,6 +8,8 @@ use lanlink_core::discovery_policy::{
 };
 use lanlink_core::ipmsg_discovery::DiscoveryMode;
 use std::io;
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+use std::net::SocketAddrV4;
 
 fn denied(reason: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::PermissionDenied, reason)
@@ -167,6 +169,34 @@ impl NativeAuthorization {
         self.refresh()
     }
 
+    /// Dedicated text unicast preflight, independent of discovery actions.
+    /// This is only native scope/route validation; TextPolicy grants and
+    /// dispatch limits must be enforced separately by the session owner.
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    pub(crate) fn preflight_text(
+        &mut self,
+        interface: InterfaceSelection,
+        destination: SocketAddrV4,
+    ) -> io::Result<()> {
+        self.refresh()?;
+        if !self.text_allowed(interface, destination) {
+            return Err(denied("text destination outside authorized scope"));
+        }
+        self.require_observation(crate::preflight::check_text(interface, *destination.ip()))?;
+        self.refresh()
+    }
+
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    fn text_allowed(&self, interface: InterfaceSelection, destination: SocketAddrV4) -> bool {
+        !self.revoked
+            && self.selections.contains(&interface)
+            && self.policy.admit(Ingress {
+                interface_index: interface.index,
+                source: destination,
+                destination: SocketAddrV4::new(interface.address, DISCOVERY_PORT),
+            }) == Some(interface)
+    }
+
     fn require_observation(&mut self, observation: io::Result<()>) -> io::Result<()> {
         self.require_active()?;
         if observation.is_err() {
@@ -295,6 +325,26 @@ mod tests {
         ] {
             assert!(!guard.action_allowed(invalid));
         }
+    }
+
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[test]
+    fn text_scope_requires_remote_unicast_not_discovery_broadcast() {
+        let guard = NativeAuthorization::from_rows(topology(), &[selected()]).unwrap();
+        let valid = SocketAddrV4::new(Ipv4Addr::new(192, 0, 2, 30), DISCOVERY_PORT);
+        assert!(guard.text_allowed(selected(), valid));
+        assert!(!guard.text_allowed(row(8, 20, 2).interface.selection, valid));
+        for last in [0, 10, 20, 255] {
+            assert!(!guard.text_allowed(
+                selected(),
+                SocketAddrV4::new(Ipv4Addr::new(192, 0, 2, last), DISCOVERY_PORT),
+            ));
+        }
+        assert!(!guard.text_allowed(selected(), SocketAddrV4::new(*valid.ip(), 0)));
+        assert!(!guard.text_allowed(
+            selected(),
+            SocketAddrV4::new(Ipv4Addr::LOCALHOST, DISCOVERY_PORT)
+        ));
     }
 
     #[test]

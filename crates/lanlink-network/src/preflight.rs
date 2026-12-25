@@ -15,27 +15,29 @@ fn rejected() -> io::Error {
 mod platform {
     use super::*;
     use crate::linux_route::{self, AddressState, RouteKind, RouteObservation};
+    use lanlink_core::discovery_policy::InterfaceSelection;
     use lanlink_core::ipmsg_discovery::DiscoveryMode;
+    use std::net::Ipv4Addr;
 
-    fn preferred(action: DiscoveryAction, states: &[AddressState]) -> bool {
+    fn preferred(interface: InterfaceSelection, states: &[AddressState]) -> bool {
         let mut matching = states
             .iter()
-            .filter(|state| state.selection.index == action.interface.index);
+            .filter(|state| state.selection.index == interface.index);
         matching
             .next()
-            .is_some_and(|state| state.selection == action.interface && state.preferred())
+            .is_some_and(|state| state.selection == interface && state.preferred())
             && matching.next().is_none()
     }
 
-    fn acceptable(action: DiscoveryAction, route: &RouteObservation) -> bool {
-        let source = action.interface.address;
-        let kind = match action.mode {
-            DiscoveryMode::Entry | DiscoveryMode::Exit => RouteKind::Broadcast,
-            DiscoveryMode::AnswerEntry => RouteKind::Unicast,
-            DiscoveryMode::Absence => return false,
-        };
-        route.destination == *action.destination.ip()
-            && route.interface_index == action.interface.index
+    fn acceptable_route(
+        interface: InterfaceSelection,
+        destination: Ipv4Addr,
+        kind: RouteKind,
+        route: &RouteObservation,
+    ) -> bool {
+        let source = interface.address;
+        route.destination == destination
+            && route.interface_index == interface.index
             && route.kind == kind
             && route.gateway.is_none()
             && !route.complex_nexthop
@@ -44,26 +46,55 @@ mod platform {
             && route.preferred_source.is_none_or(|ip| ip == source)
     }
 
-    pub(super) fn check(action: DiscoveryAction) -> io::Result<()> {
-        if !preferred(action, &linux_route::address_states()?) {
+    fn route_kind(mode: DiscoveryMode) -> io::Result<RouteKind> {
+        match mode {
+            DiscoveryMode::Entry | DiscoveryMode::Exit => Ok(RouteKind::Broadcast),
+            DiscoveryMode::AnswerEntry => Ok(RouteKind::Unicast),
+            DiscoveryMode::Absence => Err(rejected()),
+        }
+    }
+
+    fn check_route(
+        interface: InterfaceSelection,
+        destination: Ipv4Addr,
+        kind: RouteKind,
+    ) -> io::Result<()> {
+        if !preferred(interface, &linux_route::address_states()?) {
             return Err(rejected());
         }
-        let route = linux_route::route(
-            action.interface.address,
-            *action.destination.ip(),
-            action.interface.index,
-        )?;
-        if !acceptable(action, &route) || !preferred(action, &linux_route::address_states()?) {
+        let route = linux_route::route(interface.address, destination, interface.index)?;
+        if !acceptable_route(interface, destination, kind, &route)
+            || !preferred(interface, &linux_route::address_states()?)
+        {
             return Err(rejected());
         }
         Ok(())
+    }
+
+    pub(super) fn check(action: DiscoveryAction) -> io::Result<()> {
+        check_route(
+            action.interface,
+            *action.destination.ip(),
+            route_kind(action.mode)?,
+        )
+    }
+
+    pub(super) fn check_text(
+        interface: InterfaceSelection,
+        destination: Ipv4Addr,
+    ) -> io::Result<()> {
+        check_route(interface, destination, RouteKind::Unicast)
     }
 
     #[cfg(test)]
     mod tests {
         use super::*;
         use crate::preflight::tests::{action, selection};
-        use std::net::Ipv4Addr;
+        fn acceptable(action: DiscoveryAction, route: &RouteObservation) -> bool {
+            route_kind(action.mode).is_ok_and(|kind| {
+                acceptable_route(action.interface, *action.destination.ip(), kind, route)
+            })
+        }
 
         fn state() -> AddressState {
             AddressState {
@@ -77,18 +108,18 @@ mod platform {
         #[test]
         fn exact_preferred_address_without_aliases() {
             let action = action(DiscoveryMode::Entry);
-            assert!(preferred(action, &[state()]));
-            assert!(!preferred(action, &[]));
-            assert!(!preferred(action, &[state(), state()]));
+            assert!(preferred(action.interface, &[state()]));
+            assert!(!preferred(action.interface, &[]));
+            assert!(!preferred(action.interface, &[state(), state()]));
             let mut changed = state();
             changed.selection.prefix = 25;
-            assert!(!preferred(action, &[changed]));
+            assert!(!preferred(action.interface, &[changed]));
             let mut changed = state();
             changed.flags = 0x40;
-            assert!(!preferred(action, &[changed]));
+            assert!(!preferred(action.interface, &[changed]));
             changed.flags = 0;
             changed.preferred_lifetime = 0;
-            assert!(!preferred(action, &[changed]));
+            assert!(!preferred(action.interface, &[changed]));
         }
 
         fn route(action: DiscoveryAction) -> RouteObservation {
@@ -387,6 +418,14 @@ pub(crate) fn check(action: DiscoveryAction) -> io::Result<()> {
         let _ = action;
         Err(rejected())
     }
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+pub(crate) fn check_text(
+    interface: lanlink_core::discovery_policy::InterfaceSelection,
+    destination: std::net::Ipv4Addr,
+) -> io::Result<()> {
+    platform::check_text(interface, destination)
 }
 
 #[cfg(test)]

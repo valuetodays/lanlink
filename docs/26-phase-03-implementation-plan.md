@@ -279,3 +279,16 @@ C1 增量：
 - 单 owner 单调 Duration，整数 token bucket：初始全局 16 令牌、每 peer 4，分别以每秒 16/4 速率连续补充、上限同 burst；纳秒记账保留分数，长间隔不无限累积；只在两个桶均有额度时同时扣 1，任一不足/未授权不扣任何额度。不因未知源分配桶，不因本地 dispatch 失败返还。所有新 SENDMSG、retry、ACK 必须走同一个准入口；实际调用者先验证发送就绪和 native preflight，Allowed 后才分配报文号/保留 attempt，限流的 ACK 立即放弃，retry 继续受原 SendState deadline/attempt 约束。C1 无发包及队列，不提前 D1 的公平轮转与 per-poll 预算接入。
 - 显式 revoke、观测到 stale/offline/forgotten/reappeared 或失去在线 freshness 均永久移除该会话 grant；当前网卡授权/本机地址集合变化关闭整个文本策略，恢复 snapshot 不能自动重新开放。调用者必须应用每次发现变化（即使同 poll 失联又恢复）及原生 snapshot refresh，并及时 drain 有界 revoke 列表以关闭对应发送/接收决策；未接入 D1 时本模块不能自行感知 OS/网络事件。重新授权只允许显式创建新会话，不在旧会话中反复删除添加令牌桶。
 - 新增 9 项 Core 确定性测试：allowlist 上限与重复、scope/源/目的/端口/身份/ACK、网络地址/广播/本机/外网、单 peer 精确分数 refill、全局共享预算、未知源不消耗、过期及重新出现不恢复、同 poll 离线及重现、显式撤销/网卡变化/时钟逆行。预期 Core 137、Desktop 46，以实际 CI 为准；未运行本地 cargo。仍保持 P02 #249 及家庭实机遗留，未启用实际文本。
+
+
+## 20. P03.03C1 Main 实证及 P03.03C2a Linux 原生文本单播（2026-12-25）
+
+C1 [PR #117](https://github.com/valuetodays/lanlink/pull/117) 已合并，精确修复后 head `f8b6475cc51f1bae25791442a6dc92f922136243`；最初 #339 fmt 失败，修复后 [PR 产品 CI #340](https://github.com/valuetodays/lanlink/actions/runs/51793839733) / [Desktop #54](https://github.com/valuetodays/lanlink/actions/runs/51793839708) 双平台 success。实际 main `98c78acf41519d1c35777f8a550473665df508e3`，[产品 #341](https://github.com/valuetodays/lanlink/actions/runs/51794373624) / [Desktop #55](https://github.com/valuetodays/lanlink/actions/runs/51794373599) 双平台 success；实际日志 Windows/Ubuntu 分别 Core 137/137（text_policy 9/9）、Desktop 46/46，以上套件零失败、零忽略。既有隔离 fixture 由对应门禁独立执行，不将测试总数解释为实机验收。
+
+C2a 实施边界（待当前 PR/Main CI 实证）：
+
+- LinuxScopedUdp 复用同一个 device-bound UDP/2425 socket、IP_PKTINFO、MSG_DONTROUTE、完整数据/控制缓冲与 sticky revoke；不新增 socket、不调用普通 send_to、不把文本伪造为 ANSENTRY。专用 preflight_text/send_text 只接受选定接口和严格 SENDMSG/RECVMSG envelope；目的为直连远端单播、非任意本地地址且端口非零。共享 Linux 路由/地址观察谓词明确要求 unicast、无 gateway、无复杂 nexthop，保留 discovery broadcast/answer 原语义。准备阶段 preflight 不发包，真正 send 再次预检。原有单 datagram receive 接口保留，识别到合法文本/ACK 但目的不是选中本地单播地址时丢弃；完整 envelope 解析及精确 PeerKey 授权仍是后续 owner 责任，不能把接收原始字节视为文本交付。授权/设备/路由观察失败封闭，错误调用拒绝不发包。
+- 扩展原有 Linux 必需 CI 隔离 user/netns 双 veth fixture（原 discovery/Release daemon 回归保留）：同一 socket 正常 SENDMSG 与 RECVMSG 双向，实际 source/destination/interface metadata、广播/错误网卡/非本地链路/自身/零端口/非法类型拒绝，超限报文无截断交付，实际 gateway 路由拒绝/永久撤销、端口重新绑定，未选链路无出站。只用合成 TEST-NET 地址和内容，不用宿主实体网络。增加纯 native scope 单测；保持原 CI job 与 Runner，不降低 fmt/Clippy/build/test 门禁。
+- C1 peer allowlist/节流尚未接入该 native API；Windows C2b、D1 owner/队列/ACK 状态、D2 全链路隔离、E Daemon opt-in、P03.04 IPC/GUI/CLI 均不提前。C2a 不代表文本产品可用或真实 LAN/飞秋兼容。P02 固定候选 #249 及家庭实机遗留不变。
+
+**PR #118 首轮诊断**：产品 #342 两端 fmt 失败；按实际差异修正后 #343 Ubuntu 编译、单测及前置回归通过，但隔离 fixture 在 blackhole 负例失败（job 160130907077），未达到预期撤销。native 查询显式指定源与出站接口，blackhole 刺激未产生预期拒绝，不能将该负例当作实证；改为同一隔离链路上 gateway /32 路由，并用相同 source/oif 的实际只读 route get 确认 stimulus，既有 native 无 gateway 判据不变。修改后重新执行全量 CI，不提高超时、不跳过测试。
