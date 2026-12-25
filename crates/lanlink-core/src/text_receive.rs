@@ -144,7 +144,14 @@ impl ReceiveState {
         authorized_peer: Option<&PeerKey>,
         datagram: &[u8],
     ) -> Result<ReceiveOutcome, ReceiveError> {
-        self.receive_inner(now, interface_scope, endpoint, authorized_peer, datagram, None)
+        self.receive_inner(
+            now,
+            interface_scope,
+            endpoint,
+            authorized_peer,
+            datagram,
+            None,
+        )
     }
 
     fn receive_inner(
@@ -194,7 +201,10 @@ impl ReceiveState {
         self.advance(now)?;
         // Conservative initial owner contract: full inbox rejects all text
         // (including duplicates), but the ACK branch above is independent.
-        if inbox.as_ref().is_some_and(|queue| queue.len() >= INBOX_CAPACITY) {
+        if inbox
+            .as_ref()
+            .is_some_and(|queue| queue.len() >= INBOX_CAPACITY)
+        {
             return Ok(ReceiveOutcome::without_ack(ReceiveDisposition::QueueFull));
         }
         let key = (peer.clone(), envelope.packet_number);
@@ -322,7 +332,9 @@ impl TextInbox {
         datagram: &[u8],
     ) -> Result<ReceiveOutcome, ReceiveError> {
         if self.closed {
-            return Ok(ReceiveOutcome::without_ack(ReceiveDisposition::Unauthorized));
+            return Ok(ReceiveOutcome::without_ack(
+                ReceiveDisposition::Unauthorized,
+            ));
         }
         self.state.receive_inner(
             now,
@@ -665,7 +677,9 @@ mod tests {
     }
 
     fn inbox_receive(inbox: &mut TextInbox, t: u64, p: &PeerKey, bytes: &[u8]) -> ReceiveOutcome {
-        inbox.receive(Duration::from_secs(t), ingress(p), Some(p), bytes).unwrap()
+        inbox
+            .receive(Duration::from_secs(t), ingress(p), Some(p), bytes)
+            .unwrap()
     }
 
     #[test]
@@ -729,7 +743,8 @@ mod tests {
         let mut inbox = TextInbox::new(ReceivePolicy {
             capacity: 1,
             retention: Duration::from_secs(10),
-        }).unwrap();
+        })
+        .unwrap();
         assert!(inbox_receive(&mut inbox, 0, &p, MESSAGE).ack.is_some());
         inbox.pop().unwrap();
         assert_eq!(
@@ -737,7 +752,10 @@ mod tests {
             ReceiveOutcome::without_ack(ReceiveDisposition::CapacityReached)
         );
         assert!(inbox.is_empty());
-        assert_eq!(inbox_receive(&mut inbox, 10, &p, NO_ACK).disposition, ReceiveDisposition::Accepted);
+        assert_eq!(
+            inbox_receive(&mut inbox, 10, &p, NO_ACK).disposition,
+            ReceiveDisposition::Accepted
+        );
         assert_eq!(inbox.len(), 1);
     }
 
@@ -747,7 +765,8 @@ mod tests {
         let mut inbox = TextInbox::new(ReceivePolicy {
             capacity: 1,
             retention: Duration::from_secs(10),
-        }).unwrap();
+        })
+        .unwrap();
         assert!(inbox_receive(&mut inbox, 0, &p, MESSAGE).ack.is_some());
         assert_eq!(inbox.advance(Duration::from_secs(10)).unwrap(), 1);
         assert_eq!(
@@ -763,7 +782,10 @@ mod tests {
         assert_eq!(inbox.pop().unwrap().body, "hello");
         // Once consumed and past retention, old packet numbers may be accepted
         // again; this is bounded deduplication, not permanent replay protection.
-        assert_eq!(inbox_receive(&mut inbox, 11, &p, MESSAGE).disposition, ReceiveDisposition::Accepted);
+        assert_eq!(
+            inbox_receive(&mut inbox, 11, &p, MESSAGE).disposition,
+            ReceiveDisposition::Accepted
+        );
     }
 
     #[test]
@@ -796,13 +818,19 @@ mod tests {
         let mut inbox = inbox();
         let now = Duration::from_secs(1);
         assert_eq!(
-            inbox.receive(now, ingress(&p), None, MESSAGE).unwrap().disposition,
+            inbox
+                .receive(now, ingress(&p), None, MESSAGE)
+                .unwrap()
+                .disposition,
             ReceiveDisposition::Unauthorized
         );
         let mut wrong = ingress(&p);
         wrong.interface_index += 1;
         assert_eq!(
-            inbox.receive(now, wrong, Some(&p), MESSAGE).unwrap().disposition,
+            inbox
+                .receive(now, wrong, Some(&p), MESSAGE)
+                .unwrap()
+                .disposition,
             ReceiveDisposition::Unauthorized
         );
         assert_eq!(
@@ -822,5 +850,4 @@ mod tests {
         );
         assert_eq!(inbox.len(), 1);
     }
-
 }
