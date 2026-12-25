@@ -7,6 +7,7 @@ use lanlink_core::discovery_policy::{
 };
 use lanlink_core::ipmsg_discovery::{DiscoveryEnvelope, DiscoveryMode};
 use lanlink_core::ipmsg_text::{TextEncoding, TextEnvelope, TextPayload};
+use lanlink_core::packet_journal::PersistentPacketNumbers;
 use lanlink_core::packet_numbers::DiscoveryNumbers;
 #[cfg(test)]
 use lanlink_core::packet_numbers::SharedPacketNumbers;
@@ -35,9 +36,10 @@ fn invalid(message: &'static str) -> io::Error {
 }
 
 // The shared in-memory source is available only to deterministic fixtures.
-// A durable owner and explicit native activation are separate later steps.
+// Persistent sessions own the locked journal; text activation remains separate.
 enum Numbers {
     Legacy(DiscoveryNumbers),
+    Persistent(PersistentPacketNumbers),
     #[cfg(test)]
     Shared(SharedPacketNumbers),
 }
@@ -45,16 +47,27 @@ enum Numbers {
 impl Numbers {
     fn discovery(&mut self) -> io::Result<u64> {
         match self {
-            Self::Legacy(numbers) => numbers.allocate(),
+            Self::Persistent(numbers) => numbers
+                .allocate()
+                .map(u64::from)
+                .map_err(|_| invalid("persistent packet sequence unavailable")),
+            Self::Legacy(numbers) => numbers
+                .allocate()
+                .map_err(|_| invalid("discovery packet sequence exhausted")),
             #[cfg(test)]
-            Self::Shared(numbers) => numbers.allocate().map(u64::from),
+            Self::Shared(numbers) => numbers
+                .allocate()
+                .map(u64::from)
+                .map_err(|_| invalid("discovery packet sequence exhausted")),
         }
-        .map_err(|_| invalid("discovery packet sequence exhausted"))
     }
 
     fn text(&mut self) -> io::Result<u32> {
         match self {
             Self::Legacy(_) => Err(invalid("shared number owner required")),
+            Self::Persistent(numbers) => numbers
+                .allocate()
+                .map_err(|_| invalid("persistent packet sequence unavailable")),
             #[cfg(test)]
             Self::Shared(numbers) => numbers
                 .allocate()
@@ -63,9 +76,11 @@ impl Numbers {
     }
 
     fn close(&mut self) {
-        #[cfg(test)]
-        if let Self::Shared(numbers) = self {
-            numbers.close();
+        match self {
+            Self::Legacy(_) => {}
+            Self::Persistent(numbers) => numbers.close(),
+            #[cfg(test)]
+            Self::Shared(numbers) => numbers.close(),
         }
     }
 }
@@ -78,6 +93,26 @@ struct Identity {
 
 impl Identity {
     fn new(name: &[u8], host: &[u8], next_packet: u64) -> io::Result<Self> {
+        Self::validate(name, host, next_packet)?;
+        let numbers = DiscoveryNumbers::new(next_packet)
+            .map_err(|_| invalid("discovery packet sequence exhausted"))?;
+        Ok(Self {
+            name: name.to_vec(),
+            host: host.to_vec(),
+            numbers: Numbers::Legacy(numbers),
+        })
+    }
+
+    fn persistent(name: &[u8], host: &[u8], numbers: PersistentPacketNumbers) -> io::Result<Self> {
+        Self::validate(name, host, 1)?;
+        Ok(Self {
+            name: name.to_vec(),
+            host: host.to_vec(),
+            numbers: Numbers::Persistent(numbers),
+        })
+    }
+
+    fn validate(name: &[u8], host: &[u8], next_packet: u64) -> io::Result<()> {
         let envelope = DiscoveryEnvelope {
             packet_number: next_packet,
             sender_name: name,
@@ -87,14 +122,8 @@ impl Identity {
         };
         envelope
             .encode()
-            .map_err(|_| invalid("invalid discovery identity"))?;
-        let numbers = DiscoveryNumbers::new(next_packet)
-            .map_err(|_| invalid("discovery packet sequence exhausted"))?;
-        Ok(Self {
-            name: name.to_vec(),
-            host: host.to_vec(),
-            numbers: Numbers::Legacy(numbers),
-        })
+            .map(|_| ())
+            .map_err(|_| invalid("invalid discovery identity"))
     }
 
     fn encode(&mut self, mode: DiscoveryMode) -> io::Result<Vec<u8>> {
@@ -590,7 +619,27 @@ impl DiscoverySession {
             return Err(invalid("exactly one discovery interface required"));
         };
         let identity = Identity::new(name, host, packet_seed)?;
-        let transport = NativeUdp::bind(*selection)?;
+        Self::bind_identity(*selection, identity)
+    }
+
+    /// Consume an already recovered, locked journal. No text grant is created;
+    /// the caller is responsible for namespace authority and Daemon ownership.
+    /// Failure burns the reserved range; there is no legacy fallback.
+    pub fn bind_persistent(
+        selections: &[InterfaceSelection],
+        name: &[u8],
+        host: &[u8],
+        numbers: PersistentPacketNumbers,
+    ) -> io::Result<Self> {
+        let [selection] = selections else {
+            return Err(invalid("exactly one discovery interface required"));
+        };
+        let identity = Identity::persistent(name, host, numbers)?;
+        Self::bind_identity(*selection, identity)
+    }
+
+    fn bind_identity(selection: InterfaceSelection, identity: Identity) -> io::Result<Self> {
+        let transport = NativeUdp::bind(selection)?;
         let scope = transport.scheduler_scope();
         Ok(Self {
             inner: Session::new(transport, scope, identity)?,
@@ -770,10 +819,14 @@ mod tests {
     // The fake fixture selects the shared source before the first discovery
     // header, and explicitly grants only peers observed in that same scope.
     fn text_session(peers: &[u8], last: u32) -> Session<Fake> {
-        let mut session = session();
         let numbers = SharedPacketNumbers::new(1, 10, last).unwrap();
         let epoch = numbers.epoch();
-        session.identity.numbers = Numbers::Shared(numbers);
+        text_session_with_numbers(peers, Numbers::Shared(numbers), epoch)
+    }
+
+    fn text_session_with_numbers(peers: &[u8], numbers: Numbers, epoch: u64) -> Session<Fake> {
+        let mut session = session();
+        session.identity.numbers = numbers;
         session.transport.snapshot = vec![InterfaceAddress {
             selection: selection(),
             up: true,
@@ -833,6 +886,121 @@ mod tests {
 
     fn send_record(session: &Session<Fake>, id: MessageId) -> &lanlink_core::text_send::SendRecord {
         session.text.as_ref().unwrap().send.record(id).unwrap()
+    }
+
+    struct JournalFixture(std::path::PathBuf);
+
+    impl JournalFixture {
+        fn new() -> Self {
+            use std::sync::atomic::{AtomicU64, Ordering};
+            static NEXT: AtomicU64 = AtomicU64::new(0);
+            let directory = std::env::temp_dir().join(format!(
+                "lanlink-session-journal-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+            std::fs::create_dir(&directory).unwrap();
+            let fixture = Self(directory);
+            PersistentPacketNumbers::provision(&fixture.path()).unwrap();
+            fixture
+        }
+
+        fn path(&self) -> std::path::PathBuf {
+            self.0.join("numbers")
+        }
+
+        fn open(&self) -> PersistentPacketNumbers {
+            PersistentPacketNumbers::open(&self.path()).unwrap()
+        }
+    }
+
+    impl Drop for JournalFixture {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn persistent_session_shares_wire_numbers_and_burns_unused_range() {
+        let fixture = JournalFixture::new();
+        let numbers = fixture.open();
+        let epoch = numbers.epoch();
+        let through = numbers.reserved_through();
+        let mut session = text_session_with_numbers(&[2], Numbers::Persistent(numbers), epoch);
+        for (index, (_, bytes)) in session.transport.sent.iter().enumerate() {
+            assert_eq!(
+                DiscoveryEnvelope::parse(bytes).unwrap().packet_number,
+                index as u64 + 1
+            );
+        }
+        assert_eq!(session.transport.sent.len(), 2);
+        let id = submitted(&mut session, 2, 0, true);
+        assert_eq!(id.session, epoch);
+        assert_eq!(send_record(&session, id).packet_number(), 3);
+        let original = session.transport.text_sent[0].2.clone();
+        session.poll(Duration::from_secs(2)).unwrap();
+        assert_eq!(session.transport.text_sent.len(), 2);
+        assert_eq!(session.transport.text_sent[1].2, original);
+        enqueue(&mut session, text_packet(2, 77, true));
+        session.poll(Duration::from_secs(3)).unwrap();
+        assert_eq!(session.transport.text_sent.len(), 3);
+        let ack = TextEnvelope::parse(&session.transport.text_sent[2].2).unwrap();
+        assert_eq!(ack.packet_number, 4);
+        assert_eq!(
+            ack.payload,
+            TextPayload::Ack {
+                original_packet_number: 77
+            }
+        );
+        let next = submitted(&mut session, 2, 3, false);
+        assert_eq!(send_record(&session, next).packet_number(), 5);
+        session.stop(Duration::from_secs(3)).unwrap();
+        assert_eq!(
+            DiscoveryEnvelope::parse(&session.transport.sent.last().unwrap().1)
+                .unwrap()
+                .packet_number,
+            6
+        );
+        assert!(session.transport.revoked);
+        assert!(session.identity.numbers.text().is_err());
+        assert!(PersistentPacketNumbers::open(&fixture.path()).is_err());
+        drop(session);
+        let mut reopened = fixture.open();
+        assert_eq!(reopened.epoch(), epoch + 1);
+        assert_eq!(reopened.allocate().unwrap(), through + 1);
+    }
+
+    #[test]
+    fn closed_persistent_source_revokes_session_without_emitting_packet() {
+        let fixture = JournalFixture::new();
+        let mut session = session();
+        session.identity = Identity::persistent(b"local", b"host", fixture.open()).unwrap();
+        session.identity.numbers.close();
+        assert!(session.poll(Duration::ZERO).is_err());
+        assert!(session.transport.revoked);
+        assert!(session.scheduler.is_none());
+        assert!(session.transport.sent.is_empty());
+        assert!(session.transport.text_sent.is_empty());
+        assert!(session.poll(Duration::ZERO).is_err());
+        assert!(PersistentPacketNumbers::open(&fixture.path()).is_err());
+    }
+
+    #[test]
+    fn persistent_bind_rejects_invalid_input_without_opening_socket() {
+        let fixture = JournalFixture::new();
+        let numbers = fixture.open();
+        let through = numbers.reserved_through();
+        assert!(DiscoverySession::bind_persistent(&[], b"local", b"host", numbers).is_err());
+        let numbers = fixture.open();
+        assert_eq!(numbers.epoch(), 2);
+        assert_eq!(numbers.reserved_through(), through * 2);
+        assert!(
+            DiscoverySession::bind_persistent(&[selection()], b"bad:name", b"host", numbers)
+                .is_err()
+        );
+        let mut reopened = fixture.open();
+        assert_eq!(reopened.epoch(), 3);
+        assert_eq!(reopened.allocate().unwrap(), through * 2 + 1);
     }
 
     #[test]
