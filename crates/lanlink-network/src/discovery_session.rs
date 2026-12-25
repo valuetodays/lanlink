@@ -1563,7 +1563,14 @@ mod tests {
                 == SendStatus::OutcomeUnknown
         });
         assert_eq!(
-            session.text.as_ref().unwrap().send.record(lost).unwrap().attempts(),
+            session
+                .text
+                .as_ref()
+                .unwrap()
+                .send
+                .record(lost)
+                .unwrap()
+                .attempts(),
             3
         );
         let timed_out = session
@@ -1575,7 +1582,14 @@ mod tests {
             s.text.as_ref().unwrap().inbox.len() == 1
         });
         assert_eq!(
-            session.text.as_ref().unwrap().send.record(lost).unwrap().status(),
+            session
+                .text
+                .as_ref()
+                .unwrap()
+                .send
+                .record(lost)
+                .unwrap()
+                .status(),
             SendStatus::OutcomeUnknown
         );
         // Leave the witness queued: peer EXIT must discard it and terminate
@@ -1587,7 +1601,11 @@ mod tests {
         native_wait(&mut session, start, Duration::from_secs(3), |s| {
             let text = s.text.as_ref().unwrap();
             !text.policy.has_grant(&peer)
-                && s.scheduler.as_ref().unwrap().peers().is_online_at(&peer, start.elapsed())
+                && s.scheduler
+                    .as_ref()
+                    .unwrap()
+                    .peers()
+                    .is_online_at(&peer, start.elapsed())
         });
         let quiet_until = std::time::Instant::now() + Duration::from_millis(2300);
         while std::time::Instant::now() < quiet_until {
