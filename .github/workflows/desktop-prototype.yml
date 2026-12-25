@@ -51,7 +51,9 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libgl1-mesa-dev libgl1-mesa-dri libx11-dev libxkbcommon-dev libwayland-dev xvfb xauth
+          sudo apt-get install -y --no-install-recommends libgl1-mesa-dev libgl1-mesa-dri libx11-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev xvfb xauth
+          # xkbcommon-dl loads its X11 backend at runtime, not at Cargo link time.
+          python -c 'import ctypes; ctypes.CDLL("libxkbcommon-x11.so")'
       - name: Candidate locked formatting, clippy and tests
         shell: bash
         run: |
