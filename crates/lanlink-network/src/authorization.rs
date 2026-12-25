@@ -341,7 +341,10 @@ mod tests {
             ));
         }
         assert!(!guard.text_allowed(selected(), SocketAddrV4::new(*valid.ip(), 0)));
-        assert!(!guard.text_allowed(selected(), SocketAddrV4::new(Ipv4Addr::LOCALHOST, DISCOVERY_PORT)));
+        assert!(!guard.text_allowed(
+            selected(),
+            SocketAddrV4::new(Ipv4Addr::LOCALHOST, DISCOVERY_PORT)
+        ));
     }
 
     #[test]
