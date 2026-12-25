@@ -1330,13 +1330,15 @@ mod tests {
         assert_eq!(second.transport.sent.len(), 1);
     }
 
-    // This unit-binary fixture is intentionally excluded from ordinary cargo
-    // test. CI runs the exact test in a fresh user/net namespace with two
-    // synthetic veth links; no test-only authorization bypass exists.
+    // Shared fixture setup. Actual discovery and native authorization are
+    // required before the private test owner can grant text access.
     #[cfg(target_os = "linux")]
-    #[test]
-    #[ignore = "requires private D2a Linux namespace fixture"]
-    fn native_text_session_roundtrip_in_private_namespace() {
+    fn native_text_fixture() -> (
+        Session<NativeUdp>,
+        InterfaceSelection,
+        PeerKey,
+        std::time::Instant,
+    ) {
         use std::time::Instant;
 
         let expected = std::env::var("LANLINK_D2_NETNS").unwrap();
@@ -1431,6 +1433,19 @@ mod tests {
             retry_first: false,
             closed_results: Vec::new(),
         });
+        (session, selected, peer, start)
+    }
+
+    // These unit-binary fixtures are intentionally excluded from ordinary
+    // cargo test and run explicitly in a fresh private user/net namespace.
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "requires private D2a Linux namespace fixture"]
+    fn native_text_session_roundtrip_in_private_namespace() {
+        use std::time::Instant;
+
+        let (mut session, selected, peer, start) = native_text_fixture();
+        let epoch = session.text.as_ref().unwrap().epoch;
         let id = session
             .submit_text(start.elapsed(), &peer, "synthetic", true)
             .unwrap()
@@ -1470,6 +1485,142 @@ mod tests {
         );
         let _replacement = NativeUdp::bind(selected).unwrap();
         println!("[PASS] D2a NativeUdp session ACK retry duplicate and port release");
+    }
+
+    #[cfg(target_os = "linux")]
+    fn native_wait(
+        session: &mut Session<NativeUdp>,
+        start: std::time::Instant,
+        limit: Duration,
+        condition: impl Fn(&Session<NativeUdp>) -> bool,
+    ) {
+        let deadline = std::time::Instant::now() + limit;
+        loop {
+            session.poll(start.elapsed()).unwrap();
+            if condition(session) {
+                return;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "private fault exchange deadline"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "requires private D2b Linux namespace fixture"]
+    fn native_text_session_faults_in_private_namespace() {
+        use lanlink_core::text_receive::INBOX_CAPACITY;
+
+        let (mut session, selected, peer, start) = native_text_fixture();
+        let lost = session
+            .submit_text(start.elapsed(), &peer, "timeout", true)
+            .unwrap()
+            .unwrap();
+        let barrier = session
+            .submit_text(start.elapsed(), &peer, "barrier", true)
+            .unwrap()
+            .unwrap();
+        // The peer sends 64 distinct no-ACK messages in intentionally
+        // descending-first order, then an overflow request and barrier ACK.
+        native_wait(&mut session, start, Duration::from_secs(3), |s| {
+            let text = s.text.as_ref().unwrap();
+            text.inbox.len() == INBOX_CAPACITY
+                && text.send.record(barrier).unwrap().status() == SendStatus::AckMatched
+        });
+        {
+            let text = session.text.as_mut().unwrap();
+            let first = text.inbox.pop().unwrap();
+            assert_eq!(first.peer, peer);
+            assert_eq!(first.packet_number, 301);
+            assert_eq!(first.body, "batch");
+        }
+        // This actual datagram tells the peer that one queue slot is free.
+        let released = session
+            .submit_text(start.elapsed(), &peer, "released", false)
+            .unwrap()
+            .unwrap();
+        native_wait(&mut session, start, Duration::from_secs(3), |s| {
+            s.text.as_ref().unwrap().inbox.len() == INBOX_CAPACITY
+        });
+        {
+            let text = session.text.as_mut().unwrap();
+            for number in std::iter::once(300).chain(302..=364) {
+                let message = text.inbox.pop().unwrap();
+                assert_eq!(message.peer, peer);
+                assert_eq!(message.packet_number, number);
+                assert_eq!(
+                    message.body,
+                    if number == 364 { "overflow" } else { "batch" }
+                );
+            }
+            assert!(text.inbox.is_empty());
+        }
+        native_wait(&mut session, start, Duration::from_secs(10), |s| {
+            s.text.as_ref().unwrap().send.record(lost).unwrap().status()
+                == SendStatus::OutcomeUnknown
+        });
+        assert_eq!(
+            session.text.as_ref().unwrap().send.record(lost).unwrap().attempts(),
+            3
+        );
+        let timed_out = session
+            .submit_text(start.elapsed(), &peer, "timed-out", false)
+            .unwrap()
+            .unwrap();
+        // Peer sends the real late ACK followed by a no-ACK witness message.
+        native_wait(&mut session, start, Duration::from_secs(3), |s| {
+            s.text.as_ref().unwrap().inbox.len() == 1
+        });
+        assert_eq!(
+            session.text.as_ref().unwrap().send.record(lost).unwrap().status(),
+            SendStatus::OutcomeUnknown
+        );
+        // Leave the witness queued: peer EXIT must discard it and terminate
+        // the pending outbound record; rediscovery must not restore the grant.
+        let revoked = session
+            .submit_text(start.elapsed(), &peer, "revoke", true)
+            .unwrap()
+            .unwrap();
+        native_wait(&mut session, start, Duration::from_secs(3), |s| {
+            let text = s.text.as_ref().unwrap();
+            !text.policy.has_grant(&peer)
+                && s.scheduler.as_ref().unwrap().peers().is_online_at(&peer, start.elapsed())
+        });
+        let quiet_until = std::time::Instant::now() + Duration::from_millis(2300);
+        while std::time::Instant::now() < quiet_until {
+            session.poll(start.elapsed()).unwrap();
+            let text = session.text.as_ref().unwrap();
+            assert!(text.inbox.is_empty());
+            assert!(!text.policy.has_grant(&peer));
+            let record = text.send.record(revoked).unwrap();
+            assert_eq!(record.status(), SendStatus::OutcomeUnknown);
+            assert_eq!(record.attempts(), 1);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(
+            session
+                .submit_text(start.elapsed(), &peer, "denied", true)
+                .unwrap()
+                .is_none()
+        );
+        session.abort();
+        assert!(session.transport.is_revoked());
+        assert!(session.scheduler.is_none());
+        assert_eq!(
+            session.text.as_ref().unwrap().closed_results,
+            vec![
+                (lost, SendStatus::OutcomeUnknown),
+                (barrier, SendStatus::AckMatched),
+                (released, SendStatus::SentWithoutAck),
+                (timed_out, SendStatus::SentWithoutAck),
+                (revoked, SendStatus::OutcomeUnknown),
+            ]
+        );
+        let _replacement = NativeUdp::bind(selected).unwrap();
+        println!("[PASS] D2b NativeUdp queue overflow late ACK and peer revocation");
     }
 
     #[test]
