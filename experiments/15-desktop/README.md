@@ -15,7 +15,7 @@
 - [Slint FAQ](https://slint.dev/faqs)、[Slint 许可选项](https://slint.dev/pricing)、[测试 backend 文档](https://docs.slint.dev/latest/docs/rust/i_slint_backend_testing/)。
 - [Qt 许可文档](https://doc.qt.io/qt-6/licensing.html)、[CXX-Qt 文档](https://kdab.github.io/cxx-qt/book/)。
 
-维护者同日最新决定（docs/25 §0）：egui/eframe 首选，Slint 对照/备用，Qt 暂缓；上述 Qt 资料仅保留历史记录，不安装 SDK、不制作 Qt 原型。优先完成 P03–P05 核心通信，最小桌面原型够用即可，不要求先做两个完整原型。优先 egui 的假设是 Rust 原生接入成本较低，而非已证实性能或交互优越。实际选择版本后核对 MSRV、锁文件与全依赖许可；不改变仓库 Apache-2.0 源码许可，不把 Slint 测试 backend 商业功能或 Qt 特定模块许可当成免费无条件可分发。没有选择最终框架，不承诺实际兼容或性能。如果某候选使用环境或许可不合适，保留失败原因并用可比较证据决定下一步。
+维护者同日最新决定（docs/25 §0）：egui/eframe 首选，Slint 对照/备用，Qt 暂缓；上述 Qt 资料仅保留历史记录，不安装 SDK、不制作 Qt 原型。GUI 为主要核心入口，CLI 为调试/无桌面环境正式辅助入口；先完成最小 egui 原型，再与通信能力逐项接线。暂缓装饰美化而非 GUI 功能，不要求先做两个完整原型。优先 egui 的假设是 Rust 原生接入成本较低，而非已证实性能或交互优越。实际选择版本后核对 MSRV、锁文件与全依赖许可；不改变仓库 Apache-2.0 源码许可，不把 Slint 测试 backend 商业功能或 Qt 特定模块许可当成免费无条件可分发。没有选择最终框架，不承诺实际兼容或性能。如果某候选使用环境或许可不合适，保留失败原因并用可比较证据决定下一步。
 
 ## 2. 统一场景 v1
 
