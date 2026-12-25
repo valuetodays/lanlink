@@ -2,7 +2,10 @@
 use eframe::egui;
 use egui::{Context, Event, Modifiers, PointerButton, Pos2, RawInput, Rect, Vec2};
 use serde_json::{Value, json};
-use std::sync::{Arc, atomic::{AtomicU32, Ordering}};
+use std::sync::{
+    Arc,
+    atomic::{AtomicU32, Ordering},
+};
 use std::time::Duration;
 
 type AppResult<T> = Result<T, String>;
@@ -14,9 +17,21 @@ struct Device {
 }
 
 const DEVICES: [Device; 3] = [
-    Device { id: "windows-demo", name: "Windows Demo", state: "online" },
-    Device { id: "ubuntu-demo", name: "Ubuntu Demo", state: "stale" },
-    Device { id: "offline-demo", name: "Offline Demo", state: "offline" },
+    Device {
+        id: "windows-demo",
+        name: "Windows Demo",
+        state: "online",
+    },
+    Device {
+        id: "ubuntu-demo",
+        name: "Ubuntu Demo",
+        state: "stale",
+    },
+    Device {
+        id: "offline-demo",
+        name: "Offline Demo",
+        state: "offline",
+    },
 ];
 
 #[derive(Default)]
@@ -50,7 +65,11 @@ impl Prototype {
     fn draw(&mut self, ctx: &Context) -> Controls {
         let mut controls = Controls::default();
         if ctx.style().visuals.dark_mode != self.dark {
-            let visuals = if self.dark { egui::Visuals::dark() } else { egui::Visuals::light() };
+            let visuals = if self.dark {
+                egui::Visuals::dark()
+            } else {
+                egui::Visuals::light()
+            };
             ctx.set_visuals(visuals);
         }
 
@@ -72,9 +91,12 @@ impl Prototype {
                         self.dark = !self.dark;
                     }
                 });
-                controls.filter = Some(ui.add(
-                    egui::TextEdit::singleline(&mut self.filter).hint_text("Search devices"),
-                ).rect);
+                controls.filter = Some(
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.filter).hint_text("Search devices"),
+                    )
+                    .rect,
+                );
 
                 let filter = self.filter.to_lowercase();
                 for device in &DEVICES {
@@ -107,11 +129,14 @@ impl Prototype {
                 } else {
                     ui.label("No device selected");
                 }
-                controls.composer = Some(ui.add(
-                    egui::TextEdit::multiline(&mut self.composer)
-                        .desired_rows(3)
-                        .hint_text("Compose a demo message"),
-                ).rect);
+                controls.composer = Some(
+                    ui.add(
+                        egui::TextEdit::multiline(&mut self.composer)
+                            .desired_rows(3)
+                            .hint_text("Compose a demo message"),
+                    )
+                    .rect,
+                );
                 let response = ui.add_enabled(
                     self.selected.is_some() && !self.composer.trim().is_empty(),
                     egui::Button::new("Preview message"),
@@ -198,7 +223,10 @@ impl Headless {
             self.controls = self.app.draw(ctx);
         });
         self.close_requested |= output.viewport_output.values().any(|viewport| {
-            viewport.commands.iter().any(|command| matches!(command, egui::ViewportCommand::Close))
+            viewport
+                .commands
+                .iter()
+                .any(|command| matches!(command, egui::ViewportCommand::Close))
         });
     }
 
@@ -232,7 +260,10 @@ impl Headless {
 }
 
 fn fixture_text<'a>(fixture: &'a Value, key: &str) -> AppResult<&'a str> {
-    fixture.get(key).and_then(Value::as_str).ok_or_else(|| format!("missing fixture field {key}"))
+    fixture
+        .get(key)
+        .and_then(Value::as_str)
+        .ok_or_else(|| format!("missing fixture field {key}"))
 }
 
 fn self_test() -> AppResult<Value> {
@@ -242,14 +273,28 @@ fn self_test() -> AppResult<Value> {
     let mut steps = Vec::new();
     h.frame(Vec::new());
     h.frame(Vec::new());
-    steps.push(h.step("render_initial", format!("devices:{};online:{};stale:{};offline:{}",
-        h.controls.rendered_devices, h.controls.online, h.controls.stale, h.controls.offline)));
+    steps.push(h.step(
+        "render_initial",
+        format!(
+            "devices:{};online:{};stale:{};offline:{}",
+            h.controls.rendered_devices, h.controls.online, h.controls.stale, h.controls.offline
+        ),
+    ));
     h.click(h.controls.filter)?;
     h.text(fixture_text(&fixture, "filter_query")?);
-    steps.push(h.step("filter_ubuntu", format!("devices:{};selected:{}",
-        h.controls.rendered_devices, h.app.selected.unwrap_or("none"))));
+    steps.push(h.step(
+        "filter_ubuntu",
+        format!(
+            "devices:{};selected:{}",
+            h.controls.rendered_devices,
+            h.app.selected.unwrap_or("none")
+        ),
+    ));
     h.click(h.controls.ubuntu)?;
-    steps.push(h.step("select_ubuntu", format!("selected:{}", h.app.selected.unwrap_or("none"))));
+    steps.push(h.step(
+        "select_ubuntu",
+        format!("selected:{}", h.app.selected.unwrap_or("none")),
+    ));
     h.click(h.controls.composer)?;
     h.text(fixture_text(&fixture, "composer_text")?);
     steps.push(h.step("edit_composer", h.app.composer.clone()));
@@ -262,11 +307,14 @@ fn self_test() -> AppResult<Value> {
     h.click(h.controls.accept)?;
     steps.push(h.step("accept_confirm", h.app.dialog_state()));
     h.click(h.controls.theme)?;
-    steps.push(h.step("toggle_theme", if h.ctx.style().visuals.dark_mode {
-        "theme:dark".to_owned()
-    } else {
-        "theme:light".to_owned()
-    }));
+    steps.push(h.step(
+        "toggle_theme",
+        if h.ctx.style().visuals.dark_mode {
+            "theme:dark".to_owned()
+        } else {
+            "theme:light".to_owned()
+        },
+    ));
     h.click(h.controls.close)?;
     if !h.app.closed || !h.close_requested {
         return Err("close control did not request viewport termination".to_owned());
@@ -275,11 +323,15 @@ fn self_test() -> AppResult<Value> {
 
     // Compare actual observations to the independent fixture. Never derive
     // observations from expected values.
-    let expected = fixture.get("steps").and_then(Value::as_array)
+    let expected = fixture
+        .get("steps")
+        .and_then(Value::as_array)
         .ok_or("missing expected steps")?;
-    if steps.len() != expected.len() || steps.iter().zip(expected).any(|(actual, target)| {
-        actual["action"] != target["action"] || actual["observed"] != target["expected"]
-    }) {
+    if steps.len() != expected.len()
+        || steps.iter().zip(expected).any(|(actual, target)| {
+            actual["action"] != target["action"] || actual["observed"] != target["expected"]
+        })
+    {
         return Err(format!("unexpected GUI observations: {steps:?}"));
     }
     Ok(json!({"schema": 1, "scenario": "desktop-prototype-v1",
@@ -311,10 +363,18 @@ fn native(smoke: bool) -> AppResult<()> {
         viewport: egui::ViewportBuilder::default().with_inner_size([680.0, 540.0]),
         ..Default::default()
     };
-    eframe::run_native("LanLink desktop experiment", options, Box::new(move |cc| {
-        cc.egui_ctx.set_visuals(egui::Visuals::light());
-        Ok(Box::new(NativeApp { prototype: Prototype::default(), smoke_frames: app_frames }))
-    })).map_err(|error| format!("native window failed: {error}"))?;
+    eframe::run_native(
+        "LanLink desktop experiment",
+        options,
+        Box::new(move |cc| {
+            cc.egui_ctx.set_visuals(egui::Visuals::light());
+            Ok(Box::new(NativeApp {
+                prototype: Prototype::default(),
+                smoke_frames: app_frames,
+            }))
+        }),
+    )
+    .map_err(|error| format!("native window failed: {error}"))?;
     if let Some(frames) = frames {
         if frames.load(Ordering::Relaxed) < 3 {
             return Err("native smoke lost its window before three frames".to_owned());
@@ -361,7 +421,8 @@ mod tests {
     fn preview_requires_selected_device_and_nonempty_text() {
         let mut h = Headless::new();
         h.frame(Vec::new());
-        h.click(h.controls.open_confirm).expect("disabled control is rendered");
+        h.click(h.controls.open_confirm)
+            .expect("disabled control is rendered");
         assert!(!h.app.dialog);
     }
 }
