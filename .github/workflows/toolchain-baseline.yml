@@ -432,3 +432,8 @@ jobs:
         timeout-minutes: 2
         shell: bash
         run: python tools/p02-07/verify.py ci-download --ci-extracted --isolated-account
+
+      - name: EXP-15 desktop prototype contract unit tests
+        timeout-minutes: 2
+        shell: bash
+        run: python -m unittest discover -s experiments/15-desktop -p 'test_*.py' -v

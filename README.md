@@ -8,7 +8,7 @@ A lightweight, decentralized LAN messenger and file transfer application built w
 
 ## 三个目标
 
-- **Product**：现代化局域网通信工具，支持 Windows 10/11、Ubuntu 等 Linux（首批 x64），macOS 后续验证；兼容目标飞秋版本，支持 CLI 与 GUI、文字、图片、文件双向收发、自定义皮肤与高 DPI。
+- **Product**：现代化局域网通信工具，支持 Windows 10/11、Ubuntu 等 Linux（首批 x64），macOS 后续验证；兼容目标飞秋版本，GUI 为主要产品入口，CLI 为调试、自动化及无桌面环境的正式辅助入口；文字、图片、文件双向收发、自定义皮肤与高 DPI。
 - **Engineering**：跨平台 Rust、Core / Daemon / CLI / Desktop 分层、统一滚动文件日志、自动化测试与 CI；产品开发优先，按需研究 Socket、协议及桌面技术。
 - **Research**：通过 tcpdump / Wireshark、可控故障与可重复实验理解真实网络行为。
 
@@ -93,7 +93,7 @@ cargo test --workspace --all-targets --all-features --locked
 
 直接运行构建后的 lanlink 可使用 `/help` 或 `--help`、`/version` 或 `--version`。未知命令（含尚未实现的发送命令）返回退出码 2，错误信息写 stderr；成功返回 0。`0.1.0-dev` 为内部开发版本，非正式发布 tag。`/buildinfo` 查看编译时 commit、tag、target 与 profile；本地未注入元数据时明确显示 unknown。
 
-P00.01 工具链已通过 CI 探测；P00.02 的 Cargo Workspace 与最小 CLI 已通过双平台 CI；P00.03 文件日志和静态检查已通过双平台 CI；P00.04 自动化测试基础已通过双平台 CI；P00.05 双平台 Release CI 已通过，main Ruleset 与实际阻止合并已验证；P00.06 双平台归档上传、下载校验和构建追溯已验证；P00.07 三目标机实机验收已通过，详见 [验收证据](docs/15-phase-00-acceptance.md)。[P01.06 实机验收](docs/22-phase-01-target-acceptance.md) 当前范围完成（Windows 10 延期），下一步 P02；现有 CI 双平台矩阵不扩展。近期里程碑为 P05 完成 Windows 和 Linux 下 CLI 文字、图片、文件双向收发及目标飞秋互通；Desktop 独立增量可按并行计划先行，真实通信及实机门槛不变。CLI 是正式产品，不是临时实验工具。
+P00.01 工具链已通过 CI 探测；P00.02 的 Cargo Workspace 与最小 CLI 已通过双平台 CI；P00.03 文件日志和静态检查已通过双平台 CI；P00.04 自动化测试基础已通过双平台 CI；P00.05 双平台 Release CI 已通过，main Ruleset 与实际阻止合并已验证；P00.06 双平台归档上传、下载校验和构建追溯已验证；P00.07 三目标机实机验收已通过，详见 [验收证据](docs/15-phase-00-acceptance.md)。[P01.06 实机验收](docs/22-phase-01-target-acceptance.md) 当前范围完成（Windows 10 延期），下一步 P02；现有 CI 双平台矩阵不扩展。近期里程碑为 P05 完成 Windows 和 Linux 下 GUI 主入口及 CLI 辅助入口共用的文字、图片、文件双向收发及目标飞秋互通；先行最小 Desktop，按功能逐项接入真实通信，实机门槛不变。CLI 是正式产品能力，但不是普通桌面用户的主要入口。
 
 ## 文件日志
 
