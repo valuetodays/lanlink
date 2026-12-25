@@ -6,7 +6,7 @@ use crate::discovery_policy::{
 use crate::ipmsg_discovery::valid_name;
 use crate::ipmsg_text::TextEnvelope;
 use crate::peer_table::{ChangeKind, PeerChange, PeerKey, PeerTable};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::net::SocketAddrV4;
 use std::time::Duration;
 
@@ -99,6 +99,27 @@ fn peer_in_scope(
 }
 
 impl TextPolicy {
+    /// Validate an explicit candidate allowlist against a point-in-time native
+    /// snapshot, without creating a grant. Online presence is checked by new.
+    pub fn validate_allowlist(
+        snapshot: &[InterfaceAddress],
+        selection: InterfaceSelection,
+        allowlist: &[PeerKey],
+    ) -> Result<AuthorizedInterfaces, PolicyError> {
+        let scope = AuthorizedInterfaces::select(snapshot, &[selection])
+            .map_err(|_| PolicyError::InvalidScope)?;
+        if allowlist.is_empty() || allowlist.len() > MAX_AUTHORIZED_PEERS {
+            return Err(PolicyError::InvalidAllowlist);
+        }
+        let mut unique = BTreeSet::new();
+        for peer in allowlist {
+            if !peer_in_scope(&scope, selection, peer) || !unique.insert(peer) {
+                return Err(PolicyError::InvalidAllowlist);
+            }
+        }
+        Ok(scope)
+    }
+
     /// All grants are explicit and must already match current online peers.
     /// Reject the entire request on duplicates or any invalid entry.
     pub fn new(
@@ -108,21 +129,13 @@ impl TextPolicy {
         allowlist: &[PeerKey],
         table: &PeerTable,
     ) -> Result<Self, PolicyError> {
-        let scope = AuthorizedInterfaces::select(snapshot, &[selection])
-            .map_err(|_| PolicyError::InvalidScope)?;
-        if allowlist.is_empty() || allowlist.len() > MAX_AUTHORIZED_PEERS {
-            return Err(PolicyError::InvalidAllowlist);
-        }
+        let scope = Self::validate_allowlist(snapshot, selection, allowlist)?;
         let mut peers = BTreeMap::new();
         for peer in allowlist {
-            if !peer_in_scope(&scope, selection, peer)
-                || !table.is_online_at(peer, now)
-                || peers
-                    .insert(peer.clone(), Bucket::new(PEER_RATE, now))
-                    .is_some()
-            {
+            if !table.is_online_at(peer, now) {
                 return Err(PolicyError::InvalidAllowlist);
             }
+            peers.insert(peer.clone(), Bucket::new(PEER_RATE, now));
         }
         Ok(Self {
             scope,
@@ -320,6 +333,20 @@ mod tests {
 
     fn policy(keys: &[PeerKey], table: &PeerTable) -> TextPolicy {
         TextPolicy::new(ZERO, &snapshot(), SELECTION, keys, table).unwrap()
+    }
+
+    #[test]
+    fn candidate_validation_does_not_require_or_create_online_grants() {
+        let key = peer(2);
+        let keys = std::slice::from_ref(&key);
+        assert!(TextPolicy::validate_allowlist(&snapshot(), SELECTION, keys).is_ok());
+        let empty = table(&[]);
+        assert!(TextPolicy::new(ZERO, &snapshot(), SELECTION, keys, &empty).is_err());
+        let duplicate = [key.clone(), key];
+        assert!(TextPolicy::validate_allowlist(&snapshot(), SELECTION, &duplicate).is_err());
+        let mut outside = peer(3);
+        outside.endpoint.set_ip(Ipv4Addr::new(198, 51, 100, 2));
+        assert!(TextPolicy::validate_allowlist(&snapshot(), SELECTION, &[outside]).is_err());
     }
 
     fn ingress(key: &PeerKey) -> Ingress {
