@@ -377,8 +377,9 @@ impl<T: Transport> Session<T> {
             .ok_or_else(|| invalid("discovery session ended"))?
             .peers();
         let snapshot = self.transport.text_snapshot()?;
-        let scope = TextPolicy::validate_allowlist(&snapshot, pending.selection, &pending.allowlist)
-            .map_err(|_| invalid("text candidate scope unavailable"))?;
+        let scope =
+            TextPolicy::validate_allowlist(&snapshot, pending.selection, &pending.allowlist)
+                .map_err(|_| invalid("text candidate scope unavailable"))?;
         if scope != pending.scope || self.identity.persistent_text_epoch()? != pending.epoch {
             return Err(invalid("text candidate scope or epoch changed"));
         }
@@ -1136,13 +1137,8 @@ mod tests {
         let mut session = pending_session(&fixture);
         let legacy = Identity::new(b"local", b"host", 10).unwrap();
         assert!(
-            PendingText::new(
-                &legacy,
-                selection(),
-                &session.transport.snapshot,
-                &[key(2)],
-            )
-            .is_err()
+            PendingText::new(&legacy, selection(), &session.transport.snapshot, &[key(2)],)
+                .is_err()
         );
         assert!(session.activate_text().is_err());
         assert!(session.transport.revoked);
