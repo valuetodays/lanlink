@@ -288,5 +288,7 @@ C1 [PR #117](https://github.com/valuetodays/lanlink/pull/117) 已合并，精确
 C2a 实施边界（待当前 PR/Main CI 实证）：
 
 - LinuxScopedUdp 复用同一个 device-bound UDP/2425 socket、IP_PKTINFO、MSG_DONTROUTE、完整数据/控制缓冲与 sticky revoke；不新增 socket、不调用普通 send_to、不把文本伪造为 ANSENTRY。专用 preflight_text/send_text 只接受选定接口和严格 SENDMSG/RECVMSG envelope；目的为直连远端单播、非任意本地地址且端口非零。共享 Linux 路由/地址观察谓词明确要求 unicast、无 gateway、无复杂 nexthop，保留 discovery broadcast/answer 原语义。准备阶段 preflight 不发包，真正 send 再次预检。原有单 datagram receive 接口保留，识别到合法文本/ACK 但目的不是选中本地单播地址时丢弃；完整 envelope 解析及精确 PeerKey 授权仍是后续 owner 责任，不能把接收原始字节视为文本交付。授权/设备/路由观察失败封闭，错误调用拒绝不发包。
-- 扩展原有 Linux 必需 CI 隔离 user/netns 双 veth fixture（原 discovery/Release daemon 回归保留）：同一 socket 正常 SENDMSG 与 RECVMSG 双向，实际 source/destination/interface metadata、广播/错误网卡/非本地链路/自身/零端口/非法类型拒绝，超限报文无截断交付，blackhole 路由拒绝/永久撤销、端口重新绑定，未选链路无出站。只用合成 TEST-NET 地址和内容，不用宿主实体网络。增加纯 native scope 单测；保持原 CI job 与 Runner，不降低 fmt/Clippy/build/test 门禁。
+- 扩展原有 Linux 必需 CI 隔离 user/netns 双 veth fixture（原 discovery/Release daemon 回归保留）：同一 socket 正常 SENDMSG 与 RECVMSG 双向，实际 source/destination/interface metadata、广播/错误网卡/非本地链路/自身/零端口/非法类型拒绝，超限报文无截断交付，实际 gateway 路由拒绝/永久撤销、端口重新绑定，未选链路无出站。只用合成 TEST-NET 地址和内容，不用宿主实体网络。增加纯 native scope 单测；保持原 CI job 与 Runner，不降低 fmt/Clippy/build/test 门禁。
 - C1 peer allowlist/节流尚未接入该 native API；Windows C2b、D1 owner/队列/ACK 状态、D2 全链路隔离、E Daemon opt-in、P03.04 IPC/GUI/CLI 均不提前。C2a 不代表文本产品可用或真实 LAN/飞秋兼容。P02 固定候选 #249 及家庭实机遗留不变。
+
+**PR #118 首轮诊断**：产品 #342 两端 fmt 失败；按实际差异修正后 #343 Ubuntu 编译、单测及前置回归通过，但隔离 fixture 在 blackhole 负例失败（job 160130907077），未达到预期撤销。native 查询显式指定源与出站接口，blackhole 刺激未产生预期拒绝，不能将该负例当作实证；改为同一隔离链路上 gateway /32 路由，并用相同 source/oif 的实际只读 route get 确认 stimulus，既有 native 无 gateway 判据不变。修改后重新执行全量 CI，不提高超时、不跳过测试。
