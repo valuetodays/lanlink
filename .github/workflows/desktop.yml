@@ -1,0 +1,82 @@
+name: Desktop client
+on:
+  pull_request:
+    paths:
+      - 'apps/desktop/**'
+      - 'crates/lanlink-core/**'
+      - 'crates/lanlink-ipc/**'
+      - 'crates/lanlink-network/**'
+      - 'rust-toolchain.toml'
+      - 'apps/daemon/**'
+      - 'apps/cli/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'tools/desktop/**'
+      - '.github/workflows/desktop.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'apps/desktop/**'
+      - 'crates/lanlink-core/**'
+      - 'crates/lanlink-ipc/**'
+      - 'crates/lanlink-network/**'
+      - 'rust-toolchain.toml'
+      - 'apps/daemon/**'
+      - 'apps/cli/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'tools/desktop/**'
+      - '.github/workflows/desktop.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    name: Desktop (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-22.04, windows-2022]
+    env:
+      MANIFEST: apps/desktop/Cargo.toml
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Install pinned Rust
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy
+          rustc -Vv
+          cargo -V
+      - name: Require committed desktop lock
+        shell: bash
+        run: test -f apps/desktop/Cargo.lock
+      - name: Linux GUI dependencies
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libgl1-mesa-dev libgl1-mesa-dri libx11-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev xvfb xauth
+          python -c 'import ctypes; ctypes.CDLL("libxkbcommon-x11.so")'
+      - name: Locked format, Clippy and unit tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo fmt --manifest-path "$MANIFEST" -- --check
+          cargo clippy --manifest-path "$MANIFEST" --all-targets --locked -- -D warnings
+          cargo test --manifest-path "$MANIFEST" --locked
+      - name: Actual product daemon and desktop status process tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build --manifest-path "$MANIFEST" --release --locked
+          cargo build --workspace --release --locked
+          python tools/desktop/verify_status.py
+          git diff --exit-code -- Cargo.lock apps/desktop/Cargo.lock

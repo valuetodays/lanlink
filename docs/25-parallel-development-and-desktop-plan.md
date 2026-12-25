@@ -114,6 +114,12 @@ A–F 是本文件的局部 backlog ID，非 docs/01 的 F01–F03 产品 ID。P
 
 初始候选评审曾纳入 Qt Widgets；按 §0，当前仅推进 egui/eframe 与有需要时的 Slint，Qt 暂缓；选择基于同一任务、许可、依赖、跨平台构建、中文输入法、托盘、通知、多窗口、拖放、图片/皮肤、高 DPI 与资源开销。CAP C11–C13/C17/C23 不提前 verified，未锁定技术栈。产品、CI 与证据独立：现有 CLI/Daemon Cargo workspace、锁文件、双平台门禁、产物内容和固定 #249 保持不变，除非后续单独小 PR 批准修改。
 
+### 01B1 结论与 01B2A 接线增量（2026-12-25）
+
+- [PR #89](https://github.com/valuetodays/lanlink/pull/89) 已合并，main `1b3ef235d6506171ca8ec6d3e22ca39f23179236`，[Main GUI #4](https://github.com/valuetodays/lanlink/actions/runs/51703715648) 与 [Main 产品 #273](https://github.com/valuetodays/lanlink/actions/runs/51703715670) 均 success。01B1 双平台 headless 10/10、单元 2/2，Ubuntu Xvfb actual native window 正常退出；保留 Windows 实际窗口、中文字体/IME/DPI、资源、许可与分发待核查。详见实验 README；不扩大 P02 结论。
+- 01B2A（含 01C 最小 workspace 骨架）：在独立 apps/desktop 中暂用 egui/eframe，真实 readonly status IPC 与统一 Desktop 日志，单请求后台 worker，启动查询一次及手动刷新，连接失败/日志错误显示，关闭不停止 Daemon。保留原始实验和根产品门禁，不自动启用网络。CI 使用专用账号自有 foreground Daemon (discovery disabled) 验证 absent/running/repeat/normal stop/absent，Linux native window 与关闭 GUI 后 Daemon 独立；模型单测、真实 IPC 进程测试和物理 UI 验收独立。当前 draft 待锁文件、双平台 CI，未宣称产品已验收。
+- 下一次增量 01B2B/01B3 才接入真实 users 快照、设备状态及更新；不提前做文本收发。
+
 ## 5. 恢复实机验收
 
 维护者回家后先恢复 docs/24 当前 §8：核对当次授权私有网络、网卡编号、IP/prefix、账号和固定 ZIP，Ubuntu observer、Win11 subject；预计7–9分钟（未实测）。两端日志 exit=0 和七步状态完整通过后另行归档，后续普通账户、真实断链及飞秋兼容仍单独列项。不得提交原始网络映射/正文/秘密。
