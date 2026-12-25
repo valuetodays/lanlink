@@ -221,3 +221,21 @@ P03.02C 归档后的 [Main 产品 #322](https://github.com/valuetodays/lanlink/a
 | Ubuntu 22.04 | 116/116 | 8/8 | 46/46 |
 
 均 0 failed、0 ignored；既有 fmt、严格 Clippy、locked build/test、产物与真实进程回归门禁保持。P03.03B1 纯分配规则及既有发现计数器委托通过，不代表共享 owner 已运行真实文本、跨进程唯一性、持久水位、抗回滚或可靠投递。下一步 B2 持久高水位/epoch 预留及故障封闭，不提前实施 C1。无本地 cargo 执行声明。能力矩阵中真实文本仍未验证；P02 固定 #249/家庭实机遗留不变。
+
+## 16. P03.03B2 分段实施及 B2a 持久预留日志（2026-12-25）
+
+§15 证据归档 [PR #113](https://github.com/valuetodays/lanlink/pull/113)，[PR 产品 #329](https://github.com/valuetodays/lanlink/actions/runs/51779177835) Windows/Ubuntu Core 各 116/116，0 failed/ignored；归档 main `9811614df0537a1c18fc21b717715cd9b810a880`，[Main 产品 #330](https://github.com/valuetodays/lanlink/actions/runs/51779661662) 提交本文时待核验。文档-only 无 Desktop 变更。
+
+为隔离持久化及平台所有权风险，将 B2 分为两个增量：
+
+- B2a：Core 独立追加日志、文件锁、显式初始化、预留提交后发号、严格恢复、故障关闭，使用临时文件与真实子进程 kill 验证。本次不修改实际 Daemon/网络/IPC/GUI/CLI。
+- B2b：绑定已有 Daemon 单实例所有权和正式应用私有持久目录，核查 Windows/Ubuntu 权限与首次初始化授权、路径与缺失/损坏处理、平台持久化边界；不自动在恢复失败后再初始化。不启用文本网络，不提前实施 C1/D1。
+
+B2a 新增 `crates/lanlink-core/src/packet_journal.rs`，复用 SharedPacketNumbers，无新增依赖：
+
+- 固定 24 字节小端记录（magic 版本、u64 epoch、u32 inclusive watermark、FNV-1a 误损校验），初始 (0,0)，首个会话从 1 开始。每次预留最多 4096 个号，末区间允许不足 4096，永不回绕；最大日志 1,048,577 条记录（约 24 MiB），逐条流式校验、无无限读入、无自动压缩/截断；新会话 epoch 严格递增，当前会话耗尽后才扩展同 epoch 区间。
+- 显式 provision 使用 create_new，拒绝覆盖；调用者必须独立确认允许首次初始化，缺文件绝不能被视为尚未初始化。open 不创建文件，整段历史严格校验，成功锁定且追加新记录并 sync_all 之后才返回可用 owner；不会重用旧会话任何已预留号，包括未使用的尾部。
+- OS 文件锁保持到 owner drop；Unix 0600、禁止多硬链接/符号链接，校验 inode/device，Windows 拒绝文件 reparse point；每次发号检查可观察文件长度和类型，失败永久关闭这个 owner，不回退到 legacy 分配器。追加失败可能留下部分记录，恢复拒绝残缺历史；若完整有效记录可读则后续新会话跳过该区间，不自动修复。日志不是聊天记录。
+- 信任前提：目录必须由 B2b 保证应用私有；误损校验不抵御恶意修改、整个文件回滚、合法旧前缀替换、跨机器复制或同长原地改写。Unix 显式同步父目录；Windows 文件 sync 不构成首次创建目录元数据断电持久的证明。进程 kill 不是断电实验；未证明磁盘/文件系统兑现写入承诺。此阶段不宣称完整产品重启安全能力已完成。
+
+预计新增 11 项 Core 测试（其中 1 项为子进程 fixture）：缺失/重复初始化、重开跳过尾部、预留扩展、损坏/截断、合法校验和但非法历史、锁竞争、真实写入失败后封闭、运行期长度改变、编号/epoch 极限、真实子进程被 kill 后锁释放及预留不复用。预期 Core 127、Desktop 46，实际以精确 head 双平台 CI 日志为准。未运行本地 cargo，不提前标记 B2 verified。P02 #249 和家庭实机验收遗留不变。
