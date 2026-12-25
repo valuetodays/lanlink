@@ -711,7 +711,8 @@ mod tests {
         }
     }
 
- {
+    #[test]
+    fn announce_reply_duplicate_expire_and_stop() {
         let mut session = session();
         session.transport.queue.push_back(Ok(Some(packet())));
         session.transport.queue.push_back(Ok(Some(packet())));
