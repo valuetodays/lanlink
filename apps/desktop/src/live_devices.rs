@@ -1,6 +1,7 @@
 //! Device refresh controller. The event stream invalidates, but never patches, snapshots.
 use crate::devices::{DeviceView, DevicesPanel};
 use crate::status::Status;
+use crate::toast::ToastKind;
 use crate::watch::{Link, Update, Watch};
 use eframe::egui;
 use lanlink_core::ipc::ErrorCode;
@@ -9,6 +10,15 @@ use std::io::Write;
 use std::time::{Duration, Instant};
 
 const MIN_QUERY_INTERVAL: Duration = Duration::from_millis(250);
+
+fn link_toast(previous: Link, current: Link) -> Option<ToastKind> {
+    match (previous, current) {
+        (Link::Connected, Link::Connected) => None,
+        (_, Link::Connected) => Some(ToastKind::UpdatesConnected),
+        (Link::Connected, _) => Some(ToastKind::UpdatesDisconnected),
+        _ => None,
+    }
+}
 
 struct Schedule {
     link: Link,
@@ -77,22 +87,33 @@ impl LiveDevices {
         }
     }
 
+    fn apply_update(&mut self, update: Update) {
+        let previous = self.schedule.link;
+        if self.schedule.update(update) {
+            self.panel.invalidate();
+        }
+        if let Some(kind) = link_toast(previous, self.schedule.link) {
+            self.panel.notify(kind);
+        }
+    }
+
+    pub fn draw_toast(&mut self, ctx: &egui::Context) {
+        self.panel.draw_toast(ctx);
+    }
+
     pub fn poll(&mut self) {
         if self.watch.as_ref().is_some_and(Watch::is_finished) {
             self.watch = None;
-            self.schedule.update(Update {
+            self.apply_update(Update {
                 link: Link::Failed(ReceiveError::Protocol(ErrorCode::Internal)),
                 resync: true,
                 peer_changed: false,
                 log_failed: false,
             });
-            self.panel.invalidate();
         }
         if let Some(update) = self.watch.as_ref().map(Watch::take) {
             self.watch_log_failed = update.log_failed;
-            if self.schedule.update(update) {
-                self.panel.invalidate();
-            }
+            self.apply_update(update);
         }
         // Invalidate before receiving the result. Keep one slot occupied until
         // the old request finishes, so a reconnect cannot create extra workers.
@@ -200,6 +221,26 @@ mod tests {
             peer_changed,
             log_failed: false,
         }
+    }
+
+    #[test]
+    fn connection_notices_follow_observed_transitions_only() {
+        let failed = Link::Failed(ReceiveError::Disconnected);
+        assert_eq!(
+            link_toast(Link::Connecting, Link::Connected),
+            Some(ToastKind::UpdatesConnected)
+        );
+        assert_eq!(
+            link_toast(Link::Connected, failed),
+            Some(ToastKind::UpdatesDisconnected)
+        );
+        assert_eq!(
+            link_toast(failed, Link::Connected),
+            Some(ToastKind::UpdatesConnected)
+        );
+        assert!(link_toast(failed, failed).is_none());
+        assert!(link_toast(Link::Connecting, failed).is_none());
+        assert!(link_toast(Link::Connected, Link::Connected).is_none());
     }
 
     #[test]

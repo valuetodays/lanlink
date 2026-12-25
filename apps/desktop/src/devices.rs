@@ -1,6 +1,7 @@
 //! Read-only, complete device observations via the native typed IPC client.
 use crate::device_list::{DeviceList, Filter, Sort};
 use crate::status::Status;
+use crate::toast::{Toast, ToastKind};
 use eframe::egui;
 use lanlink_core::ipc::ErrorCode;
 use lanlink_core::logging::{Event, Level, LogConfig, Logger, Role};
@@ -89,6 +90,16 @@ enum RowAction {
     Conversation,
     CopyIp,
     CopyEndpoint,
+}
+
+impl RowAction {
+    fn toast(self) -> Option<ToastKind> {
+        match self {
+            Self::CopyIp => Some(ToastKind::IpCopyRequested),
+            Self::CopyEndpoint => Some(ToastKind::EndpointCopyRequested),
+            Self::Details | Self::Conversation => None,
+        }
+    }
 }
 
 fn apply_row_action(
@@ -279,6 +290,7 @@ pub struct DevicesPanel {
     menu: DeviceMenu,
     clicks: RowClicks,
     conversation: Option<PeerKey>,
+    toast: Toast,
 }
 
 impl Default for DevicesPanel {
@@ -295,11 +307,20 @@ impl Default for DevicesPanel {
             menu: DeviceMenu::default(),
             clicks: RowClicks::default(),
             conversation: None,
+            toast: Toast::default(),
         }
     }
 }
 
 impl DevicesPanel {
+    pub fn notify(&mut self, kind: ToastKind) {
+        self.toast.show(kind, Instant::now());
+    }
+
+    pub fn draw_toast(&mut self, ctx: &egui::Context) {
+        self.toast.draw(ctx, Instant::now());
+    }
+
     pub fn busy(&self) -> bool {
         self.pending.is_some()
     }
@@ -591,6 +612,9 @@ impl DevicesPanel {
                             &mut self.conversation,
                             ui.ctx(),
                         );
+                        if let Some(kind) = action.toast() {
+                            self.toast.show(kind, Instant::now());
+                        }
                     }
                     click_drawn |= self.clicks.matches(&row.key);
                     menu_drawn |= self
@@ -1008,6 +1032,17 @@ mod tests {
         panel.menu.begin_draw(&ctx);
         assert!(!egui::Popup::is_id_open(&ctx, popup));
         assert!(panel.menu.target.is_none());
+    }
+
+    #[test]
+    fn only_copy_actions_request_copy_feedback() {
+        assert_eq!(RowAction::CopyIp.toast(), Some(ToastKind::IpCopyRequested));
+        assert_eq!(
+            RowAction::CopyEndpoint.toast(),
+            Some(ToastKind::EndpointCopyRequested)
+        );
+        assert!(RowAction::Details.toast().is_none());
+        assert!(RowAction::Conversation.toast().is_none());
     }
 
     #[test]

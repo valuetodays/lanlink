@@ -15,6 +15,7 @@ mod devices;
 mod dialogs;
 mod live_devices;
 mod status;
+mod toast;
 mod watch;
 
 struct Desktop {
@@ -61,6 +62,9 @@ impl eframe::App for Desktop {
         if self.exit_dialog.pending() {
             self.exit_dialog.draw(ctx);
         } else {
+            if !self.status_dialog.is_open() && !egui::Popup::is_any_open(ctx) {
+                self.devices.draw_toast(ctx);
+            }
             self.status_dialog.draw(ctx, self.panel.reading);
         }
         // Poll the bounded mailbox while the window is idle; no IPC here.

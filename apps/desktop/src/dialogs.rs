@@ -81,6 +81,10 @@ impl StatusDialog {
         self.open = true;
     }
 
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
+
     pub fn dismiss(&mut self) {
         self.open = false;
     }

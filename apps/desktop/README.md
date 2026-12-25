@@ -1,6 +1,6 @@
 # 01B2A · 真实 Desktop 状态入口
 
-状态：01B2A/B 自动化已通过，01B3A 订阅桥接已通过，01B3B GUI 自动刷新已通过，01B4 搜索筛选排序已通过，01B5 设备详情弹框已通过，01B6 右键菜单已通过，01B7 会话窗口已通过，02A 基础状态弹框已通过，02B 退出确认待 CI（主入口骨架，非发布候选）。基线 main `1b3ef235d6506171ca8ec6d3e22ca39f23179236`，Main GUI #4 与 Main 产品 #273 已成功。先暂用 egui/eframe 0.33.3 原型已验证的版本，Slint 保留备用，Qt 暂缓。没有最终框架或分发许可结论；后续完整核查依赖许可证与资源/IME/DPI。原始实验独立保留。
+状态：01B2A/B 自动化已通过，01B3A 订阅桥接已通过，01B3B GUI 自动刷新已通过，01B4 搜索筛选排序已通过，01B5 设备详情弹框已通过，01B6 右键菜单已通过，01B7 会话窗口已通过，02A 基础状态弹框已通过，02B 退出确认已通过，02C Toast 待 CI（主入口骨架，非发布候选）。基线 main `1b3ef235d6506171ca8ec6d3e22ca39f23179236`，Main GUI #4 与 Main 产品 #273 已成功。先暂用 egui/eframe 0.33.3 原型已验证的版本，Slint 保留备用，Qt 暂缓。没有最终框架或分发许可结论；后续完整核查依赖许可证与资源/IME/DPI。原始实验独立保留。
 
 - 独立 apps/desktop workspace，复用已存在 lanlink-core、lanlink-ipc path dependency；不改变正式产品根 workspace 及锁、CLI、Daemon、协议、网络、CI #249 ZIP。
 - 01B2A 使用真实只读 Method::Status，既有 native 同用户校验及 3s connect + 5s frame budget；无 TCP 回退、无自动 Daemon 启动或停止、无网络监听。
@@ -22,7 +22,7 @@ cargo test --manifest-path apps/desktop/Cargo.toml --locked
 cargo build --workspace --release --locked && cargo build --manifest-path apps/desktop/Cargo.toml --release --locked && python tools/desktop/verify_status.py
 ```
 
-预计首次构建数分钟；01B2A 过程测试实测 Windows 0.625s、Ubuntu 1.249s；01B2B 主线 Windows 1.000s、Ubuntu 2.346s；01B3A 主线 Windows 5.375s、Ubuntu 5.106s；01B3B 主线 Windows 9.703s、Ubuntu 10.622s；01B4 主线 Windows 9.782s、Ubuntu 9.665s；01B5 主线 Windows 9.797s、Ubuntu 10.365s；01B6 主线 Windows 9.781s、Ubuntu 10.615s；01B7 主线 Windows 9.797s、Ubuntu 10.525s；02A 主线 Windows 9.781s、Ubuntu 11.765s；02B 待测；Windows 不执行 native smoke，Linux 需要与实验同样的图形依赖和 Xvfb。脚本拒绝未知现存 Daemon，仅清理自有进程，默认 discovery disabled，未访问实际 LAN。P02.07B3 保留原固定 #249 实机，普通账户、真实断链及飞秋兼容仍未验收。
+预计首次构建数分钟；01B2A 过程测试实测 Windows 0.625s、Ubuntu 1.249s；01B2B 主线 Windows 1.000s、Ubuntu 2.346s；01B3A 主线 Windows 5.375s、Ubuntu 5.106s；01B3B 主线 Windows 9.703s、Ubuntu 10.622s；01B4 主线 Windows 9.782s、Ubuntu 9.665s；01B5 主线 Windows 9.797s、Ubuntu 10.365s；01B6 主线 Windows 9.781s、Ubuntu 10.615s；01B7 主线 Windows 9.797s、Ubuntu 10.525s；02A 主线 Windows 9.781s、Ubuntu 11.765s；02B 主线 Windows 9.781s、Ubuntu 9.654s；02C 待测；Windows 不执行 native smoke，Linux 需要与实验同样的图形依赖和 Xvfb。脚本拒绝未知现存 Daemon，仅清理自有进程，默认 discovery disabled，未访问实际 LAN。P02.07B3 保留原固定 #249 实机，普通账户、真实断链及飞秋兼容仍未验收。
 
 ## 01B2A 实际验收
 
@@ -96,8 +96,16 @@ A 新增三项单测（重连 sticky resync、六类 peer 事件合并与 fixtur
 
 [PR #100](https://github.com/valuetodays/lanlink/pull/100) 精确 head `e8920f91dd7bada8305b4308914704681e9540ec`，[Desktop #26](https://github.com/valuetodays/lanlink/actions/runs/51732381297)、[产品 #299](https://github.com/valuetodays/lanlink/actions/runs/51732381312) 双平台 success，各38/38；实际进程 Windows 9.734s、Ubuntu 12.679s exit=0。squash main `5223fd60c425b81dad8fe38add8cebda34413802`，[Main Desktop #27](https://github.com/valuetodays/lanlink/actions/runs/51733073034)、[Main 产品 #300](https://github.com/valuetodays/lanlink/actions/runs/51733073030) 双平台 success、各38/38，真实进程 Windows 9.781s、Ubuntu 11.765s exit=0；Linux native smoke 通过。实际弹框、系统剪贴板和 LAN 仍待实机。
 
-## 02B 退出确认（待 CI）
+## 02B 退出确认（CI verified）
 
 02B（D03/D09 退出确认）：拦截正常 Desktop 根 viewport close_requested，在未确认时发 CancelClose，单一 Modal 显示退出 Desktop 不会停止本机 Daemon。状态 Idle / Pending / Approved，重复关闭请求合并；Cancel / Escape / 点击背景均取消，只有明确 Exit Desktop 确认才将状态置 Approved 并发送一次 Close。退出确认优先于状态对话框与设备 popup，不修改 IPC、权限、网络、配置、日志和 Daemon 生命周期。保留原后台轮询；显式 --window-smoke 无人工参与，沿同一状态机自动确认，仅用于本机 CI 原生窗口和独立 Daemon 回归（不声称验证真实人工 X/Alt+F4）。下一步 02C Toast 独立实现。
 
 新增3项 Desktop 单测：合成根 viewport Close 请求拦截/合并与取消再请求，只有 Pending 明确确认后发 Close 且只发一次，headless Modal Escape 取消不退出。预计累计41项；待双平台 fmt/Clippy/test/Release 及实际本机 IPC 和 Linux native smoke。未验证物理桌面、系统强制结束等场景；固定 #249 与实机延期边界不变。
+
+[PR #101](https://github.com/valuetodays/lanlink/pull/101) 精确 head `c2ec1c8fca29862bfd82625f4958dcaa559ac082`，[Desktop #28](https://github.com/valuetodays/lanlink/actions/runs/51739724256)、[产品 #301](https://github.com/valuetodays/lanlink/actions/runs/51739724309) 双平台 success、各41/41；实际进程 Windows 9.797s、Ubuntu 10.327s exit=0。squash main `cd584732d451f749f8984e2ae2d13c65740b0152`，[Main Desktop #29](https://github.com/valuetodays/lanlink/actions/runs/51745355372)、[Main 产品 #302](https://github.com/valuetodays/lanlink/actions/runs/51745355319) 双平台 success、各41/41，实际进程 Windows 9.781s、Ubuntu 9.654s exit=0，Linux native smoke 通过。真实 X/Alt+F4、退出确认、系统剪贴板及 LAN 仍待实机。
+
+## 02C Toast（待 CI）
+
+02C（D04，D08 局部）：新增单槽 Toast，固定 3 秒单调时钟到期，后到不同事件替换旧事件、相同活跃事件不延长、不排队、不持久化。仅显式 IP/endpoint 复制动作发送 egui CopyText 后显示 copy requested（没有 OS 剪贴板成功确认，不声称已复制），实际设备更新订阅由非 Connected→Connected 及 Connected→非 Connected 时分别显示连接/断开提示；失败重试、同态事件不反复提示，真实状态仍以现有持续标签为准。右下固定非交互 Area，不接收点击；状态/退出弹框或 popup 打开时不绘制，时间仍流逝。提示不含实际地址、名称、路径或正文，无新增 IPC/网络/日志/依赖；不影响 Daemon 生命周期。
+
+新增5项 Desktop 单测：重复通知不延时及到期边界、新事件替换不排队、headless 绘制/到期、仅显式复制动作触发对应反馈、订阅连接变化映射。预计累计46项。新增测试未执行，待精确 head 双平台完整门禁；真实剪贴板、Toast/窗口体验及真实 LAN 未验收，固定 #249 不变。
