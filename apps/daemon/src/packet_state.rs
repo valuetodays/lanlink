@@ -23,7 +23,8 @@ impl Action {
     pub fn parse(args: &[OsString]) -> Option<Self> {
         match args {
             [command, confirm]
-                if command == "--initialize-packet-state" && confirm == "--confirm-new-namespace" =>
+                if command == "--initialize-packet-state"
+                    && confirm == "--confirm-new-namespace" =>
             {
                 Some(Self::Initialize)
             }
@@ -44,10 +45,7 @@ fn provision_at(_instance: &mut Instance, directory: &Path) -> io::Result<()> {
 }
 
 fn inspect_at(_instance: &mut Instance, directory: &Path) -> io::Result<()> {
-    PersistentPacketNumbers::inspect_verified(
-        &directory.join(JOURNAL),
-        native::verify_journal_file,
-    )
+    PersistentPacketNumbers::inspect_verified(&directory.join(JOURNAL), native::verify_journal_file)
 }
 
 /// The borrow prevents the daemon ownership guard from being dropped or
@@ -151,7 +149,13 @@ mod tests {
     #[test]
     fn maintenance_arguments_are_exclusive_and_explicit() {
         let parse = |values: &[&str]| {
-            Action::parse(&values.iter().copied().map(OsString::from).collect::<Vec<_>>())
+            Action::parse(
+                &values
+                    .iter()
+                    .copied()
+                    .map(OsString::from)
+                    .collect::<Vec<_>>(),
+            )
         };
         assert_eq!(parse(&["--initialize-packet-state"]), None);
         assert_eq!(
