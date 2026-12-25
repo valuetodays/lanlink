@@ -189,3 +189,11 @@ A–F 是本文件的局部 backlog ID，非 docs/01 的 F01–F03 产品 ID。P
 02B（D03/D09 退出确认）：拦截正常 Desktop 根 viewport close_requested，在未确认时发 CancelClose，单一 Modal 显示退出 Desktop 不会停止本机 Daemon。状态 Idle / Pending / Approved，重复关闭请求合并；Cancel / Escape / 点击背景均取消，只有明确 Exit Desktop 确认才将状态置 Approved 并发送一次 Close。退出确认优先于状态对话框与设备 popup，不修改 IPC、权限、网络、配置、日志和 Daemon 生命周期。保留原后台轮询；显式 --window-smoke 无人工参与，沿同一状态机自动确认，仅用于本机 CI 原生窗口和独立 Daemon 回归（不声称验证真实人工 X/Alt+F4）。下一步 02C Toast 独立实现。
 
 新增3项 Desktop 单测：合成根 viewport Close 请求拦截/合并与取消再请求，只有 Pending 明确确认后发 Close 且只发一次，headless Modal Escape 取消不退出。预计累计41项；待双平台 fmt/Clippy/test/Release 及实际本机 IPC 和 Linux native smoke。未验证物理桌面、系统强制结束等场景；固定 #249 与实机延期边界不变。
+
+### 02B 实际验收及 02C（2026-12-25）
+
+[PR #101](https://github.com/valuetodays/lanlink/pull/101) 精确 head `c2ec1c8fca29862bfd82625f4958dcaa559ac082`，[Desktop #28](https://github.com/valuetodays/lanlink/actions/runs/51739724256)、[产品 #301](https://github.com/valuetodays/lanlink/actions/runs/51739724309) 双平台 success、各41/41；实际进程 Windows 9.797s、Ubuntu 10.327s exit=0。squash main `cd584732d451f749f8984e2ae2d13c65740b0152`，[Main Desktop #29](https://github.com/valuetodays/lanlink/actions/runs/51745355372)、[Main 产品 #302](https://github.com/valuetodays/lanlink/actions/runs/51745355319) 双平台 success、各41/41，实际进程 Windows 9.781s、Ubuntu 9.654s exit=0，Linux native smoke 通过。真实 X/Alt+F4、退出确认、系统剪贴板及 LAN 仍待实机。
+
+02C（D04，D08 局部）：新增单槽 Toast，固定 3 秒单调时钟到期，后到不同事件替换旧事件、相同活跃事件不延长、不排队、不持久化。仅显式 IP/endpoint 复制动作发送 egui CopyText 后显示 copy requested（没有 OS 剪贴板成功确认，不声称已复制），实际设备更新订阅由非 Connected→Connected 及 Connected→非 Connected 时分别显示连接/断开提示；失败重试、同态事件不反复提示，真实状态仍以现有持续标签为准。右下固定非交互 Area，不接收点击；状态/退出弹框或 popup 打开时不绘制，时间仍流逝。提示不含实际地址、名称、路径或正文，无新增 IPC/网络/日志/依赖；不影响 Daemon 生命周期。
+
+新增5项 Desktop 单测：重复通知不延时及到期边界、新事件替换不排队、headless 绘制/到期、仅显式复制动作触发对应反馈、订阅连接变化映射。预计累计46项。新增测试未执行，待精确 head 双平台完整门禁；真实剪贴板、Toast/窗口体验及真实 LAN 未验收，固定 #249 不变。
