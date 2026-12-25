@@ -210,7 +210,11 @@ mod tests {
         assert!(schedule.update(update(Link::Connected, true, false)));
         assert!(schedule.take_query(false, now));
         assert!(!schedule.take_query(false, now));
-        assert!(schedule.update(update(Link::Failed(ReceiveError::Disconnected), true, false)));
+        assert!(schedule.update(update(
+            Link::Failed(ReceiveError::Disconnected),
+            true,
+            false
+        )));
         schedule.manual();
         assert!(!schedule.take_query(false, now + MIN_QUERY_INTERVAL));
         assert!(schedule.update(update(Link::Connected, true, false)));
