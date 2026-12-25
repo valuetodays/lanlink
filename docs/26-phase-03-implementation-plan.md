@@ -336,3 +336,15 @@ D1b 本次范围：
 - 每 poll tick、每次发现变化和文本决策前应用 C1 snapshot/peer refresh，将撤销同步至 D1a FIFO/dedup；授权不因再次发现恢复。文本 codec 严格分流；只对当前授权的精确单播来源、已入队或允许重复 ACK 决策执行出站预检；C1 两级 token bucket Allowed 后才发号，ACK 立即执行不排队。每 poll 最多 32 次 receive（包含文本、发现及错误），最多 8 次 ACK 提交；限流/满载/无权限不分配 ACK 号。ACK 编码使用本地 ASCII 身份或明确 UTF8，无静默降级。预检、实际提交或共享号耗尽返回错误时关闭整个会话，不发送补偿 EXIT，不保留 inbox/授权。收到 ACK 暂不匹配发送记录（D1c）。
 - Native Transport 只委托既有 C2a/C2b preflight/send APIs 与 snapshot；不打开新 socket，不提供产品文本入口。D1b 新增 7 个 fake Transport 测试：默认发现、混合共享号/重复、错误来源和目的/身份/畸形/入站 ACK、per-peer/per-poll 限流、满队列/32 次收包、失联及 snapshot 撤销、预检/送包/耗尽封闭。Core 143、Desktop 46 不变；实际结果以 CI 日志为准，未执行本地 cargo。
 - 后续 D1c 才接入 SendState、ACK 匹配、有限重试及公平调度；D2 才做隔离 UDP fixture，E 才绑定持久 owner 及实际前台明确 opt-in。禁止提前修改 IPC/GUI/CLI 或启用任何办公网络。P02 固定 #249、家庭实机遗留不变。
+
+
+## 24. P03.03D1b 实证与 D1c 发送状态及调度（2026-12-25）
+
+[PR #121](https://github.com/valuetodays/lanlink/pull/121) 首次产品 #352 漏掉既有测试声明导致语法失败，#353 发现 26 处 rustfmt 差异，修正后最终 head `e2ace2c559c7a1b1d8293c173d1a27d6151ac292` 的 [PR 产品 #354](https://github.com/valuetodays/lanlink/actions/runs/51804803977) / [Desktop #68](https://github.com/valuetodays/lanlink/actions/runs/51804803979) 四 jobs success。独立 main `ede1cdc04e2dcc8ae84152bf6b7699f03d4e144d` 的 [Main 产品 #355](https://github.com/valuetodays/lanlink/actions/runs/51805335929) / [Desktop #69](https://github.com/valuetodays/lanlink/actions/runs/51805335905) 四 jobs success：实际日志 Windows/Ubuntu Core 各143/143、Network 分别36/36及30/30、新增 D1b 各7/7、Desktop 各46/46，上述套件均 0 failed/ignored；既有特殊 fixture 独立执行。D1b 已通过模拟门禁，未开放真实文本。
+
+D1c 本批：
+- 同 owner 持有 SendState，fixture epoch 取共享号源 epoch。Core 提供容量预检、稳定 ready ID 快照；不改原状态、deadline、重试、ACK 语义。新消息由 fixture 调用方同步提出，不新增等待草稿队列；精确授权、容量预检、原生 preflight、统一两级 token bucket 通过后才分配新号、建立记录并保留 attempt。未授权、容量满或限流不发号；编码失败已预留号不回收。Fixture 返回 None 表示未建立消息，不是正式用户 API；后续 E/P03.04 冻结 typed result及用户队列。初次发送和重试共用同一 dispatch helper。
+- 先 advance，再按实际 ingress 和完整 PeerKey 匹配 ACK extension 原号；到期优先，错源、错号与迟到 ACK 不改变终态，不将 AckMatched 称为认证或可靠投递。重试复用原字节/号：最多3次、2秒间隔、10秒总 deadline，不赶工补发；限流不消耗 attempt。每 poll 最多扫描8个 ready 候选（包含被限流者），以稳定 ID cursor 跨轮旋转，不因前部限流永久阻断后部。偶/奇轮交替 ACK/重试优先，保留发现 tick、32 次接收及最多8次 ACK 提交；重试优先轮可能在处理已经到达的 ACK 前重发一次，仍受去重、限流和总 deadline 约束，实测性能待 D2/P03.05。无后台线程或第二 socket，初次发送不在 poll 重试预算中，仍受 C1 token bucket 限制。
+- 每次派发刷新 snapshot/peer，失效立即同步至 inbox/SendState。提交成功只记 Submitted；Transport 未分类的 IO 错误保守记 Indeterminate 并终止，不猜测未提交；关闭清除正文/报文与授权，保留有界终态结果（重复关闭不重复追加），正常超时不关闭发现。
+- 7 个新增 fake Transport 测试：错源/错号/重复 ACK，原 bytes/无赶工/重试耗尽，首次/ACK共享 token，8 候选轮转，限流不保留 attempt及迟到 ACK，ACK/重试交替，scope失效与不确定 IO终态。预计 Core 143、Network Windows 43/Ubuntu37、Desktop46，以实际 CI 为准。未在本地运行 cargo。
+- 仅模拟 Transport；不接实际持久 PacketOwner、Daemon、IPC、GUI、CLI，不开办公网络。D2 隔离 fixture 及 E 显式 opt-in 仍待实施。P02 固定 #249、家庭实机遗留及飞秋兼容均保持不变。
