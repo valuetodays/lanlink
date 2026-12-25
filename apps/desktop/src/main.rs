@@ -1,5 +1,6 @@
-//! Minimal desktop entry; no discovery or message sending yet.
+//! Desktop entry with read-only discovery observations; no message sending.
 #![forbid(unsafe_code)]
+use devices::{DeviceView, DevicesPanel};
 use eframe::egui;
 use lanlink_core::ipc::ErrorCode;
 use status::{Status, StatusPanel};
@@ -9,10 +10,12 @@ use std::sync::{
 };
 use std::time::{Duration, Instant};
 
+mod devices;
 mod status;
 
 struct Desktop {
     panel: StatusPanel,
+    devices: DevicesPanel,
     smoke: Option<Arc<AtomicBool>>,
     frames: u32,
 }
@@ -20,6 +23,7 @@ struct Desktop {
 impl eframe::App for Desktop {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.panel.poll();
+        self.devices.poll();
         egui::CentralPanel::default().show(ctx, |ui| {
             ui.heading("LanLink");
             ui.separator();
@@ -34,9 +38,10 @@ impl eframe::App for Desktop {
                 self.panel.refresh();
             }
             ui.separator();
-            ui.label("Device list and messaging are not available in this build.");
+            ui.label("Messaging is not available in this build.");
+            self.devices.draw(ui);
         });
-        if self.panel.busy() {
+        if self.panel.busy() || self.devices.busy() {
             ctx.request_repaint_after(Duration::from_millis(50));
         }
         if let Some(done) = &self.smoke {
@@ -45,6 +50,9 @@ impl eframe::App for Desktop {
                 && !self.panel.busy()
                 && !self.panel.reading.log_failed
                 && self.panel.reading.status == Status::Running
+                && !self.devices.busy()
+                && !self.devices.reading.log_failed
+                && self.devices.reading.view == DeviceView::Disabled
             {
                 done.store(true, Ordering::Relaxed);
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -68,8 +76,11 @@ fn native(smoke: bool) -> Result<(), String> {
             cc.egui_ctx.set_visuals(egui::Visuals::light());
             let mut panel = StatusPanel::default();
             panel.refresh();
+            let mut devices = DevicesPanel::default();
+            devices.refresh();
             Ok(Box::new(Desktop {
                 panel,
+                devices,
                 smoke: app_done,
                 frames: 0,
             }))
@@ -80,7 +91,7 @@ fn native(smoke: bool) -> Result<(), String> {
         if !done.load(Ordering::Relaxed) {
             return Err("Native desktop smoke incomplete".to_owned());
         }
-        println!("[PASS] desktop native window and real status query");
+        println!("[PASS] desktop native window and real status and devices queries");
     }
     Ok(())
 }
@@ -124,6 +135,7 @@ fn main() -> std::process::ExitCode {
         [] => native(false),
         [arg] if arg == "--window-smoke" => native(true),
         [arg] if arg == "--status-probe" => return probe(),
+        [arg] if arg == "--devices-probe" => return devices::probe(),
         _ => Err("Unsupported desktop arguments".to_owned()),
     };
     match result {

@@ -120,6 +120,11 @@ A–F 是本文件的局部 backlog ID，非 docs/01 的 F01–F03 产品 ID。P
 - 01B2A（含 01C 最小 workspace 骨架）：在独立 apps/desktop 中暂用 egui/eframe，真实 readonly status IPC 与统一 Desktop 日志，单请求后台 worker，启动查询一次及手动刷新，连接失败/日志错误显示，关闭不停止 Daemon。保留原始实验和根产品门禁，不自动启用网络。CI 使用专用账号自有 foreground Daemon (discovery disabled) 验证 absent/running/repeat/normal stop/absent，Linux native window 与关闭 GUI 后 Daemon 独立；模型单测、真实 IPC 进程测试和物理 UI 验收独立。当前 draft 待锁文件、双平台 CI，未宣称产品已验收。
 - 下一次增量 01B2B/01B3 才接入真实 users 快照、设备状态及更新；不提前做文本收发。
 
+### 01B2A 验收及 01B2B（2026-12-25）
+
+- PR #90 精确 head `0df483637687370bc9006ccf5c2c0444c9f99d00` 的 Desktop #2、产品 #275、原型 #6 双平台 success，Desktop 各 3/3，真实进程 Windows 0.625s、Ubuntu 1.249s exit=0，Linux native 窗口与 Daemon 独立已通过。合并 main `1636e15c0810a51db8aa8325df0a711077c8a3d1` 的 Main Desktop #3、产品 #276、原型 #7 均 success。
+- 01B2B 接入现有 typed users IPC 完整快照、手动查询与三态可滚动显示；disabled/空/错误分别显示，刷新时不保留虚假在线，数据不可信且不猜测旧编码，保留同用户 IPC 和网络授权边界。仅合成快照覆盖非空三态，实际本机默认禁用发现与 Daemon lifecycle 验证，真实 LAN 仍延期。无新依赖，待 CI；实时更新留 01B3。详见 apps/desktop/README.md。
+
 ## 5. 恢复实机验收
 
 维护者回家后先恢复 docs/24 当前 §8：核对当次授权私有网络、网卡编号、IP/prefix、账号和固定 ZIP，Ubuntu observer、Win11 subject；预计7–9分钟（未实测）。两端日志 exit=0 和七步状态完整通过后另行归档，后续普通账户、真实断链及飞秋兼容仍单独列项。不得提交原始网络映射/正文/秘密。
