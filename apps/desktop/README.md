@@ -1,6 +1,6 @@
 # 01B2A · 真实 Desktop 状态入口
 
-状态：01B2A 自动化已通过，01B2B 设备快照待 CI（主入口骨架，非发布候选）。基线 main `1b3ef235d6506171ca8ec6d3e22ca39f23179236`，Main GUI #4 与 Main 产品 #273 已成功。先暂用 egui/eframe 0.33.3 原型已验证的版本，Slint 保留备用，Qt 暂缓。没有最终框架或分发许可结论；后续完整核查依赖许可证与资源/IME/DPI。原始实验独立保留。
+状态：01B2A/B 自动化已通过，01B3A 订阅桥接待 CI（主入口骨架，非发布候选）。基线 main `1b3ef235d6506171ca8ec6d3e22ca39f23179236`，Main GUI #4 与 Main 产品 #273 已成功。先暂用 egui/eframe 0.33.3 原型已验证的版本，Slint 保留备用，Qt 暂缓。没有最终框架或分发许可结论；后续完整核查依赖许可证与资源/IME/DPI。原始实验独立保留。
 
 - 独立 apps/desktop workspace，复用已存在 lanlink-core、lanlink-ipc path dependency；不改变正式产品根 workspace 及锁、CLI、Daemon、协议、网络、CI #249 ZIP。
 - 01B2A 使用真实只读 Method::Status，既有 native 同用户校验及 3s connect + 5s frame budget；无 TCP 回退、无自动 Daemon 启动或停止、无网络监听。
@@ -22,15 +22,24 @@ cargo test --manifest-path apps/desktop/Cargo.toml --locked
 cargo build --workspace --release --locked && cargo build --manifest-path apps/desktop/Cargo.toml --release --locked && python tools/desktop/verify_status.py
 ```
 
-预计首次构建数分钟；01B2A 过程测试实测 Windows 0.625s、Ubuntu 1.249s；01B2B 扩展待测；Windows 不执行 native smoke，Linux 需要与实验同样的图形依赖和 Xvfb。脚本拒绝未知现存 Daemon，仅清理自有进程，默认 discovery disabled，未访问实际 LAN。P02.07B3 保留原固定 #249 实机，普通账户、真实断链及飞秋兼容仍未验收。
+预计首次构建数分钟；01B2A 过程测试实测 Windows 0.625s、Ubuntu 1.249s；01B2B 主线 Windows 1.000s、Ubuntu 2.346s；01B3A 扩展待测；Windows 不执行 native smoke，Linux 需要与实验同样的图形依赖和 Xvfb。脚本拒绝未知现存 Daemon，仅清理自有进程，默认 discovery disabled，未访问实际 LAN。P02.07B3 保留原固定 #249 实机，普通账户、真实断链及飞秋兼容仍未验收。
 
 ## 01B2A 实际验收
 
 [PR #90](https://github.com/valuetodays/lanlink/pull/90) head `0df483637687370bc9006ccf5c2c0444c9f99d00`，Desktop CI #2、产品 #275、原型 #6 双平台 success。Desktop 单测各 3/3，真实进程测试 Windows 0.625s、Ubuntu 1.249s，exit=0；Ubuntu 实际窗口关闭不停止 Daemon。合并 main `1636e15c0810a51db8aa8325df0a711077c8a3d1`，[Main Desktop #3](https://github.com/valuetodays/lanlink/actions/runs/51705417415)、[Main 产品 #276](https://github.com/valuetodays/lanlink/actions/runs/51705417309)、[Main 原型 #7](https://github.com/valuetodays/lanlink/actions/runs/51705417341) 全部 success。
 
-## 01B2B 真实设备快照（待 CI）
+## 01B2B 真实设备快照（CI verified）
 
 - 直接复用 lanlink_ipc::users::query、完整 PeerSnapshot（已有严格分片收集和上限），不新增协议/替代 IPC/自动授权网络。初始化一次、手动 Refresh devices；状态与设备查询各至多一个后台 worker、容量一 channel，两者独立，不宣称原子一致性。设备查询预算沿用 connect 3s + query 20s；UI 非阻塞，失败及检查期间丢弃旧快照而非假装在线。
 - 区分 disabled、enabled empty、非空、失败。显示 Online/Stale/Offline、名称、端点、interface scope、host；仅已观察的未认证候选，复用 display_name/display_host 转义，不猜编码、不信任名称。可滚动虚拟行及 hover 完整描述；没有持久化/自动刷新/消息发送。窗口关闭不停止 Daemon。
 - 新增四项单元测试：disabled/空/失败区分、三态与安全转义、重复请求及旧快照清除、worker 断开。非空三态使用 Core 合成快照、不是实机发现；真实进程通过同一 worker 查询未经启用发现的自有 Daemon，覆盖 absent/disabled/repeat/退出后 absent，并验证 device 日志；Linux native smoke 必须状态 Running 且设备 Disabled。只记录固定事件和状态/计数，不记录真实 peer。
-- 不变更 Cargo manifest/lock，CI 继续严格 locked；本地无 Rust 工具链，Rust 测试待 CI。实际多机非空列表、Windows native GUI、中文字体/IME/DPI 待家庭实机；实时设备状态更新留 01B3。
+- 不变更 Cargo manifest/lock，CI 继续严格 locked；本地无 Rust 工具链，Rust 测试由双平台 CI 执行。实际多机非空列表、Windows native GUI、中文字体/IME/DPI 待家庭实机；实时设备状态更新留 01B3。
+
+
+PR #91 精确 head `9598c76bff3475089cef208dea171d828b5eb090`，[Desktop #5](https://github.com/valuetodays/lanlink/actions/runs/51708204680)、[产品 #278](https://github.com/valuetodays/lanlink/actions/runs/51708204664) 双平台 success；首次 #4 仅 Rustfmt 差异，已修正。squash main `aded58d494c127b8c937e9cf4c265897163514f6`，[Main Desktop #6](https://github.com/valuetodays/lanlink/actions/runs/51710540518)、[Main 产品 #279](https://github.com/valuetodays/lanlink/actions/runs/51710540457) 双平台 success。实际 Desktop 7/7 各，主线 process Windows 1.000s、Ubuntu 2.346s exit=0；真实 disabled users、状态查询与 Ubuntu native 窗口独立 Daemon 通过。非空真实 LAN、Windows 实际窗口仍未验证。
+
+## 01B3A 订阅桥接（待 CI）
+
+01B3 拆为 A 订阅桥接与实际连接生命周期，B 真实 GUI 接线。A 复用同账号 typed Subscription，单后台线程、恒定大小 sticky mailbox（连接变化与 peer dirty 信号，合并多个 peer 事件，不传递正文/身份）；连上及断连均置 resync，不能将事件当成完整设备状态。终止/溢出/断连后丢弃旧连接，至少 2s 后重连，不启动/停止 Daemon、不重新授权网络、不回放，不使用 CLI Ctrl+C handler。关闭 worker 发取消信号，不在 UI 线程 join；原 native connect/ACK/receive 的预算保留，不宣称硬实时。仅固定 subscription_changed 日志及结果，不记录 peer/地址/事件正文，日志故障可观察。A 仅通过 --watch-probe 与单测验证，不改变正常 GUI 的手动刷新行为。B 接线时在订阅建立后查询完整快照、事件合并重查、连接失效丢弃旧/在途快照、显示断开/恢复并保持 UI 非阻塞。
+
+A 新增三项单测（重连 sticky resync、六类 peer 事件合并与 fixture 忽略、错误/日志故障）；扩展 tools/desktop/verify_status.py 真实 Release IPC 专用用户进程场景 absent→connected→owned normal stop→disconnect→restart→connected，成功退出 watcher 后 Daemon 仍运行，固定日志和目录隐私；默认 discovery disabled，不引入产品网络或 fixture。Python AST 本地检查已通过；本地无 Rust 工具链，等待严格 fmt/Clippy/locked test/Release 及产品双平台 CI。真实 peer event 到 GUI 与真实 LAN 仍未验证；固定 #249 不变。

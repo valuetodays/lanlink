@@ -76,6 +76,71 @@ def cycle(root, env):
         print("[PASS] actual Linux window and independent daemon lifecycle", flush=True)
 
 
+def watch_cycle(root, env):
+    # Separate from the manual query log-count checks. No LAN or fixture source.
+    invoke([str(CLI), "status"], env, 3, stderr="Error: NOT_RUNNING\n")
+    output = root / "watch-stdout.txt"
+    errors = root / "watch-stderr.txt"
+
+    def wait_phase(expected):
+        deadline = time.monotonic() + 12
+        while time.monotonic() < deadline:
+            lines = output.read_bytes().rpartition(b"\n")[0].splitlines()
+            if lines == expected:
+                return
+            require(lines == expected[:len(lines)], "unexpected subscription probe phase")
+            require(watch.poll() is None, "subscription probe exited too early")
+            time.sleep(0.02)
+        raise AssertionError("subscription probe phase timed out")
+
+    def daemon_cycle(index, expected):
+        ready = root / f"watch-daemon-{index}-ready.txt"
+        errfile = root / f"watch-daemon-{index}-stderr.txt"
+        with ready.open("wb") as out, errfile.open("wb") as err:
+            proc = subprocess.Popen([str(DAEMON), "--foreground"], env=env,
+                                    stdin=subprocess.DEVNULL, stdout=out, stderr=err)
+            try:
+                deadline = time.monotonic() + 10
+                while time.monotonic() < deadline:
+                    require(proc.poll() is None, "watch daemon exited before readiness")
+                    if ready.read_bytes().strip() == b"READY":
+                        break
+                    time.sleep(0.02)
+                else:
+                    raise AssertionError("watch daemon readiness timed out")
+                wait_phase(expected)
+                if index == 2:
+                    require(watch.wait(timeout=10) == 0, "subscription probe exit failed")
+                require(proc.poll() is None, "watch unexpectedly stopped daemon")
+                invoke([str(CLI), "status"], env, 0, "running\n")
+                invoke([str(CLI), "stop"], env, 0, "stopped\n")
+                require(proc.wait(timeout=10) == 0, "watch daemon exit failed")
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait(timeout=10)
+        require(errfile.read_bytes() == b"", "watch daemon stderr not empty")
+
+    with output.open("wb") as out, errors.open("wb") as err:
+        watch = subprocess.Popen([str(DESKTOP), "--watch-probe"], env=env,
+                                 stdin=subprocess.DEVNULL, stdout=out, stderr=err)
+        try:
+            wait_phase([b"ABSENT"])
+            daemon_cycle(1, [b"ABSENT", b"CONNECTED"])
+            wait_phase([b"ABSENT", b"CONNECTED", b"LOST"])
+            daemon_cycle(2, [b"ABSENT", b"CONNECTED", b"LOST", b"RECONNECTED"])
+        finally:
+            if watch.poll() is None:
+                watch.kill()
+                watch.wait(timeout=10)
+    require(errors.read_bytes() == b"", "subscription probe stderr not empty")
+    logs = "".join(p.read_text(encoding="utf-8") for p in root.glob("lanlink-desktop-*.log"))
+    require(logs.count("event=subscription_changed") >= 4, "watch transition logs missing")
+    require(str(root) not in logs, "log path leaked")
+    print("[PASS] real desktop subscription absent, connect, daemon exit, reconnect; independent daemon",
+          flush=True)
+
+
 def main():
     start = time.monotonic()
     code = 1
@@ -90,6 +155,7 @@ def main():
             env.update(LANLINK_LOG_DIR=str(root), LANLINK_LOG_LEVEL="INFO",
                        LIBGL_ALWAYS_SOFTWARE="1")
             cycle(root, env)
+            watch_cycle(root, env)
         code = 0
     finally:
         print(f"[END] {datetime.now(timezone.utc).isoformat()} "

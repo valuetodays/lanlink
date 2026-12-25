@@ -123,7 +123,13 @@ A–F 是本文件的局部 backlog ID，非 docs/01 的 F01–F03 产品 ID。P
 ### 01B2A 验收及 01B2B（2026-12-25）
 
 - PR #90 精确 head `0df483637687370bc9006ccf5c2c0444c9f99d00` 的 Desktop #2、产品 #275、原型 #6 双平台 success，Desktop 各 3/3，真实进程 Windows 0.625s、Ubuntu 1.249s exit=0，Linux native 窗口与 Daemon 独立已通过。合并 main `1636e15c0810a51db8aa8325df0a711077c8a3d1` 的 Main Desktop #3、产品 #276、原型 #7 均 success。
-- 01B2B 接入现有 typed users IPC 完整快照、手动查询与三态可滚动显示；disabled/空/错误分别显示，刷新时不保留虚假在线，数据不可信且不猜测旧编码，保留同用户 IPC 和网络授权边界。仅合成快照覆盖非空三态，实际本机默认禁用发现与 Daemon lifecycle 验证，真实 LAN 仍延期。无新依赖，待 CI；实时更新留 01B3。详见 apps/desktop/README.md。
+- 01B2B 接入现有 typed users IPC 完整快照、手动查询与三态可滚动显示；disabled/空/错误分别显示，刷新时不保留虚假在线，数据不可信且不猜测旧编码，保留同用户 IPC 和网络授权边界。仅合成快照覆盖非空三态，实际本机默认禁用发现与 Daemon lifecycle 验证，真实 LAN 仍延期。无新依赖；实时更新留 01B3。详见 apps/desktop/README.md。
+
+### 01B2B 实际验收及 01B3A（2026-12-25）
+
+- PR #91 精确 head `9598c76bff3475089cef208dea171d828b5eb090`，[Desktop #5](https://github.com/valuetodays/lanlink/actions/runs/51708204680)、[产品 #278](https://github.com/valuetodays/lanlink/actions/runs/51708204664) 双平台 success；首次 #4 仅 Rustfmt 差异，已修正。squash main `aded58d494c127b8c937e9cf4c265897163514f6`，[Main Desktop #6](https://github.com/valuetodays/lanlink/actions/runs/51710540518)、[Main 产品 #279](https://github.com/valuetodays/lanlink/actions/runs/51710540457) 双平台 success。实际 Desktop 7/7 各，主线 process Windows 1.000s、Ubuntu 2.346s exit=0；真实 disabled users、状态查询与 Ubuntu native 窗口独立 Daemon 通过。非空真实 LAN、Windows 实际窗口仍未验证。
+- 01B3 拆为 A 订阅桥接与实际连接生命周期，B 真实 GUI 接线。A 复用同账号 typed Subscription，单后台线程、恒定大小 sticky mailbox（连接变化与 peer dirty 信号，合并多个 peer 事件，不传递正文/身份）；连上及断连均置 resync，不能将事件当成完整设备状态。终止/溢出/断连后丢弃旧连接，至少 2s 后重连，不启动/停止 Daemon、不重新授权网络、不回放，不使用 CLI Ctrl+C handler。关闭 worker 发取消信号，不在 UI 线程 join；原 native connect/ACK/receive 的预算保留，不宣称硬实时。仅固定 subscription_changed 日志及结果，不记录 peer/地址/事件正文，日志故障可观察。A 仅通过 --watch-probe 与单测验证，不改变正常 GUI 的手动刷新行为。B 接线时在订阅建立后查询完整快照、事件合并重查、连接失效丢弃旧/在途快照、显示断开/恢复并保持 UI 非阻塞。
+- A 新增三项单测（重连 sticky resync、六类 peer 事件合并与 fixture 忽略、错误/日志故障）；扩展 tools/desktop/verify_status.py 真实 Release IPC 专用用户进程场景 absent→connected→owned normal stop→disconnect→restart→connected，成功退出 watcher 后 Daemon 仍运行，固定日志和目录隐私；默认 discovery disabled，不引入产品网络或 fixture。Python AST 本地检查已通过；本地无 Rust 工具链，等待严格 fmt/Clippy/locked test/Release 及产品双平台 CI。真实 peer event 到 GUI 与真实 LAN 仍未验证；固定 #249 不变。
 
 ## 5. 恢复实机验收
 
