@@ -324,3 +324,15 @@ D1a 本次边界：
 - 过期按原 first_seen TTL 清理；若尚未消费的 FIFO 项已超过 TTL，同键重传不能再次入队或获得新的 ACK 决策，内容/标志冲突拒绝。FIFO 不因 TTL 静默丢弃已接纳消息，消费且过期后仍仅是有界去重，不承诺永久抗重放。精确 peer revoke 丢弃该 peer 的未消费项与 dedup，close 永久封闭并清空；取得的 ACK 决策须由未来 owner 在撤销/关闭时丢弃。授权由 C1 为实际 ingress/bytes 独立给出，本模块不自证授权且不发送任何包。无 IPC、GUI、持久文本或外部依赖。
 - 新增 6 项确定性测试：64 满队列/重试/ACK 分类/FIFO、消费后重复及 ACK 上限、缓存容量、未消费跨 TTL、精确撤销/永久关闭、错误身份/接口/畸形/时钟回退。保留 P03.02A 原 13 项测试及全部 P02 和适用 Desktop 门禁；预计 Core 143、Desktop 46，以 CI 实际为准，未运行本地 cargo。
 - D1a 不改 DiscoverySession，不启用真实/模拟网络路径；完成精确 PR/Main CI 后才进入 D1b，D1c 后才 D2；不将已接纳或 ACK 决策称为实际可靠投递。P02 固定 #249、家庭实机及全部遗留不变。
+
+
+## 23. P03.03D1a 实证与 D1b 同 owner 收包/ACK（2026-12-25）
+
+[PR #120](https://github.com/valuetodays/lanlink/pull/120) 首次产品 #349 因 11 处 rustfmt 排版失败，按实际差异修正；最终 head `77cb903ff8fcc6101c088c8d9cb74c8c98aba920`，[PR 产品 #350](https://github.com/valuetodays/lanlink/actions/runs/51800880335) / [Desktop #64](https://github.com/valuetodays/lanlink/actions/runs/51800880225) 四 jobs success。独立 main `0ddd49d37665e9f63627f2e8377df2611622e59e` 的 [Main 产品 #351](https://github.com/valuetodays/lanlink/actions/runs/51801402199) / [Desktop #65](https://github.com/valuetodays/lanlink/actions/runs/51801402315) 四 jobs success。实际 Windows/Ubuntu Core 各 143/143（新增 inbox 6/6），Desktop 各 46/46，零失败/忽略；Ubuntu 既有 scoped 隔离 9.551s exit=0。D1a 通过，不代表真实文本投递。
+
+D1b 本次范围：
+
+- 同一同步 Session、同一个 Transport，默认 DiscoverySession::bind 仍仅纯发现；不开放真实文本 constructor。fake fixture 在首次发现前选择同一 SharedPacketNumbers epoch/range，观察后显式授予精确在线 PeerKey；ACK 使用同源新号、extension 携带原号。不可从已用 legacy 发现分配器切换为共享源。当前仅 fixture 的内存共享源，不宣称持久 PacketOwner 已接入。
+- 每 poll tick、每次发现变化和文本决策前应用 C1 snapshot/peer refresh，将撤销同步至 D1a FIFO/dedup；授权不因再次发现恢复。文本 codec 严格分流；只对当前授权的精确单播来源、已入队或允许重复 ACK 决策执行出站预检；C1 两级 token bucket Allowed 后才发号，ACK 立即执行不排队。每 poll 最多 32 次 receive（包含文本、发现及错误），最多 8 次 ACK 提交；限流/满载/无权限不分配 ACK 号。ACK 编码使用本地 ASCII 身份或明确 UTF8，无静默降级。预检、实际提交或共享号耗尽返回错误时关闭整个会话，不发送补偿 EXIT，不保留 inbox/授权。收到 ACK 暂不匹配发送记录（D1c）。
+- Native Transport 只委托既有 C2a/C2b preflight/send APIs 与 snapshot；不打开新 socket，不提供产品文本入口。D1b 新增 7 个 fake Transport 测试：默认发现、混合共享号/重复、错误来源和目的/身份/畸形/入站 ACK、per-peer/per-poll 限流、满队列/32 次收包、失联及 snapshot 撤销、预检/送包/耗尽封闭。Core 143、Desktop 46 不变；实际结果以 CI 日志为准，未执行本地 cargo。
+- 后续 D1c 才接入 SendState、ACK 匹配、有限重试及公平调度；D2 才做隔离 UDP fixture，E 才绑定持久 owner 及实际前台明确 opt-in。禁止提前修改 IPC/GUI/CLI 或启用任何办公网络。P02 固定 #249、家庭实机遗留不变。
