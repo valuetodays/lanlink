@@ -6,6 +6,7 @@ pub mod ipc;
 pub mod ipmsg_discovery;
 pub mod ipmsg_text;
 pub mod logging;
+pub mod packet_journal;
 pub mod packet_numbers;
 pub mod peer_snapshot;
 pub mod peer_table;
