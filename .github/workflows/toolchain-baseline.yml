@@ -286,6 +286,15 @@ jobs:
           test_binary=$(python -c 'import json; rows=[json.loads(line) for line in open("d2a-cargo.json", encoding="utf-8")]; paths=[r["executable"] for r in rows if r.get("reason")=="compiler-artifact" and r.get("target", {}).get("name")=="lanlink_network" and r.get("profile", {}).get("test") and r.get("executable")]; assert len(paths)==1; print(paths[0])')
           python tools/p02-04/verify-linux-isolation.py --session-test "$test_binary"
 
+      - name: P03.03D2b isolated Linux native text faults
+        if: runner.os == 'Linux'
+        timeout-minutes: 2
+        shell: bash
+        run: |
+          set -euo pipefail
+          test_binary=$(python -c 'import json; rows=[json.loads(line) for line in open("d2a-cargo.json", encoding="utf-8")]; paths=[r["executable"] for r in rows if r.get("reason")=="compiler-artifact" and r.get("target", {}).get("name")=="lanlink_network" and r.get("profile", {}).get("test") and r.get("executable")]; assert len(paths)==1; print(paths[0])')
+          python tools/p02-04/verify-linux-isolation.py --session-fault-test "$test_binary"
+
       - name: Verify P00.07 Linux acceptance script
         if: runner.os == 'Linux'
         shell: bash
