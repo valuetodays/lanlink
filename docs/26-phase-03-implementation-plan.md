@@ -256,3 +256,15 @@ B2b 进一步拆分，避免同一 PR 同时修改安全边界和生命周期：
 - B2b1（本次）：复用 lanlink-ipc 既有原生账户/安全 API，在 linux/windows 原生模块下新增 packet_state；与 Core 的纯日志机制分离。Linux 由 getpwuid_r 查询有效 UID 账号 home，固定 `~/.lanlink-packet-state-v1`（不使用 HOME、XDG 或 /tmp IPC 目录），检查 home 及祖先非符号链接、安全所有者与不允许 group/other 写，目录 create 新建 0700、检查所有权/权限、同步父目录。Windows 由 SHGetKnownFolderPath(LocalAppData) 获取当前账户实际系统路径，固定 `LanLinkPacketState-v1` 子目录（不读取 LOCALAPPDATA 环境变量且与日志目录分离），拒绝非本地盘及可观察 reparse point，以 CreateDirectoryW 显式写入仅当前 SID full control 的保护 DACL（文件/子目录继承），使用 READ_CONTROL 打开目录本身核验所有者、protected DACL 和单个精确 ACE。信任 OS 账户映射及系统/账户管理辖域，不防同账号恶意修改、管理员、恶意 ACL 变更竞态、磁盘回滚或未知文件系统行为；Windows 目录创建未证明断电持久性。
 - 只提供固定路径查询、显式首次创建、已有目录验证三个原生方法，无自动创建/修复、无生产路径写入测试、无实际 Daemon 启动接入；即使缺目录也不推断首次使用。拒绝已存在目录的显式创建，不 chmod/改 ACL。每平台新增两项原生测试（固定路径查询；真实 temp 目录创建、权限/ACL 校验、重复创建及不安全路径拒绝）。现有 Core 127、Desktop 46 不变；以精确 head CI 为准，未运行本地 cargo。
 - B2b2：在现有 canonical Instance 生命周期内才能执行明示首次创建/日志初始化、只读预检及恢复预留，验证实际日志文件所有权/ACL/链接边界并保证 journal owner 先于 Instance 释放；缺失、坏历史、无权限、路径异常及竞争均拒绝。首次初始化与历史丢失必须通过独立授权区分，不能自动重新建立命名空间。不启用真实文本或更改默认发现模式。不提前 C1/D1。P02 实机固定 #249 及所有遗留不变。
+
+## 18. P03.03B2b1 实证及 B2b2 Daemon 所有权绑定（2026-12-25）
+
+[PR #115](https://github.com/valuetodays/lanlink/pull/115) 精确 head `d6740e4b0f129c40f536ae82e508be3130baeafd` 的 [PR 产品 #334](https://github.com/valuetodays/lanlink/actions/runs/51789196222)、[PR Desktop #48](https://github.com/valuetodays/lanlink/actions/runs/51789196289) 四 jobs success。main `ad284ac263aaab2725e3d51aba0a95fe35a95340` 的 [Main 产品 #335](https://github.com/valuetodays/lanlink/actions/runs/51789730833)、[Main Desktop #49](https://github.com/valuetodays/lanlink/actions/runs/51789730921) 四 jobs success，实际 Main 日志 Windows/Ubuntu 各 Core 127/127、私有目录专项 2/2、Desktop 46/46，以上均零失败/忽略。既有特殊进程 fixture 仍按原门禁运行。
+
+B2b2 本次实现：
+- Core journal 新增 verified provision/inspect/open，平台回调检查实际已锁住的文件句柄，检查失败不写 genesis/不追加、不分配；inspect 读历史但不追加（要求可读写句柄及独占锁）。每次已有 check_path 再验证文件；Windows 禁止持有时普通删除/改名并拒绝 reparse point，Linux open 增加 O_NOFOLLOW/O_NONBLOCK。
+- Linux 文件必须为本有效 UID 所有、0600、单硬链接；Windows 文件要求 owner 为当前 SID、单链接、非 reparse point、仅继承当前 SID 的 full-control ACE，使用原生 handle ACL/文件信息查询。继承异常/owner 不匹配拒绝，不自动调整已存在文件。目录仍需 §17 核验，信任本地账户及系统权限，不承诺防恶意同账号篡改、未知 ACL 修改竞态、磁盘回滚或跨机器克隆。
+- 新 `apps/daemon/src/packet_state.rs` 提供显式离线维护，先取得正式 per-user Instance ("v1") 后才由固定目录方法访问日志 `numbers.v1`。借用 Instance 的不可克隆 PacketOwner 仅在其存活期持有持久分配器，不能释放 daemon guard 后继续分配。既有启动、发现、IPC wire、GUI/CLI 不变；不启用文本网络。为未来 E 留下 owner 绑定路径，不实施 C1/D1。
+- 仅开发维护入口，必须停止 Daemon；`--initialize-packet-state --confirm-new-namespace` 仅限操作者已独立确认全新命名空间的首次配置，目录必须不存在并独占新建，失败残留原样保留；禁止因目录/日志丢失、恢复失败、耗尽而执行初始化。没有自动识别整个状态被删除的能力，不能以该旗标作为历史丢失的恢复手段。当前无实际初始化要求。`--check-packet-state` 只核验已有历史（不追加）；`--reserve-packet-state` 是开发诊断，确实永久消耗预留区间（不发送、不输出编号/路径/地址），不要循环执行。三种维护模式互斥、不得组合发现参数；异常固定脱敏错误退出，正常启动不读取/创建日志。未来 E 的正式文本授权和首次使用 UI/CLI 决策独立。
+- 自动化 Core 新增 1 项回调拒绝/检查不追加；平台既有目录专项增加文件权限负例；Daemon 新增 5 项（含子进程 fixture）：参数排斥、首次创建/检查/退出后重开、竞争拒绝、损坏/缺失/硬链接拒绝，以及真实子进程 kill 后同时释放两种锁且不复用预留号。真实测试使用临时私有目录和隔离命名空间，不写生产目录，不启动 UDP；预期 Core 128、Desktop 46，实际以 CI 为准。未在本地运行 cargo。
+- Windows 文件/目录同步不证明断电级持久，普通账户真实机、路径/权限特殊配置仍待目标验收。P02 固定 #249/遗留不变；不宣布真实文本能力或 P02 完成。
