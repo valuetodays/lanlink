@@ -234,10 +234,7 @@ mod tests {
             .map(|(index, state)| SnapshotRow {
                 key: PeerKey {
                     interface_scope: 1,
-                    endpoint: SocketAddrV4::new(
-                        Ipv4Addr::new(192, 0, 2, index as u8 + 1),
-                        2425,
-                    ),
+                    endpoint: SocketAddrV4::new(Ipv4Addr::new(192, 0, 2, index as u8 + 1), 2425),
                     sender_name: b"demo\xff".to_vec(),
                     sender_host: b"host".to_vec(),
                 },
