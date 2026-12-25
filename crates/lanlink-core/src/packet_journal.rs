@@ -95,6 +95,17 @@ fn options() -> OpenOptions {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // Deny deletion/rename while live and inspect reparse points themselves.
+        options.share_mode(3).custom_flags(0x0020_0000);
+    }
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(0x20000 | 0x800);
+    }
     options
 }
 
@@ -129,20 +140,28 @@ fn lock(file: &File) -> io::Result<()> {
 
 /// The same opened file remains locked for the entire reservation lifetime.
 /// Its caller is responsible for a trusted directory and canonical owner.
+pub type VerifyFile = fn(&File) -> io::Result<()>;
+
+fn no_extra_verification(_: &File) -> io::Result<()> {
+    Ok(())
+}
+
 struct Journal {
     path: PathBuf,
     file: File,
     latest: Record,
     bytes: u64,
+    verify: VerifyFile,
 }
 
 impl Journal {
     /// Provision only after an explicit externally authorized first-use
     /// decision. Never call this in response to a missing recovery file.
-    fn provision(path: &Path) -> io::Result<()> {
+    fn provision(path: &Path, verify: VerifyFile) -> io::Result<()> {
         let mut file = options().create_new(true).open(path)?;
         regular(&file.metadata()?)?;
         lock(&file)?;
+        verify(&file)?;
         file.write_all(&Record::INITIAL.encode())?;
         file.sync_all()?;
         #[cfg(unix)]
@@ -156,11 +175,12 @@ impl Journal {
         Ok(())
     }
 
-    fn open(path: &Path) -> io::Result<Self> {
+    fn open(path: &Path, verify: VerifyFile) -> io::Result<Self> {
         regular(&fs::symlink_metadata(path)?)?;
         let mut file = options().open(path)?;
         regular(&file.metadata()?)?;
         lock(&file)?;
+        verify(&file)?;
         let bytes = file.metadata()?.len();
         if !(RECORD_BYTES as u64..=MAX_BYTES).contains(&bytes)
             || !bytes.is_multiple_of(RECORD_BYTES as u64)
@@ -187,6 +207,7 @@ impl Journal {
             file,
             latest,
             bytes,
+            verify,
         };
         journal.check_path()?;
         Ok(journal)
@@ -200,6 +221,7 @@ impl Journal {
         let opened = self.file.metadata()?;
         regular(&path)?;
         regular(&opened)?;
+        (self.verify)(&self.file)?;
         if path.len() != self.bytes || opened.len() != self.bytes {
             return Err(invalid("packet journal length changed"));
         }
@@ -245,13 +267,28 @@ impl PersistentPacketNumbers {
     /// The caller must provide independent authority to initialize a new
     /// namespace. This API cannot infer that a missing file means first use.
     pub fn provision(path: &Path) -> io::Result<()> {
-        Journal::provision(path)
+        Self::provision_verified(path, no_extra_verification)
+    }
+
+    /// Platform owner validates the actual locked handle before genesis write.
+    pub fn provision_verified(path: &Path, verify: VerifyFile) -> io::Result<()> {
+        Journal::provision(path, verify)
+    }
+
+    /// Validate existing history without appending or creating a record.
+    pub fn inspect_verified(path: &Path, verify: VerifyFile) -> io::Result<()> {
+        Journal::open(path, verify).map(|_| ())
     }
 
     /// Recover an existing journal and commit a new session's range before
     /// returning a usable allocator. Missing or invalid history is an error.
     pub fn open(path: &Path) -> io::Result<Self> {
-        let mut journal = Journal::open(path)?;
+        Self::open_verified(path, no_extra_verification)
+    }
+
+    /// Authenticate the locked file before replay, reservation and allocation.
+    pub fn open_verified(path: &Path, verify: VerifyFile) -> io::Result<Self> {
+        let mut journal = Journal::open(path, verify)?;
         let (epoch, first, last) = journal.reserve(true)?;
         let numbers = SharedPacketNumbers::new(epoch, first, last)
             .map_err(|_| invalid("invalid reserved packet range"))?;
@@ -339,6 +376,20 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn verified_inspection_and_rejection_do_not_append() {
+        let fixture = Fixture::new();
+        let path = fixture.path();
+        PersistentPacketNumbers::provision(&path).unwrap();
+        let initial = fs::read(&path).unwrap();
+        fn reject(_: &File) -> io::Result<()> {
+            Err(io::ErrorKind::PermissionDenied.into())
+        }
+        PersistentPacketNumbers::inspect_verified(&path, no_extra_verification).unwrap();
+        assert!(PersistentPacketNumbers::open_verified(&path, reject).is_err());
+        assert_eq!(fs::read(&path).unwrap(), initial);
     }
 
     #[test]

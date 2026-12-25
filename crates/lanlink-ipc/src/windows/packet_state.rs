@@ -1,7 +1,7 @@
 //! Native current-user persistent packet-state directory privileges.
 use super::{Handle, LocalAllocation, SecurityAttributes, current_sid, sid_string, wide};
 use std::ffi::{OsString, c_void};
-use std::fs::{self, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
@@ -42,6 +42,7 @@ unsafe extern "system" {
 #[link(name = "kernel32")]
 unsafe extern "system" {
     fn CreateDirectoryW(path: *const u16, attributes: *const SecurityAttributes) -> i32;
+    fn GetFileInformationByHandle(file: Handle, info: *mut FileInformation) -> i32;
 }
 
 #[link(name = "advapi32")]
@@ -53,6 +54,17 @@ unsafe extern "system" {
     ) -> i32;
     fn GetAclInformation(acl: *mut c_void, info: *mut c_void, len: u32, class: i32) -> i32;
     fn GetAce(acl: *mut c_void, index: u32, ace: *mut *mut c_void) -> i32;
+}
+
+// BY_HANDLE_FILE_INFORMATION consists of 13 DWORDs (FILETIME is two).
+#[repr(C)]
+struct FileInformation {
+    attributes: u32,
+    times: [u32; 6],
+    volume: u32,
+    size: [u32; 2],
+    links: u32,
+    index: [u32; 2],
 }
 
 struct FolderAllocation(*mut u16);
@@ -166,6 +178,28 @@ fn verify_private(path: &Path) -> io::Result<()> {
     if !metadata.is_dir() || metadata.file_attributes() & 0x400 != 0 {
         return Err(denied());
     }
+    verify_acl(&file, true)
+}
+
+/// Authenticate the actual locked journal file, including hard links.
+pub fn verify_journal_file(file: &File) -> io::Result<()> {
+    let metadata = file.metadata()?;
+    if !metadata.is_file() || metadata.file_attributes() & 0x400 != 0 {
+        return Err(denied());
+    }
+    let mut info = std::mem::MaybeUninit::<FileInformation>::uninit();
+    // SAFETY: live handle and correctly sized/aligned writable native buffer.
+    if unsafe { GetFileInformationByHandle(file.as_raw_handle(), info.as_mut_ptr()) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: successful native call initialized the entire structure.
+    if unsafe { info.assume_init() }.links != 1 {
+        return Err(denied());
+    }
+    verify_acl(file, false)
+}
+
+fn verify_acl(file: &File, directory: bool) -> io::Result<()> {
     let mut owner = null_mut();
     let mut dacl = null_mut();
     let mut descriptor = null_mut();
@@ -195,7 +229,7 @@ fn verify_private(path: &Path) -> io::Result<()> {
     let mut revision = 0u32;
     // SAFETY: valid descriptor and output pointers.
     if unsafe { GetSecurityDescriptorControl(descriptor, &mut control, &mut revision) } == 0
-        || control & 0x1000 == 0
+        || (directory && control & 0x1000 == 0)
     {
         return Err(denied());
     }
@@ -220,7 +254,8 @@ fn verify_private(path: &Path) -> io::Result<()> {
             u16::from_le_bytes([*bytes.add(2), *bytes.add(3)]),
         )
     };
-    if kind != 0 || flags != 3 || size < 20 {
+    let expected_flags = if directory { 3 } else { 0x10 };
+    if kind != 0 || flags != expected_flags || size < 20 {
         return Err(denied());
     }
     // SAFETY: validated access-allowed ACE length; SID starts at offset 8
@@ -252,6 +287,11 @@ pub fn verify_packet_state_directory() -> io::Result<PathBuf> {
     Ok(path)
 }
 
+#[cfg(feature = "native-test-fixture")]
+pub fn create_fixture_directory(path: &Path) -> io::Result<()> {
+    create_private(path)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -275,6 +315,14 @@ mod tests {
         let broad = root.join("inherited");
         fs::create_dir(&broad).unwrap();
         assert!(verify_private(&broad).is_err());
+        let file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .open(broad.join("journal"))
+            .unwrap();
+        assert!(verify_journal_file(&file).is_err());
+        drop(file);
         fs::remove_dir_all(root).unwrap();
     }
 }

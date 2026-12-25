@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 mod control;
 mod discovery;
 mod discovery_config;
+mod packet_state;
 mod platform;
 mod session;
 #[cfg(test)]
@@ -113,6 +114,10 @@ fn main() -> ExitCode {
     if args.len() == 1 && args[0] == "--help" {
         println!(
             "Usage: lanlink-daemon --foreground | --build-info\n\
+             Offline packet state maintenance (daemon must be stopped):\n\
+             --initialize-packet-state --confirm-new-namespace (first use only)\n\
+             --check-packet-state (no append) | --reserve-packet-state (burns a range)\n\
+             Never initialize after state loss; no network enabled by maintenance.\n\n\
              Explicit experimental discovery (foreground only):\n\
              lanlink-daemon --foreground --discover INDEX IPV4/PREFIX NAME HOST --ack-plaintext\n\
              NAME and HOST must be nonsecret aliases; discovery is unauthenticated plaintext.\n\
@@ -123,6 +128,18 @@ fn main() -> ExitCode {
     if args.len() == 1 && args[0] == "--build-info" {
         println!("{}", lanlink_core::build_info_for("lanlink-daemon"));
         return ExitCode::SUCCESS;
+    }
+    if let Some(action) = packet_state::Action::parse(&args) {
+        return match packet_state::execute(action) {
+            Ok(()) => {
+                println!("Packet state maintenance completed; no network enabled.");
+                ExitCode::SUCCESS
+            }
+            Err(_) => {
+                eprintln!("Error: packet state maintenance rejected.");
+                ExitCode::FAILURE
+            }
+        };
     }
     let Some(startup) = discovery_config::Startup::parse(&args) else {
         eprintln!("Error: invalid daemon arguments. See --help.");
