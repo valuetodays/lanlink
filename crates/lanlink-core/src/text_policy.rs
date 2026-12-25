@@ -176,7 +176,10 @@ impl TextPolicy {
         for change in changes {
             if matches!(
                 change.kind,
-                ChangeKind::Stale | ChangeKind::Offline | ChangeKind::Forgotten | ChangeKind::Reappeared
+                ChangeKind::Stale
+                    | ChangeKind::Offline
+                    | ChangeKind::Forgotten
+                    | ChangeKind::Reappeared
             ) {
                 self.revoke(&change.key);
             }
@@ -193,7 +196,8 @@ impl TextPolicy {
 
     pub fn close(&mut self) {
         self.closed = true;
-        self.revoked.extend(std::mem::take(&mut self.peers).into_keys());
+        self.revoked
+            .extend(std::mem::take(&mut self.peers).into_keys());
     }
 
     /// Each original grant can be revoked only once, so this is bounded
@@ -222,12 +226,16 @@ impl TextPolicy {
         let Ok(envelope) = TextEnvelope::parse(datagram) else {
             return Ok(None);
         };
-        Ok(self.peers.keys().find(|peer| {
-            peer.interface_scope == ingress.interface_index
-                && peer.endpoint == ingress.source
-                && peer.sender_name == envelope.sender_name.as_bytes()
-                && peer.sender_host == envelope.sender_host.as_bytes()
-        }).cloned())
+        Ok(self
+            .peers
+            .keys()
+            .find(|peer| {
+                peer.interface_scope == ingress.interface_index
+                    && peer.endpoint == ingress.source
+                    && peer.sender_name == envelope.sender_name.as_bytes()
+                    && peer.sender_host == envelope.sender_host.as_bytes()
+            })
+            .cloned())
     }
 
     /// Charge exactly one ready outbound attempt (new text, retry or ACK)
@@ -292,7 +300,13 @@ mod tests {
     fn table(keys: &[PeerKey]) -> PeerTable {
         let mut table = PeerTable::new(PeerPolicy::default()).unwrap();
         for key in keys {
-            table.observe(ZERO, key.interface_scope, key.endpoint, b"1:1:remote:host:1:x")
+            table
+                .observe(
+                    ZERO,
+                    key.interface_scope,
+                    key.endpoint,
+                    b"1:1:remote:host:1:x",
+                )
                 .unwrap();
         }
         table
@@ -315,7 +329,9 @@ mod tests {
         let keys = [peer(2), peer(3)];
         let table = table(&keys);
         assert!(TextPolicy::new(ZERO, &snapshot(), SELECTION, &[], &table).is_err());
-        assert!(TextPolicy::new(ZERO, &snapshot(), SELECTION, &[peer(2), peer(2)], &table).is_err());
+        assert!(
+            TextPolicy::new(ZERO, &snapshot(), SELECTION, &[peer(2), peer(2)], &table).is_err()
+        );
         assert!(TextPolicy::new(ZERO, &snapshot(), SELECTION, &[peer(4)], &table).is_err());
         let many: Vec<_> = (2..=66).map(peer).collect();
         let many_table = self::table(&many);
@@ -330,23 +346,69 @@ mod tests {
         let mut policy = policy(std::slice::from_ref(&key), &table);
         let valid = b"1:8:remote:host:32:fixture\0";
         let input = ingress(&key);
-        assert_eq!(policy.admit_ingress(ZERO, &table, input, valid).unwrap(), Some(key.clone()));
+        assert_eq!(
+            policy.admit_ingress(ZERO, &table, input, valid).unwrap(),
+            Some(key.clone())
+        );
         for bad in [
-            Ingress { interface_index: 8, ..input },
-            Ingress { source: peer(3).endpoint, ..input },
-            Ingress { source: SocketAddrV4::new(*key.endpoint.ip(), 0), ..input },
-            Ingress { source: SocketAddrV4::new(*key.endpoint.ip(), 2426), ..input },
-            Ingress { destination: SocketAddrV4::new(SELECTION.address, 2426), ..input },
-            Ingress { destination: SocketAddrV4::new(Ipv4Addr::new(192, 0, 2, 255), 2425), ..input },
-            Ingress { destination: SocketAddrV4::new(Ipv4Addr::new(255, 255, 255, 255), 2425), ..input },
-            Ingress { destination: SocketAddrV4::new(Ipv4Addr::new(224, 0, 0, 1), 2425), ..input },
+            Ingress {
+                interface_index: 8,
+                ..input
+            },
+            Ingress {
+                source: peer(3).endpoint,
+                ..input
+            },
+            Ingress {
+                source: SocketAddrV4::new(*key.endpoint.ip(), 0),
+                ..input
+            },
+            Ingress {
+                source: SocketAddrV4::new(*key.endpoint.ip(), 2426),
+                ..input
+            },
+            Ingress {
+                destination: SocketAddrV4::new(SELECTION.address, 2426),
+                ..input
+            },
+            Ingress {
+                destination: SocketAddrV4::new(Ipv4Addr::new(192, 0, 2, 255), 2425),
+                ..input
+            },
+            Ingress {
+                destination: SocketAddrV4::new(Ipv4Addr::new(255, 255, 255, 255), 2425),
+                ..input
+            },
+            Ingress {
+                destination: SocketAddrV4::new(Ipv4Addr::new(224, 0, 0, 1), 2425),
+                ..input
+            },
         ] {
-            assert!(policy.admit_ingress(ZERO, &table, bad, valid).unwrap().is_none());
+            assert!(
+                policy
+                    .admit_ingress(ZERO, &table, bad, valid)
+                    .unwrap()
+                    .is_none()
+            );
         }
-        for bytes in [b"1:8:other:host:32:fixture\0".as_slice(), b"1:8:remote:other:33:8\0", b"bad"] {
-            assert!(policy.admit_ingress(ZERO, &table, input, bytes).unwrap().is_none());
+        for bytes in [
+            b"1:8:other:host:32:fixture\0".as_slice(),
+            b"1:8:remote:other:33:8\0",
+            b"bad",
+        ] {
+            assert!(
+                policy
+                    .admit_ingress(ZERO, &table, input, bytes)
+                    .unwrap()
+                    .is_none()
+            );
         }
-        assert_eq!(policy.admit_ingress(ZERO, &table, input, b"1:8:remote:host:33:7\0").unwrap(), Some(key));
+        assert_eq!(
+            policy
+                .admit_ingress(ZERO, &table, input, b"1:8:remote:host:33:7\0")
+                .unwrap(),
+            Some(key)
+        );
     }
 
     #[test]
@@ -355,13 +417,39 @@ mod tests {
         let mut table = table(&keys);
         // PeerTable itself rejects limited broadcast, but allows these
         // subnet-specific values; the text scope must independently reject.
-        let external = PeerKey { endpoint: SocketAddrV4::new(Ipv4Addr::new(192, 0, 3, 2), 2425), ..peer(2) };
-        table.observe(ZERO, SELECTION.index, external.endpoint, b"1:1:remote:host:1:x").unwrap();
+        let external = PeerKey {
+            endpoint: SocketAddrV4::new(Ipv4Addr::new(192, 0, 3, 2), 2425),
+            ..peer(2)
+        };
+        table
+            .observe(
+                ZERO,
+                SELECTION.index,
+                external.endpoint,
+                b"1:1:remote:host:1:x",
+            )
+            .unwrap();
         for key in [&keys[0], &keys[1], &keys[2], &external] {
-            assert!(TextPolicy::new(ZERO, &snapshot(), SELECTION, std::slice::from_ref(key), &table).is_err());
+            assert!(
+                TextPolicy::new(
+                    ZERO,
+                    &snapshot(),
+                    SELECTION,
+                    std::slice::from_ref(key),
+                    &table
+                )
+                .is_err()
+            );
         }
         let mut second = snapshot().to_vec();
-        second.push(InterfaceAddress { selection: InterfaceSelection { index: 8, address: *keys[3].endpoint.ip(), prefix: 24 }, ..snapshot()[0] });
+        second.push(InterfaceAddress {
+            selection: InterfaceSelection {
+                index: 8,
+                address: *keys[3].endpoint.ip(),
+                prefix: 24,
+            },
+            ..snapshot()[0]
+        });
         assert!(TextPolicy::new(ZERO, &second, SELECTION, &keys[3..], &table).is_err());
     }
 
@@ -371,16 +459,34 @@ mod tests {
         let table = table(std::slice::from_ref(&key));
         let mut policy = policy(std::slice::from_ref(&key), &table);
         for _ in 0..PEER_RATE {
-            assert_eq!(policy.admit_outbound(ZERO, &table, &key), Ok(Admission::Allowed));
+            assert_eq!(
+                policy.admit_outbound(ZERO, &table, &key),
+                Ok(Admission::Allowed)
+            );
         }
-        assert_eq!(policy.admit_outbound(Duration::from_millis(249), &table, &key), Ok(Admission::RateLimited));
-        assert_eq!(policy.admit_outbound(Duration::from_millis(250), &table, &key), Ok(Admission::Allowed));
-        assert_eq!(policy.admit_outbound(Duration::from_millis(250), &table, &key), Ok(Admission::RateLimited));
+        assert_eq!(
+            policy.admit_outbound(Duration::from_millis(249), &table, &key),
+            Ok(Admission::RateLimited)
+        );
+        assert_eq!(
+            policy.admit_outbound(Duration::from_millis(250), &table, &key),
+            Ok(Admission::Allowed)
+        );
+        assert_eq!(
+            policy.admit_outbound(Duration::from_millis(250), &table, &key),
+            Ok(Admission::RateLimited)
+        );
         let late = Duration::from_secs(30);
         for _ in 0..PEER_RATE {
-            assert_eq!(policy.admit_outbound(late, &table, &key), Ok(Admission::Allowed));
+            assert_eq!(
+                policy.admit_outbound(late, &table, &key),
+                Ok(Admission::Allowed)
+            );
         }
-        assert_eq!(policy.admit_outbound(late, &table, &key), Ok(Admission::RateLimited));
+        assert_eq!(
+            policy.admit_outbound(late, &table, &key),
+            Ok(Admission::RateLimited)
+        );
     }
 
     #[test]
@@ -390,14 +496,32 @@ mod tests {
         let mut policy = policy(&keys, &table);
         for key in &keys[..4] {
             for _ in 0..PEER_RATE {
-                assert_eq!(policy.admit_outbound(ZERO, &table, key), Ok(Admission::Allowed));
+                assert_eq!(
+                    policy.admit_outbound(ZERO, &table, key),
+                    Ok(Admission::Allowed)
+                );
             }
-            assert_eq!(policy.admit_outbound(ZERO, &table, key), Ok(Admission::RateLimited));
+            assert_eq!(
+                policy.admit_outbound(ZERO, &table, key),
+                Ok(Admission::RateLimited)
+            );
         }
-        assert_eq!(policy.admit_outbound(ZERO, &table, &keys[4]), Ok(Admission::RateLimited));
-        assert_eq!(policy.admit_outbound(Duration::from_micros(62_499), &table, &keys[4]), Ok(Admission::RateLimited));
-        assert_eq!(policy.admit_outbound(Duration::from_micros(62_500), &table, &keys[4]), Ok(Admission::Allowed));
-        assert_eq!(policy.admit_outbound(Duration::from_millis(250), &table, &keys[0]), Ok(Admission::Allowed));
+        assert_eq!(
+            policy.admit_outbound(ZERO, &table, &keys[4]),
+            Ok(Admission::RateLimited)
+        );
+        assert_eq!(
+            policy.admit_outbound(Duration::from_micros(62_499), &table, &keys[4]),
+            Ok(Admission::RateLimited)
+        );
+        assert_eq!(
+            policy.admit_outbound(Duration::from_micros(62_500), &table, &keys[4]),
+            Ok(Admission::Allowed)
+        );
+        assert_eq!(
+            policy.admit_outbound(Duration::from_millis(250), &table, &keys[0]),
+            Ok(Admission::Allowed)
+        );
     }
 
     #[test]
@@ -406,12 +530,18 @@ mod tests {
         let table = table(&[key.clone(), peer(3)]);
         let mut policy = policy(std::slice::from_ref(&key), &table);
         for n in 3..=250 {
-            assert_eq!(policy.admit_outbound(ZERO, &table, &peer(n)), Ok(Admission::Unauthorized));
+            assert_eq!(
+                policy.admit_outbound(ZERO, &table, &peer(n)),
+                Ok(Admission::Unauthorized)
+            );
         }
         assert_eq!(policy.authorized_count(), 1);
         assert!(policy.take_revoked().is_empty());
         for _ in 0..PEER_RATE {
-            assert_eq!(policy.admit_outbound(ZERO, &table, &key), Ok(Admission::Allowed));
+            assert_eq!(
+                policy.admit_outbound(ZERO, &table, &key),
+                Ok(Admission::Allowed)
+            );
         }
     }
 
@@ -423,12 +553,22 @@ mod tests {
         let stale = Duration::from_secs(60);
         assert!(table.is_online_at(&key, stale - Duration::from_nanos(1)));
         assert_eq!(table.peers()[&key].state, PeerState::Online);
-        assert_eq!(policy.admit_outbound(stale, &table, &key), Ok(Admission::Unauthorized));
-        let change = table.observe(stale, SELECTION.index, key.endpoint, b"1:2:remote:host:1:x").unwrap();
-        policy.refresh(stale, &snapshot(), &table, &change.changes).unwrap();
+        assert_eq!(
+            policy.admit_outbound(stale, &table, &key),
+            Ok(Admission::Unauthorized)
+        );
+        let change = table
+            .observe(stale, SELECTION.index, key.endpoint, b"1:2:remote:host:1:x")
+            .unwrap();
+        policy
+            .refresh(stale, &snapshot(), &table, &change.changes)
+            .unwrap();
         assert_eq!(policy.take_revoked(), vec![key.clone()]);
         assert!(table.is_online_at(&key, stale));
-        assert_eq!(policy.admit_outbound(stale, &table, &key), Ok(Admission::Unauthorized));
+        assert_eq!(
+            policy.admit_outbound(stale, &table, &key),
+            Ok(Admission::Unauthorized)
+        );
     }
 
     #[test]
@@ -436,12 +576,23 @@ mod tests {
         let key = peer(2);
         let mut table = table(std::slice::from_ref(&key));
         let mut policy = policy(std::slice::from_ref(&key), &table);
-        let mut changes = table.observe(ZERO, SELECTION.index, key.endpoint, b"1:2:remote:host:2:x").unwrap().changes;
-        changes.extend(table.observe(ZERO, SELECTION.index, key.endpoint, b"1:3:remote:host:1:x").unwrap().changes);
+        let mut changes = table
+            .observe(ZERO, SELECTION.index, key.endpoint, b"1:2:remote:host:2:x")
+            .unwrap()
+            .changes;
+        changes.extend(
+            table
+                .observe(ZERO, SELECTION.index, key.endpoint, b"1:3:remote:host:1:x")
+                .unwrap()
+                .changes,
+        );
         assert!(table.is_online_at(&key, ZERO));
         policy.refresh(ZERO, &snapshot(), &table, &changes).unwrap();
         assert_eq!(policy.take_revoked(), vec![key.clone()]);
-        assert_eq!(policy.admit_outbound(ZERO, &table, &key), Ok(Admission::Unauthorized));
+        assert_eq!(
+            policy.admit_outbound(ZERO, &table, &key),
+            Ok(Admission::Unauthorized)
+        );
     }
 
     #[test]
@@ -452,13 +603,22 @@ mod tests {
         policy.revoke(&keys[0]);
         policy.revoke(&keys[0]);
         let now = Duration::from_secs(1);
-        assert_eq!(policy.admit_outbound(now, &table, &keys[1]), Ok(Admission::Allowed));
-        assert_eq!(policy.admit_outbound(ZERO, &table, &keys[1]), Err(PolicyError::ClockRegressed));
+        assert_eq!(
+            policy.admit_outbound(now, &table, &keys[1]),
+            Ok(Admission::Allowed)
+        );
+        assert_eq!(
+            policy.admit_outbound(ZERO, &table, &keys[1]),
+            Err(PolicyError::ClockRegressed)
+        );
         let mut changed = snapshot();
         changed[0].up = false;
         policy.refresh(now, &changed, &table, &[]).unwrap();
         policy.refresh(now, &snapshot(), &table, &[]).unwrap();
         assert_eq!(policy.take_revoked(), keys);
-        assert_eq!(policy.admit_outbound(now, &table, &keys[1]), Ok(Admission::Unauthorized));
+        assert_eq!(
+            policy.admit_outbound(now, &table, &keys[1]),
+            Ok(Admission::Unauthorized)
+        );
     }
 }
