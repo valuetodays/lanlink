@@ -1,0 +1,270 @@
+//! Explicit offline maintenance and lifetime-bound persistent packet owner.
+//! No automatic provisioning, UDP, IPC methods or text activation.
+use crate::platform::Instance;
+use lanlink_core::packet_journal::PersistentPacketNumbers;
+#[cfg(target_os = "linux")]
+use lanlink_ipc::linux::packet_state as native;
+#[cfg(target_os = "windows")]
+use lanlink_ipc::windows::packet_state as native;
+use std::ffi::OsString;
+use std::io;
+use std::path::Path;
+
+const JOURNAL: &str = "numbers.v1";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Action {
+    Initialize,
+    Check,
+    Reserve,
+}
+
+impl Action {
+    pub fn parse(args: &[OsString]) -> Option<Self> {
+        match args {
+            [command, confirm]
+                if command == "--initialize-packet-state" && confirm == "--confirm-new-namespace" =>
+            {
+                Some(Self::Initialize)
+            }
+            [command] if command == "--check-packet-state" => Some(Self::Check),
+            [command] if command == "--reserve-packet-state" => Some(Self::Reserve),
+            _ => None,
+        }
+    }
+}
+
+// The directory must have been exclusively created by this explicit operation.
+// No cleanup or repair after partial provisioning: leave history unavailable.
+fn provision_at(_instance: &mut Instance, directory: &Path) -> io::Result<()> {
+    PersistentPacketNumbers::provision_verified(
+        &directory.join(JOURNAL),
+        native::verify_journal_file,
+    )
+}
+
+fn inspect_at(_instance: &mut Instance, directory: &Path) -> io::Result<()> {
+    PersistentPacketNumbers::inspect_verified(
+        &directory.join(JOURNAL),
+        native::verify_journal_file,
+    )
+}
+
+/// The borrow prevents the daemon ownership guard from being dropped or
+/// independently reused while a journal owner is alive.
+struct PacketOwner<'a> {
+    numbers: PersistentPacketNumbers,
+    _instance: &'a mut Instance,
+}
+
+impl<'a> PacketOwner<'a> {
+    fn recover(instance: &'a mut Instance, directory: &Path) -> io::Result<Self> {
+        let numbers = PersistentPacketNumbers::open_verified(
+            &directory.join(JOURNAL),
+            native::verify_journal_file,
+        )?;
+        Ok(Self {
+            numbers,
+            _instance: instance,
+        })
+    }
+
+    fn allocate(&mut self) -> io::Result<u32> {
+        self.numbers.allocate()
+    }
+}
+
+pub fn execute(action: Action) -> io::Result<()> {
+    // Exactly the production IPC ownership namespace, even though maintenance
+    // itself is local and does not start the server polling loop.
+    let mut instance = Instance::acquire("v1")?;
+    match action {
+        Action::Initialize => {
+            let directory = native::create_packet_state_directory()?;
+            provision_at(&mut instance, &directory)?;
+        }
+        Action::Check => {
+            let directory = native::verify_packet_state_directory()?;
+            inspect_at(&mut instance, &directory)?;
+        }
+        Action::Reserve => {
+            let directory = native::verify_packet_state_directory()?;
+            let mut owner = PacketOwner::recover(&mut instance, &directory)?;
+            // Diagnostic operation deliberately burns a reserved range;
+            // no packet is emitted. Never expose the owner without the guard.
+            owner.allocate()?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lanlink_core::packet_journal::RESERVATION_SIZE;
+    use std::fs;
+    use std::io::{BufRead, BufReader, Write};
+    use std::path::PathBuf;
+    use std::process::{Child, Command, Stdio};
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::mpsc;
+    use std::thread;
+    use std::time::Duration;
+
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+
+    struct Fixture {
+        directory: PathBuf,
+        namespace: String,
+    }
+
+    impl Fixture {
+        fn new() -> Self {
+            let namespace = format!(
+                "packet-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            );
+            let directory = std::env::temp_dir().join(format!("lanlink-{namespace}"));
+            native::create_fixture_directory(&directory).unwrap();
+            Self {
+                directory,
+                namespace,
+            }
+        }
+
+        fn acquire(&self) -> Instance {
+            Instance::acquire(&self.namespace).unwrap()
+        }
+
+        fn journal(&self) -> PathBuf {
+            self.directory.join(JOURNAL)
+        }
+    }
+
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.directory);
+        }
+    }
+
+    #[test]
+    fn maintenance_arguments_are_exclusive_and_explicit() {
+        let parse = |values: &[&str]| {
+            Action::parse(&values.iter().copied().map(OsString::from).collect::<Vec<_>>())
+        };
+        assert_eq!(parse(&["--initialize-packet-state"]), None);
+        assert_eq!(
+            parse(&["--initialize-packet-state", "--confirm-new-namespace"]),
+            Some(Action::Initialize)
+        );
+        assert_eq!(parse(&["--check-packet-state"]), Some(Action::Check));
+        assert_eq!(parse(&["--reserve-packet-state"]), Some(Action::Reserve));
+        assert_eq!(parse(&["--foreground", "--reserve-packet-state"]), None);
+    }
+
+    #[test]
+    fn explicit_initialization_and_read_only_inspection() {
+        let fixture = Fixture::new();
+        let mut instance = fixture.acquire();
+        assert!(inspect_at(&mut instance, &fixture.directory).is_err());
+        assert!(!fixture.journal().exists());
+        provision_at(&mut instance, &fixture.directory).unwrap();
+        let initial = fs::read(fixture.journal()).unwrap();
+        assert!(provision_at(&mut instance, &fixture.directory).is_err());
+        inspect_at(&mut instance, &fixture.directory).unwrap();
+        assert_eq!(fs::read(fixture.journal()).unwrap(), initial);
+        assert!(Instance::acquire(&fixture.namespace).is_err());
+        {
+            let mut owner = PacketOwner::recover(&mut instance, &fixture.directory).unwrap();
+            assert_eq!(owner.allocate().unwrap(), 1);
+        }
+        // Dropping a packet owner does not release the daemon owner.
+        assert!(Instance::acquire(&fixture.namespace).is_err());
+        drop(instance);
+        let mut next = fixture.acquire();
+        let mut owner = PacketOwner::recover(&mut next, &fixture.directory).unwrap();
+        assert_eq!(owner.allocate().unwrap(), RESERVATION_SIZE + 1);
+    }
+
+    #[test]
+    fn corrupt_missing_or_linked_history_is_not_recreated() {
+        let fixture = Fixture::new();
+        let mut instance = fixture.acquire();
+        provision_at(&mut instance, &fixture.directory).unwrap();
+        let link = fixture.directory.join("alias");
+        fs::hard_link(fixture.journal(), &link).unwrap();
+        assert!(PacketOwner::recover(&mut instance, &fixture.directory).is_err());
+        fs::remove_file(link).unwrap();
+        fs::write(fixture.journal(), b"broken").unwrap();
+        assert!(PacketOwner::recover(&mut instance, &fixture.directory).is_err());
+        assert_eq!(fs::read(fixture.journal()).unwrap(), b"broken");
+        fs::remove_file(fixture.journal()).unwrap();
+        assert!(PacketOwner::recover(&mut instance, &fixture.directory).is_err());
+        assert!(!fixture.journal().exists());
+    }
+
+    #[test]
+    fn packet_owner_child_fixture() {
+        let Some(namespace) = std::env::var_os("LANLINK_TEST_PACKET_OWNER_NAMESPACE") else {
+            return;
+        };
+        let directory = PathBuf::from(std::env::var_os("LANLINK_TEST_PACKET_OWNER_DIR").unwrap());
+        let mut instance = Instance::acquire(namespace.to_str().unwrap()).unwrap();
+        let mut owner = PacketOwner::recover(&mut instance, &directory).unwrap();
+        assert_eq!(owner.allocate().unwrap(), 1);
+        println!("PACKET_OWNER_READY");
+        io::stdout().flush().unwrap();
+        let mut line = String::new();
+        io::stdin().read_line(&mut line).unwrap();
+    }
+
+    struct ChildGuard(Child);
+
+    impl Drop for ChildGuard {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    #[test]
+    fn process_kill_releases_both_owners_without_reuse() {
+        let fixture = Fixture::new();
+        {
+            let mut instance = fixture.acquire();
+            provision_at(&mut instance, &fixture.directory).unwrap();
+        }
+        let mut child = ChildGuard(
+            Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "packet_state::tests::packet_owner_child_fixture",
+                    "--nocapture",
+                ])
+                .env("LANLINK_TEST_PACKET_OWNER_NAMESPACE", &fixture.namespace)
+                .env("LANLINK_TEST_PACKET_OWNER_DIR", &fixture.directory)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap(),
+        );
+        let stdout = child.0.stdout.take().unwrap();
+        let (tx, rx) = mpsc::channel();
+        thread::spawn(move || {
+            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                if line.ends_with("PACKET_OWNER_READY") {
+                    let _ = tx.send(());
+                }
+            }
+        });
+        rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert!(Instance::acquire(&fixture.namespace).is_err());
+        child.0.kill().unwrap();
+        assert!(!child.0.wait().unwrap().success());
+        let mut instance = fixture.acquire();
+        let mut owner = PacketOwner::recover(&mut instance, &fixture.directory).unwrap();
+        assert_eq!(owner.allocate().unwrap(), RESERVATION_SIZE + 1);
+    }
+}
