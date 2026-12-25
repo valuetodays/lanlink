@@ -51,7 +51,7 @@ def cycle(root, env):
                 require(proc.poll() is None, "desktop query stopped daemon")
             if os.name != "nt":
                 invoke(["timeout", "30s", "xvfb-run", "-a", str(DESKTOP), "--window-smoke"],
-                       env, 0, "[PASS] desktop native window and real status and devices queries\n",
+                       env, 0, "[PASS] desktop native window and real status, subscription and devices queries\n",
                        timeout=35)
                 require(proc.poll() is None, "closing desktop stopped daemon")
             invoke([str(CLI), "status"], env, 0, "running\n")
@@ -76,11 +76,13 @@ def cycle(root, env):
         print("[PASS] actual Linux window and independent daemon lifecycle", flush=True)
 
 
-def watch_cycle(root, env):
+def watch_cycle(root, env, mode):
     # Separate from the manual query log-count checks. No LAN or fixture source.
     invoke([str(CLI), "status"], env, 3, stderr="Error: NOT_RUNNING\n")
-    output = root / "watch-stdout.txt"
-    errors = root / "watch-stderr.txt"
+    prefix = mode[2:]
+    output = root / f"{prefix}-stdout.txt"
+    errors = root / f"{prefix}-stderr.txt"
+    before = "".join(p.read_text(encoding="utf-8") for p in root.glob("lanlink-desktop-*.log"))
 
     def wait_phase(expected):
         deadline = time.monotonic() + 12
@@ -94,8 +96,8 @@ def watch_cycle(root, env):
         raise AssertionError("subscription probe phase timed out")
 
     def daemon_cycle(index, expected):
-        ready = root / f"watch-daemon-{index}-ready.txt"
-        errfile = root / f"watch-daemon-{index}-stderr.txt"
+        ready = root / f"{prefix}-daemon-{index}-ready.txt"
+        errfile = root / f"{prefix}-daemon-{index}-stderr.txt"
         with ready.open("wb") as out, errfile.open("wb") as err:
             proc = subprocess.Popen([str(DAEMON), "--foreground"], env=env,
                                     stdin=subprocess.DEVNULL, stdout=out, stderr=err)
@@ -122,7 +124,7 @@ def watch_cycle(root, env):
         require(errfile.read_bytes() == b"", "watch daemon stderr not empty")
 
     with output.open("wb") as out, errors.open("wb") as err:
-        watch = subprocess.Popen([str(DESKTOP), "--watch-probe"], env=env,
+        watch = subprocess.Popen([str(DESKTOP), mode], env=env,
                                  stdin=subprocess.DEVNULL, stdout=out, stderr=err)
         try:
             wait_phase([b"ABSENT"])
@@ -135,10 +137,13 @@ def watch_cycle(root, env):
                 watch.wait(timeout=10)
     require(errors.read_bytes() == b"", "subscription probe stderr not empty")
     logs = "".join(p.read_text(encoding="utf-8") for p in root.glob("lanlink-desktop-*.log"))
-    require(logs.count("event=subscription_changed") >= 4, "watch transition logs missing")
+    require(logs.count("event=subscription_changed") - before.count("event=subscription_changed") >= 4,
+            "watch transition logs missing")
+    if mode == "--live-probe":
+        require(logs.count("event=devices_checked") - before.count("event=devices_checked") == 2,
+                "expected a fresh device query after both connections")
     require(str(root) not in logs, "log path leaked")
-    print("[PASS] real desktop subscription absent, connect, daemon exit, reconnect; independent daemon",
-          flush=True)
+    print(f"[PASS] {prefix}: absent, connect, daemon exit, reconnect; independent daemon", flush=True)
 
 
 def main():
@@ -155,7 +160,8 @@ def main():
             env.update(LANLINK_LOG_DIR=str(root), LANLINK_LOG_LEVEL="INFO",
                        LIBGL_ALWAYS_SOFTWARE="1")
             cycle(root, env)
-            watch_cycle(root, env)
+            watch_cycle(root, env, "--watch-probe")
+            watch_cycle(root, env, "--live-probe")
         code = 0
     finally:
         print(f"[END] {datetime.now(timezone.utc).isoformat()} "

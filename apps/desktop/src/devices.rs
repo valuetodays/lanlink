@@ -91,6 +91,7 @@ fn read_devices() -> Reading {
 pub struct DevicesPanel {
     pub reading: Reading,
     pending: Option<Receiver<Reading>>,
+    discard_pending: bool,
 }
 
 impl Default for DevicesPanel {
@@ -101,6 +102,7 @@ impl Default for DevicesPanel {
                 log_failed: false,
             },
             pending: None,
+            discard_pending: false,
         }
     }
 }
@@ -121,6 +123,7 @@ impl DevicesPanel {
         // Drop the old snapshot before the new query; never present stale
         // observations as current during checking, disconnect or failure.
         self.reading.view = DeviceView::Checking;
+        self.discard_pending = false;
         let (tx, rx) = sync_channel(1);
         match thread::Builder::new()
             .name("desktop-users".to_owned())
@@ -138,31 +141,35 @@ impl DevicesPanel {
         }
     }
 
+    pub fn invalidate(&mut self) {
+        self.reading.view = DeviceView::Idle;
+        self.discard_pending = self.pending.is_some();
+    }
+
     pub fn poll(&mut self) {
         let Some(rx) = &self.pending else {
             return;
         };
         match rx.try_recv() {
             Ok(reading) => {
-                self.reading = reading;
+                if !self.discard_pending {
+                    self.reading = reading;
+                }
                 self.pending = None;
+                self.discard_pending = false;
             }
             Err(TryRecvError::Empty) => {}
             Err(TryRecvError::Disconnected) => {
-                self.reading.view = DeviceView::Failed(ErrorCode::Internal);
+                if !self.discard_pending {
+                    self.reading.view = DeviceView::Failed(ErrorCode::Internal);
+                }
                 self.pending = None;
+                self.discard_pending = false;
             }
         }
     }
 
-    pub fn draw(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Devices");
-        if ui
-            .add_enabled(!self.busy(), egui::Button::new("Refresh devices"))
-            .clicked()
-        {
-            self.refresh();
-        }
+    pub fn draw(&self, ui: &mut egui::Ui) {
         ui.label(self.reading.view.summary());
         if self.reading.log_failed {
             ui.label("Device query file logging unavailable");
@@ -299,6 +306,26 @@ mod tests {
         }
         assert_eq!(panel.reading.view, DeviceView::Failed(ErrorCode::Timeout));
         assert!(panel.reading.log_failed);
+    }
+
+    #[test]
+    fn invalidation_discards_late_result_and_keeps_single_worker() {
+        let mut panel = DevicesPanel::default();
+        let (tx, rx) = sync_channel(1);
+        panel.pending = Some(rx);
+        panel.reading.view = DeviceView::Checking;
+        panel.invalidate();
+        assert!(panel.busy());
+        assert!(!panel.refresh_with(|| panic!("duplicate query")));
+        tx.send(Reading {
+            view: DeviceView::Snapshot(snapshot(&[PeerState::Online])),
+            log_failed: false,
+        })
+        .unwrap();
+        panel.poll();
+        assert!(!panel.busy());
+        assert_eq!(panel.reading.view, DeviceView::Idle);
+        assert!(!panel.discard_pending);
     }
 
     #[test]

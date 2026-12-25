@@ -149,8 +149,12 @@ impl Watch {
         })
     }
 
+    pub fn is_finished(&self) -> bool {
+        self.worker.is_finished()
+    }
+
     pub fn take(&self) -> Update {
-        if self.worker.is_finished() {
+        if self.is_finished() {
             return Update {
                 link: Link::Failed(ReceiveError::Protocol(ErrorCode::Internal)),
                 resync: true,
