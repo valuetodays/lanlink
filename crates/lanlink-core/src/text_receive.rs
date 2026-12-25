@@ -174,9 +174,7 @@ impl ReceiveState {
             ));
         }
         let TextPayload::Message { body, request_ack } = envelope.payload else {
-            return Ok(ReceiveOutcome::without_ack(
-                ReceiveDisposition::IncomingAck,
-            ));
+            return Ok(ReceiveOutcome::without_ack(ReceiveDisposition::IncomingAck));
         };
         self.advance(now)?;
         let key = (peer.clone(), envelope.packet_number);
@@ -211,7 +209,9 @@ impl ReceiveState {
         };
         let ack = if record.request_ack
             && record.ack_count < MAX_ACK_DECISIONS
-            && record.last_ack.is_none_or(|last| now - last >= ACK_INTERVAL)
+            && record
+                .last_ack
+                .is_none_or(|last| now - last >= ACK_INTERVAL)
         {
             record.ack_count += 1;
             record.last_ack = Some(now);
@@ -431,12 +431,7 @@ mod tests {
             (1, p.endpoint, None, MESSAGE),
             (2, p.endpoint, Some(&p), MESSAGE),
             (0, p.endpoint, Some(&p), MESSAGE),
-            (
-                1,
-                SocketAddrV4::new(*p.endpoint.ip(), 0),
-                Some(&p),
-                MESSAGE,
-            ),
+            (1, SocketAddrV4::new(*p.endpoint.ip(), 0), Some(&p), MESSAGE),
             (
                 1,
                 p.endpoint,
