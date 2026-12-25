@@ -128,3 +128,19 @@ P03.02A 正式证据归档 [PR #106](https://github.com/valuetodays/lanlink/pull
 | Ubuntu 22.04 | 99/99 | 14/14 | 46/46 |
 
 无失败、无忽略；既有 fmt、严格 Clippy、locked 构建与测试、产物/原生进程回归及 Desktop smoke 未绕过。本地无 Rust 工具链，未执行本地 cargo。仅 P03.02B Core V0/V1 自动化范围通过，不表示实际网络收发、远端身份认证、已读/持久化、跨重启防重放、自动超时重试、吞吐/RSS 或飞秋互通。P03.02C 待实施（超时结果未知、有限重试、完整资源限制及异常恢复），不得提前执行 P03.03。P02 固定 #249（run 51605936870、commit e1ccdec2707f083abcad0da9c7c93197f1a58e8f）和 P02.07B3 等遗留保持独立。
+
+
+## 11. P03.02C 纯 Core 超时、有限重试及异常恢复（2026-12-25，待 CI）
+
+P03.02B 证据归档 PR #108 已合并，main `54092a44ea1e251c15723c705e0574e257396df6`；[Main 产品 #317](https://github.com/valuetodays/lanlink/actions/runs/51765944358) Windows/Ubuntu 实际日志各 Core 99/99（text_send 14/14），零失败、零忽略。文档-only 未触发 Desktop，前一 Desktop #38 已通过。
+
+在现有 `text_send.rs` 增量实施，不新增依赖。以下契约替代 §9.1 中关于一次性本地结果及关闭的阶段性限制。
+
+- Owner 持有单调 Duration 时钟，从 0 开始，必须在排队、派发、结果、ACK 与失效等每次事件前调用 advance；回退拒绝、无状态改变。固定总截止时间为入队后 10 秒（含排队及本地提交），达到边界立即终止；等待 ACK 最后一次提交预留后满 2 秒亦可终止。时钟跳跃不补发历史尝试；不启动线程或真实定时器。
+- 同一消息最多 3 次提交预留（初始 + 2 次重试），任意两次预留至少相隔 2 秒。只有 Queued 或 WaitingForAck 可预留；每次独立重新校验精确授权 PeerKey，复用原报文号、目标及完整不可变 bytes。唯一 AttemptToken (MessageId + attempt number) 关联本地结果；Submitting 防止同时预留，owner 必须每 token 最多发一次，并在初始提交后先登记本地结果再派发 ACK。不接受过期/重复 token 覆盖状态。曾确认提交的重试期间，合法 ACK 仍可匹配。
+- 无 ACK 请求的成功本地提交直接 SentWithoutAck；明确未提交且从未确认提交才 LocalFailure；已有成功提交的重试明确未提交则仍等待确认。提交结果不可确定时直接 OutcomeUnknown（不自动重发）。到期时未预留为 ExpiredUnsent，其余未终止为 OutcomeUnknown；超时不表示一定未收到。终态不被迟到 ACK 或本地结果覆盖。
+- 全局 1024 条、每完整 PeerKey 64 条（含终态），有界扫描，不自动驱逐；仅消费终态后显式回收。advance 返回新增终态 ID/status，不返回正文。资源限制为防失控开发默认值，RSS/吞吐尚未测量。
+- 精确 peer 失效将未预留标 CancelledUnsent、提交中/等待确认标 OutcomeUnknown，不影响其他 peer；owner 必须丢弃相应未执行的派发决定且不自动排队。close 返回所有结果并清空记录，保留原终态及线报文号水位；仅关闭后可显式 restart 且 epoch 严格增加，序号重置而时钟和水位不重置。跨进程重启需由未来 owner 安全协调持久水位/唯一 epoch，不能证明不复用时应停止发送，不宣称跨重启防重放。ACK 不是身份认证、已读或持久化证明。
+- 新增 9 项合成单测，涵盖间隔/次数/不可变 bytes、截止边界、过期 token/重试中 ACK、重试失败、提交不确定、时钟回退/跳跃、每 peer 容量、授权失效、恢复水位及旧事件；保留 B 的 14 项及 A/codec 回归。预计 Core 108 项（text_send 23 项）、Desktop 46 项；实际待精确 PR head 双平台产品/Desktop CI 及独立 main CI。当前无本地 Rust 工具链，不声称已运行本地 cargo。
+
+不接网络、Daemon、IPC、GUI 或 CLI；P03.03 未开始。P02 固定 #249 与家庭验收遗留不变。
