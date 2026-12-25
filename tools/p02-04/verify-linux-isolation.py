@@ -154,6 +154,51 @@ def peer(network, name, host_ns):
                     print("SESSION-PASS", flush=True)
                 else:
                     raise RuntimeError("unexpected duplicate ACK or text datagram")
+            elif command == "session-faults":
+                def expect(expected, timeout=3):
+                    data, source = receive_peer(sock, network, name, timeout)
+                    require(source == (network + ".1", PORT) and data == expected,
+                            "D2b unexpected egress or wire sequence")
+
+                def send(data):
+                    sock.sendto(data, (network + ".1", PORT))
+
+                expect(b"1:100:fixture:host:1:")
+                sock.sendto(b"1:1:allowed:host:1:", (network + ".255", PORT))
+                expect(b"1:101:fixture:host:3:")
+                lost = b"1:102:fixture:host:288:timeout\0"
+                expect(lost)
+                expect(b"1:103:fixture:host:288:barrier\0")
+                for number in [301, 300, *range(302, 364)]:
+                    send(f"1:{number}:allowed:host:32:batch\0".encode())
+                overflow = b"1:364:allowed:host:288:overflow\0"
+                send(overflow)
+                send(b"1:500:allowed:host:33:103\0")
+                # No ACK for the full queue, even though the overflow packet
+                # requests one. The next expected datagram releases a slot.
+                expect(b"1:104:fixture:host:32:released\0")
+                send(overflow)
+                expect(b"1:105:fixture:host:33:364\0")
+                # Never ACK the lost message until its owner reports timeout.
+                expect(lost, 4)
+                expect(lost, 4)
+                expect(b"1:106:fixture:host:32:timed-out\0", 4)
+                send(b"1:501:allowed:host:33:102\0")
+                send(b"1:365:allowed:host:32:witness\0")
+                expect(b"1:107:fixture:host:288:revoke\0")
+                send(b"1:400:allowed:host:2:")
+                send(b"1:401:allowed:host:1:")
+                expect(b"1:108:fixture:host:3:")
+                send(b"1:366:allowed:host:288:after-reentry\0")
+                send(b"1:502:allowed:host:33:107\0")
+                # Wait beyond one retry interval; no old retry, new text, ACK
+                # or implicit EXIT is permitted after the grant was revoked.
+                try:
+                    receive_peer(sock, network, name, 2.3)
+                except TimeoutError:
+                    print("SESSION-FAULTS-PASS", flush=True)
+                else:
+                    raise RuntimeError("D2b unexpected traffic after revocation")
             elif command == "text-negative":
                 sock.sendto(b"1:203:allowed:host:32:broadcast\0", (network + ".255", PORT))
                 sock.sendto(b"x" * 65000, (network + ".1", PORT))
@@ -293,7 +338,7 @@ def verify(binary, host_ns):
             cleanup(process)
 
 
-def verify_session(binary, host_ns):
+def verify_session(binary, host_ns, faults=False):
     require(namespace() != host_ns, "host network namespace refused")
     empty_namespace()
     processes = []
@@ -304,27 +349,34 @@ def verify_session(binary, host_ns):
         require(not json.loads(ip("-j", "-4", "route", "show", "default")),
                 "default route refused")
         # Start the peer script before the first real discovery announcement.
-        allowed.stdin.write("session-exchange\n")
+        allowed.stdin.write("session-faults\n" if faults else "session-exchange\n")
         allowed.stdin.flush()
         env = os.environ.copy()
         env["LANLINK_D2_NETNS"] = namespace()
         env["LANLINK_D2_HOST_NETNS"] = host_ns
         result = subprocess.run(
             [str(binary), "--exact",
-             "discovery_session::tests::native_text_session_roundtrip_in_private_namespace",
+             ("discovery_session::tests::native_text_session_faults_in_private_namespace"
+              if faults else
+              "discovery_session::tests::native_text_session_roundtrip_in_private_namespace"),
              "--ignored", "--nocapture"],
-            env=env, capture_output=True, text=True, timeout=15,
+            env=env, capture_output=True, text=True, timeout=25 if faults else 15,
         )
         print(result.stdout, end="", flush=True)
         if result.stderr:
             print(result.stderr, end="", file=sys.stderr, flush=True)
+        stage = "D2b" if faults else "D2a"
+        marker = ("[PASS] D2b NativeUdp queue overflow late ACK and peer revocation"
+                  if faults else
+                  "[PASS] D2a NativeUdp session ACK retry duplicate and port release")
         require(result.returncode == 0
                 and "1 passed; 0 failed; 0 ignored" in result.stdout
-                and "[PASS] D2a NativeUdp session ACK retry duplicate and port release" in result.stdout,
-                "exact D2a native session test did not pass")
-        require(command_line(allowed) == "SESSION-PASS", "peer wire assertions failed")
+                and marker in result.stdout,
+                f"exact {stage} native session test did not pass")
+        expected = "SESSION-FAULTS-PASS" if faults else "SESSION-PASS"
+        require(command_line(allowed) == expected, "peer wire assertions failed")
         require(command_line(denied, "quiet") == "QUIET", "session traffic leaked")
-        print("[PASS] D2a isolated peer wire assertions and excluded link quiet", flush=True)
+        print(f"[PASS] {stage} isolated peer wire assertions and excluded link quiet", flush=True)
     finally:
         for process in reversed(processes):
             cleanup(process)
@@ -522,12 +574,13 @@ def verify_daemon(release, host_ns, host_mount):
             cleanup(process)
 
 
-def isolated_run(binary, daemon=False, session=False):
+def isolated_run(binary, daemon=False, session=False, faults=False):
     args = ["unshare", "--user", "--map-root-user", "--net"]
     if daemon:
         args += ["--mount", "--propagation", "private"]
     args += ["--", sys.executable, str(SCRIPT),
-             "--daemon-inside" if daemon else "--session-inside" if session else "--inside",
+             ("--daemon-inside" if daemon else "--session-fault-inside" if faults else
+              "--session-inside" if session else "--inside"),
              str(binary), namespace()]
     if daemon:
         args += [os.readlink("/proc/self/ns/mnt")]
@@ -550,6 +603,8 @@ def main():
     parser.add_argument("--daemon-inside", nargs=3)
     parser.add_argument("--session-inside", nargs=2)
     parser.add_argument("--session-test", type=Path)
+    parser.add_argument("--session-fault-inside", nargs=2)
+    parser.add_argument("--session-fault-test", type=Path)
     parser.add_argument("binary", nargs="?")
     parser.add_argument("--release-dir", type=Path)
     args = parser.parse_args()
@@ -561,14 +616,17 @@ def main():
         verify_daemon(Path(args.daemon_inside[0]), *args.daemon_inside[1:])
     elif args.session_inside:
         verify_session(Path(args.session_inside[0]), args.session_inside[1])
-    elif args.session_test:
+    elif args.session_fault_inside:
+        verify_session(Path(args.session_fault_inside[0]), args.session_fault_inside[1], faults=True)
+    elif args.session_test or args.session_fault_test:
         require(args.binary is None and args.release_dir is None, "session-only fixture required")
-        binary = args.session_test.resolve(strict=True)
+        require(not (args.session_test and args.session_fault_test), "select one session fixture")
+        binary = (args.session_fault_test or args.session_test).resolve(strict=True)
         started = time.monotonic()
         result = 1
         print("[START]", datetime.datetime.now(datetime.timezone.utc).isoformat(), flush=True)
         try:
-            result = isolated_run(binary, session=True)
+            result = isolated_run(binary, session=True, faults=args.session_fault_test is not None)
         finally:
             print("[END]", datetime.datetime.now(datetime.timezone.utc).isoformat(),
                   f"elapsed={time.monotonic() - started:.3f}s exit={result}", flush=True)

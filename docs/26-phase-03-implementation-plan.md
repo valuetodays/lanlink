@@ -360,3 +360,15 @@ D2 拆分为独立可核验增量，先 Linux 再扩大故障及平台覆盖：
 - D2c：Windows 隔离完整 Session 验证，复用既有 Winsock/私有环境能力；若 hosted runner 无法提供真实受控多网卡拓扑，明确 blocked 并保留可运行的 fixture/loopback 证据，不能将 Linux、模拟测试或仅 native loopback 当作 Windows 真实会话通过。未经维护者授权不对物理网卡发报文。D2 整体在满足目标证据或明确记录阻塞前不宣称完成。
 
 D2a 验证方式：普通 Windows/Ubuntu workspace 执行原套件；Linux 新专用测试标记 ignore（仅常规 cargo test 不执行），在产品 CI 增加独立必需步骤，准确从 cargo JSON 获取本次 lib test 可执行文件后由现有 Python harness 在新 namespace 中执行 exact test，要求 1 passed / 0 failed / 0 ignored 和专用 PASS marker 及独立 peer assertions；测试二进制不进入产品产物。脚本要求独立 namespace、只有预期 TEST-NET 地址、无 default route，固定选中接口；保留原 P02 隔离/下载 Release 门禁和 Desktop 范围。未本地执行 cargo，实际结果以精确 PR/Main CI 日志为准。D2a 仅 Linux 真实受控 UDP，Windows 此批只做原有回归，不替代 D2c 及家庭实机。持久 PacketOwner、Daemon opt-in、IPC、GUI、CLI 都不提前。P02 固定 #249 和全部实机遗留不变。
+
+
+## 26. P03.03D2a 实证与 D2b Linux 隔离故障会话（2026-12-26）
+
+[PR #123](https://github.com/valuetodays/lanlink/pull/123) 首次产品 #359 因 6 处 rustfmt 差异失败，按实际差异修正。最终 head `8f6a50c9d8cb99263ec56635c004dc1a2d87fe5d` 的 [PR 产品 #360](https://github.com/valuetodays/lanlink/actions/runs/51809649967) / [Desktop #74](https://github.com/valuetodays/lanlink/actions/runs/51809649937) 四 jobs success。独立 main `c47a1af2bf362c5eba3328c6a120ee61e0ef2826` 的 [Main 产品 #361](https://github.com/valuetodays/lanlink/actions/runs/51810197378) / [Desktop #75](https://github.com/valuetodays/lanlink/actions/runs/51810197391) 四 jobs success。实际 Windows/Ubuntu Core 各143/143、Desktop 各46/46；Windows Network 43/43，Ubuntu Network 常规37 passed / 0 failed / 1 ignored（专用 test 在独立门禁执行）。PR Ubuntu job 160171425893、Main Ubuntu 160173181039 的专用 D2a exact test 均 1 passed / 0 failed / 0 ignored（2.62s / 2.64s），均有 [PASS] D2a NativeUdp session ACK retry duplicate and port release 及 [PASS] D2a isolated peer wire assertions and excluded link quiet。不是物理 LAN 性能数据或 Windows 全会话证据。
+
+D2b 本批范围（待实际 PR/Main CI）：
+
+- 复用 D2a 真实 NativeUdp/Session、双独立 veth、共享内存编号及实际发现后显式精确 PeerKey 授权；抽取测试专用公共初始化，不改产品入口、授权逻辑、Codec 或状态机参数。每个专项独立全新 namespace；新增一个 Linux-only exact ignored test，常规套件预计 37 passed / 2 ignored，D2a/D2b 各独立强制执行。
+- 独立 UDP 对端发送先 301 后 300 的乱序号码及其余62条合成无 ACK 文本；总计64条，满载时额外 SENDMSG（请求 ACK）和独立 barrier ACK。验证满队列未 ACK、ACK 入站仍匹配发送记录、消费一条后重传被接纳并真实 ACK、全部 FIFO 顺序/编号/内容与容量。真实对端严格检查完整字节、源、共享号及无多余 ACK。
+- 独立发送记录不返回 ACK，真实单调时钟下只提交3次相同 wire bytes，最终 OutcomeUnknown而非断言未送达。终态后通过实际无 ACK 标记触发迟到 ACK 和入站 witness，验证旧状态不改变。随后有一条等待 ACK 的新消息过程中对端发送 EXIT/重新 ENTRY，确认已撤销授权不自动恢复，丢弃未消费 witness，待 ACK 记录变 OutcomeUnknown，拒绝重新出现后的文本及 ACK/新发送；等待超过重试间隔，检查无旧重试及无未授权 ACK，关闭、终态及原端口重新 bind。
+- 保留 D2a、P02、Desktop 所有门禁。新增 D2b exact test 使用同次 cargo JSON 获取的 lib test binary，执行要求 1 passed / 0 failed / 0 ignored 和两个专项 PASS marker。Linux 数据使用 TEST-NET、无默认路由、无宿主网卡，子进程组限时清理。不在本地运行 cargo/网络；以 GitHub 实际证据为准。此批验证 peer 逻辑撤销和重新发现，不证明物理断链、持久 epoch 或 Windows 多网卡；D2c、E 以及 P03.04 不提前，P02 固定 #249 与家庭实机遗留不变。
