@@ -6,6 +6,7 @@ use lanlink_core::discovery_policy::{
     InterfaceSelection,
 };
 use lanlink_core::ipmsg_discovery::{DiscoveryEnvelope, DiscoveryMode};
+use lanlink_core::packet_numbers::DiscoveryNumbers;
 use lanlink_core::peer_table::{PeerChange, PeerPolicy, PeerTable};
 use std::io;
 use std::time::Duration;
@@ -25,7 +26,7 @@ fn invalid(message: &'static str) -> io::Error {
 struct Identity {
     name: Vec<u8>,
     host: Vec<u8>,
-    next_packet: u64,
+    numbers: DiscoveryNumbers,
 }
 
 impl Identity {
@@ -40,21 +41,20 @@ impl Identity {
         envelope
             .encode()
             .map_err(|_| invalid("invalid discovery identity"))?;
-        if next_packet == u64::MAX {
-            return Err(invalid("discovery packet sequence exhausted"));
-        }
+        let numbers = DiscoveryNumbers::new(next_packet)
+            .map_err(|_| invalid("discovery packet sequence exhausted"))?;
         Ok(Self {
             name: name.to_vec(),
             host: host.to_vec(),
-            next_packet,
+            numbers,
         })
     }
 
     fn encode(&mut self, mode: DiscoveryMode) -> io::Result<Vec<u8>> {
-        let number = self.next_packet;
-        self.next_packet = number
-            .checked_add(1)
-            .ok_or_else(|| invalid("discovery packet sequence exhausted"))?;
+        let number = self
+            .numbers
+            .allocate()
+            .map_err(|_| invalid("discovery packet sequence exhausted"))?;
         DiscoveryEnvelope {
             packet_number: number,
             sender_name: &self.name,
@@ -422,7 +422,7 @@ mod tests {
         assert!(first.scheduler.is_none());
 
         let mut second = session();
-        second.identity.next_packet = u64::MAX - 1;
+        second.identity.numbers = DiscoveryNumbers::new(u64::MAX - 1).unwrap();
         second.poll(Duration::ZERO).unwrap();
         assert!(second.poll(Duration::from_secs(30)).is_err());
         assert!(second.transport.revoked);

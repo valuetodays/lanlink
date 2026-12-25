@@ -198,3 +198,14 @@ P03.02C 证据归档 [PR #110](https://github.com/valuetodays/lanlink/pull/110)�
 - 日志仅使用已有结构化脱敏统计/错误码（例如接纳/拒绝/节流/提交/超时/撤销计数），不写正文、原始报文、真实身份地址映射；fixture 与证据仅用合成数据。保留 P02.07B3、普通账户、真实断链、目标飞秋及固定 #249；P03 实机独立选 main 候选，家庭网络重新确认实际网卡/IP 后执行，不提前在公司网络发送测试文本。
 
 B1 是下一项独立代码任务；本文仅设计，所有新能力、参数及验收矩阵为待实施/待验证，未改变能力矩阵的现状。
+
+
+## 14. P03.03A 实证及 P03.03B1 纯报文号分配器（2026-12-25，B1 待 CI）
+
+P03.02C 归档后的 [Main 产品 #322](https://github.com/valuetodays/lanlink/actions/runs/51773658104) 双平台实际 Core 108/108，0 failed/ignored。P03.03A [PR #111](https://github.com/valuetodays/lanlink/pull/111) 精确 head `d6145d3b0e3d51f34d79dcce343882c19aa43844`，[PR 产品 #324](https://github.com/valuetodays/lanlink/actions/runs/51773955251) 双平台成功，squash main `63c0f8995729f4e9096b061bb36828f4c7c0cf5a`；[Main 产品 #325](https://github.com/valuetodays/lanlink/actions/runs/51774386298) Windows/Ubuntu 实际日志各 Core 108/108，0 failed/ignored。文档-only 未触发 Desktop，上一 Main Desktop #41 已通过。
+
+新增 `crates/lanlink-core/src/packet_numbers.rs`，无新依赖、无文件 I/O、无时钟、无 socket。仅将既有 discovery Session 的 Identity 私有 u64 计数器委托给 DiscoveryNumbers（保留 seed、递增、拒绝 u64::MAX、编码失败消耗及终止行为；不改变 UDP 路径、入口参数、授权或 P02 wire）。未来文本模式使用独立的 SharedPacketNumbers，绝不与 legacy 计数器并行分配。
+
+- SharedPacketNumbers 是不可 Clone 的单 owner 状态，接收外部已预留的 u32 inclusive range 及非零 u64 epoch，分配新发现、SENDMSG、RECVMSG 头部编号均调用同一 allocate；ACK 原 SENDMSG 引用独立，旧重试直接使用 SendState 保存的原字节，不再调用 allocate。已分配号不可释放，编码失败亦消耗。允许 0 和 u32::MAX，最后一个号只发放一次，耗尽拒绝且不回绕，不自动跨区间。
+- extend 仅当前区间消费完毕后接收严格高于旧预留上界的已预留区间，允许间隙，拒绝逆序/相交/提前延展且不改变状态。close 丢弃所有未使用号；restart 必须关闭且 epoch 严格增加（不回绕），新范围严格高于整个旧预留上界，包括未使用号；非法恢复不修改状态且保持关闭。epoch 另供 SendState 使用、不编码上网。构造器不检测跨实例复制，不证明区间持久或全局唯一；B2 负责证明预留提交/锁/恢复，D1/E 才接入 shared owner。耗尽/持久无有效新区间时未来 owner 必须封闭文本，而非回退到 legacy。
+- 新增 8 个 Core 测试：legacy u64 极限；混合三个实际 codec 头与 ACK 引用；编码失败消耗及实际 SendState 重试不新分配；零 epoch/反向区间/0；u32 极限回绕拒绝；延展前置条件/间隙；关闭/重启、旧 epoch、旧区间及无状态突变；u64 epoch 极限。既有 DiscoverySession 终止测试仅调整私有 fixture，不改变断言。预计 Core 116 项、Desktop 46 项，待精确 head 双平台产品和 Desktop CI；未声称本地 cargo 已执行。保持 P02 固定 #249，B2 及后续功能未实施，未启用文本网络。
