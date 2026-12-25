@@ -155,13 +155,22 @@ fn text_fixture(
                     }
                 }
                 if socket.send_text(excluded, destination, message).is_ok()
-                    || socket.send_text(selection, destination, b"1:1:fixture:host:1:x").is_ok()
-                    || socket.send_text(selection, destination, b"1:1:fixture:host:32:unterminated").is_ok()
-                    || socket.send(DiscoveryAction {
-                        interface: selection,
-                        destination,
-                        mode: DiscoveryMode::AnswerEntry,
-                    }, message).is_ok()
+                    || socket
+                        .send_text(selection, destination, b"1:1:fixture:host:1:x")
+                        .is_ok()
+                    || socket
+                        .send_text(selection, destination, b"1:1:fixture:host:32:unterminated")
+                        .is_ok()
+                    || socket
+                        .send(
+                            DiscoveryAction {
+                                interface: selection,
+                                destination,
+                                mode: DiscoveryMode::AnswerEntry,
+                            },
+                            message,
+                        )
+                        .is_ok()
                     || socket.is_revoked()
                 {
                     return Err(fail());
@@ -221,7 +230,9 @@ fn text_fixture(
                 writeln!(out, "REVOKED")?;
             }
             "revoked" => {
-                if socket.send_text(selection, destination, b"1:101:fixture:host:32:synthetic\0").is_ok()
+                if socket
+                    .send_text(selection, destination, b"1:101:fixture:host:32:synthetic\0")
+                    .is_ok()
                     || socket.try_receive().is_ok()
                     || !socket.is_revoked()
                 {
