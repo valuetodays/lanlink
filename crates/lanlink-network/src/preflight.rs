@@ -72,10 +72,17 @@ mod platform {
     }
 
     pub(super) fn check(action: DiscoveryAction) -> io::Result<()> {
-        check_route(action.interface, *action.destination.ip(), route_kind(action.mode)?)
+        check_route(
+            action.interface,
+            *action.destination.ip(),
+            route_kind(action.mode)?,
+        )
     }
 
-    pub(super) fn check_text(interface: InterfaceSelection, destination: Ipv4Addr) -> io::Result<()> {
+    pub(super) fn check_text(
+        interface: InterfaceSelection,
+        destination: Ipv4Addr,
+    ) -> io::Result<()> {
         check_route(interface, destination, RouteKind::Unicast)
     }
 
