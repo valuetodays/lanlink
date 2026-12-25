@@ -200,7 +200,7 @@ P03.02C 证据归档 [PR #110](https://github.com/valuetodays/lanlink/pull/110)�
 B1 是下一项独立代码任务；本文仅设计，所有新能力、参数及验收矩阵为待实施/待验证，未改变能力矩阵的现状。
 
 
-## 14. P03.03A 实证及 P03.03B1 纯报文号分配器（2026-12-25，B1 待 CI）
+## 14. P03.03A 实证及 P03.03B1 纯报文号分配器（2026-12-25，实证见 §15）
 
 P03.02C 归档后的 [Main 产品 #322](https://github.com/valuetodays/lanlink/actions/runs/51773658104) 双平台实际 Core 108/108，0 failed/ignored。P03.03A [PR #111](https://github.com/valuetodays/lanlink/pull/111) 精确 head `d6145d3b0e3d51f34d79dcce343882c19aa43844`，[PR 产品 #324](https://github.com/valuetodays/lanlink/actions/runs/51773955251) 双平台成功，squash main `63c0f8995729f4e9096b061bb36828f4c7c0cf5a`；[Main 产品 #325](https://github.com/valuetodays/lanlink/actions/runs/51774386298) Windows/Ubuntu 实际日志各 Core 108/108，0 failed/ignored。文档-only 未触发 Desktop，上一 Main Desktop #41 已通过。
 
@@ -209,3 +209,15 @@ P03.02C 归档后的 [Main 产品 #322](https://github.com/valuetodays/lanlink/a
 - SharedPacketNumbers 是不可 Clone 的单 owner 状态，接收外部已预留的 u32 inclusive range 及非零 u64 epoch，分配新发现、SENDMSG、RECVMSG 头部编号均调用同一 allocate；ACK 原 SENDMSG 引用独立，旧重试直接使用 SendState 保存的原字节，不再调用 allocate。已分配号不可释放，编码失败亦消耗。允许 0 和 u32::MAX，最后一个号只发放一次，耗尽拒绝且不回绕，不自动跨区间。
 - extend 仅当前区间消费完毕后接收严格高于旧预留上界的已预留区间，允许间隙，拒绝逆序/相交/提前延展且不改变状态。close 丢弃所有未使用号；restart 必须关闭且 epoch 严格增加（不回绕），新范围严格高于整个旧预留上界，包括未使用号；非法恢复不修改状态且保持关闭。epoch 另供 SendState 使用、不编码上网。构造器不检测跨实例复制，不证明区间持久或全局唯一；B2 负责证明预留提交/锁/恢复，D1/E 才接入 shared owner。耗尽/持久无有效新区间时未来 owner 必须封闭文本，而非回退到 legacy。
 - 新增 8 个 Core 测试：legacy u64 极限；混合三个实际 codec 头与 ACK 引用；编码失败消耗及实际 SendState 重试不新分配；零 epoch/反向区间/0；u32 极限回绕拒绝；延展前置条件/间隙；关闭/重启、旧 epoch、旧区间及无状态突变；u64 epoch 极限。既有 DiscoverySession 终止测试仅调整私有 fixture，不改变断言。预计 Core 116 项、Desktop 46 项，待精确 head 双平台产品和 Desktop CI；未声称本地 cargo 已执行。保持 P02 固定 #249，B2 及后续功能未实施，未启用文本网络。
+
+
+## 15. P03.03B1 实际 CI 验收（2026-12-25）
+
+[PR #112](https://github.com/valuetodays/lanlink/pull/112) 初次 head `f1ecc7de75c6d7e2157bbd59bb13e3a0c7153`，[PR 产品 #326](https://github.com/valuetodays/lanlink/actions/runs/51778028140) 双平台因一处新增测试断言 rustfmt 排版检查失败；按实际诊断修正，不更改业务逻辑/门禁。精确修正 head `2f52b78e8667b193b5ec69e9970a8f1c8cb2ab6b`，[PR 产品 #327](https://github.com/valuetodays/lanlink/actions/runs/51778154340)、[PR Desktop #43](https://github.com/valuetodays/lanlink/actions/runs/51778154417) 四个独立 jobs success，Core 各116/116（packet_numbers 8/8）、Desktop 各46/46，零失败、零忽略。实际 main squash `d135a7f49c7342c552d2224386d70c8ba4b3071c`，[Main 产品 #328](https://github.com/valuetodays/lanlink/actions/runs/51778668606)、[Main Desktop #44](https://github.com/valuetodays/lanlink/actions/runs/51778668613) 四个 jobs success，独立 main 实际日志：
+
+| 平台 | Core | packet_numbers | Desktop |
+| --- | --- | --- | --- |
+| Windows Server 2022 | 116/116 | 8/8 | 46/46 |
+| Ubuntu 22.04 | 116/116 | 8/8 | 46/46 |
+
+均 0 failed、0 ignored；既有 fmt、严格 Clippy、locked build/test、产物与真实进程回归门禁保持。P03.03B1 纯分配规则及既有发现计数器委托通过，不代表共享 owner 已运行真实文本、跨进程唯一性、持久水位、抗回滚或可靠投递。下一步 B2 持久高水位/epoch 预留及故障封闭，不提前实施 C1。无本地 cargo 执行声明。能力矩阵中真实文本仍未验证；P02 固定 #249/家庭实机遗留不变。
