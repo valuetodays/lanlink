@@ -1,4 +1,5 @@
 //! Linux x86_64 native endpoint primitives shared by client and daemon.
+pub mod packet_state;
 use crate::{Method, protocol_error};
 use lanlink_core::ipc::{self, CONNECT_BUDGET, ErrorCode, FRAME_BUDGET, State};
 use std::fs;
