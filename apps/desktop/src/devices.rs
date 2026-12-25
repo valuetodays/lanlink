@@ -575,8 +575,10 @@ mod tests {
         let mut port = original.clone();
         port.key.endpoint.set_port(2426);
         for replacement in [scope, name, host, port] {
-            let mut panel = DevicesPanel::default();
-            panel.selected = Some(original.key.clone());
+            let mut panel = DevicesPanel {
+                selected: Some(original.key.clone()),
+                ..DevicesPanel::default()
+            };
             accept_view(
                 &mut panel,
                 DeviceView::Snapshot(snapshot_rows(vec![replacement])),
@@ -621,8 +623,10 @@ mod tests {
         ] {
             let initial = snapshot(&[PeerState::Online]);
             let key = initial.rows()[0].key.clone();
-            let mut panel = DevicesPanel::default();
-            panel.selected = Some(key);
+            let mut panel = DevicesPanel {
+                selected: Some(key),
+                ..DevicesPanel::default()
+            };
             accept_view(&mut panel, DeviceView::Snapshot(initial));
             accept_view(&mut panel, view);
             assert!(panel.selected.is_none());
