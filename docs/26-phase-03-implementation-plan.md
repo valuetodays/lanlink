@@ -158,3 +158,43 @@ P03.02B 证据归档 PR #108 已合并，main `54092a44ea1e251c15723c705e0574e25
 | Ubuntu 22.04 | 108/108 | 23/23 | 46/46 |
 
 全部0 failed、0 ignored；既有 fmt、严格 Clippy、locked 构建与测试、产物、真实进程回归及 Desktop smoke 门禁保持。本地无 Rust 工具链，未运行本地 cargo。P03.02A/B/C 仅 Core V0/V1 自动化范围已验证；不代表实际网络发送、ACK 丢失/超时、飞秋互通、防重放、吞吐/RSS 或整个 P03 完成。下一阶段 P03.03 须先规划显式授权、同一 owner 及共享线报文号分配/跨进程恢复边界，受控接入实际 UDP，尚未开始。P02.07B3 等家庭实机遗留、固定候选 #249 不变。
+
+
+## 13. P03.03A 真实文本接入分批实施计划（2026-12-25，设计待 CI）
+
+P03.02C 证据归档 [PR #110](https://github.com/valuetodays/lanlink/pull/110)、[PR 产品 CI #321](https://github.com/valuetodays/lanlink/actions/runs/51770024793) 两平台实际 Core 各108/108，0 failed/ignored，squash main `a3e465a78f50f10bd1b156c973bc008457f4a519`；[Main 产品 CI #322](https://github.com/valuetodays/lanlink/actions/runs/51773658104) 已触发，本文提交时待独立核验，上一 Main Desktop #41 已通过。P03.03A 仅设计，不修改代码/CI/网络行为，不启动真实 LAN。
+
+### 13.1 实际代码边界与接入目标
+
+- `apps/daemon/src/discovery_config.rs` 目前仅完整 foreground discovery 命令加 `--ack-plaintext` 启用发现，背景及普通启动禁用；报文号 seed 来自 UNIX 秒，不是跨进程唯一保证。`apps/daemon/src/discovery.rs` 的 DiscoveryOwner 只代理一个 Source/DiscoverySession；`session.rs` 只读借用权威 peer table，不复制出独立网络 owner。
+- `crates/lanlink-network/src/discovery_session.rs` 的 Session 持有唯一 NativeUdp、DiscoveryScheduler 和 Identity.next_packet (u64)，每 poll 最多 32 次原生接收尝试；发送目前只接受 DiscoveryAction，失败撤销 socket/peer table。文本 SENDMSG/RECVMSG 使用 u32 packet number，不能独立开第二个 socket 或重置另一个计数器。
+- `authorization.rs`、`linux_udp.rs`、`windows_udp.rs` 当前仅发现动作预检/发包，原生 receive 提供完整 ingress interface/source/destination 元数据。Linux device binding + MSG_DONTROUTE，Windows scoped socket + packet info，均须保留；不能以 DiscoveryMode::AnswerEntry 冒充文本或使用普通 send_to 兜底。
+- 既有 P03.01B 的严格 TextEnvelope codec、P03.02A ReceiveState、P03.02B/C SendState 保持各自职责；接入时由同一 owner 单调推进时钟、管理队列/授权/生命周期，在原生 socket 上区分发现和文本命令。此阶段以合成数据及授权隔离 fixture 为验证入口，P03.04 才新增正式 typed IPC、GUI/CLI 文本接口。
+
+### 13.2 分批顺序及每批门禁
+
+| 子任务 | 实施范围（候选文件） | 自动化验收与停止条件 |
+| --- | --- | --- |
+| P03.03A | 正式设计（本文） | 仅文档，两平台产品 CI；明确边界，不启用文本 |
+| P03.03B1 | 共享线报文号与非零 epoch 分配纯逻辑；Core/Network 中的 allocator，保留 discovery-only 既有 u64 契约 | 混合分配不碰撞、预留消耗、重试不新分配、u32 上界/耗尽、epoch 回退与错误恢复；不触实际 UDP |
+| P03.03B2 | owner 绑定持久高水位预留和故障封闭；仅最小元数据，复用单实例所有权；文本接入之前先验证 | 两平台临时目录的真实写入、重开、进程异常退出/并发、损坏、丢失、回滚限制、写故障、不会复用已预留区间；尚未上线文本 |
+| P03.03C1 | Core/Network 纯文本 scope 与精确 PeerKey 授权/节流策略；既有 discovery policy 独立 | 本地目的单播、当前 scope/peer 在线、显式 allowlist、错误接口/源/端口/身份/广播、过期/撤销及限额边界；未授权零 ACK/零出站 |
+| P03.03C2a/b | Linux / Windows 原生 scoped UDP 增加专用 SENDMSG/RECVMSG 单播动作（分别小 PR），复用已有 metadata/route preflight、源地址和 OS egress 约束 | 真实 loopback 或独立授权虚拟双链路 fixture；不截断、不回退、无多余 socket，错误类型/接口/路由/广播拒绝，P02 全量回归；未同时完成两平台前不接正式文本 |
+| P03.03D1 | 同一 DiscoverySession 内部受控收发派发、队列准入/去重、ACK 决策及发送/重试调度；先 fake Transport 确定性测试 | 满队列不提交新接收、不 ACK；重复不再投递；重试复用 bytes，错源/迟到 ACK、过期、节流、混合 discovery 与 text、公平性及撤销 |
+| P03.03D2 | 同一 session 的真实 socket 集成；在隔离 fixture 中注入 DATA/ACK 丢失、重复、乱序、资源耗尽、异常 | 两平台实际 UDP 证据，明确本地提交与 ACK 状态，非合成事件；隔离验证不等同真实家庭 LAN |
+| P03.03E | Daemon 同一 owner 调用受控 session；显式 foreground opt-in、状态消费、失效关闭及实际进程验证（无正式文本 IPC） | 默认/旧 discovery-only 启动不处理文本；普通启动、撤销、stop、异常、再次启动；实际 binary 及 P02 回归，形成 P03.04 接口交接 |
+
+各批精确 PR head 必须通过 Windows/Ubuntu 产品及路径适用的 Desktop CI 后 squash，独立核验 main，再开始下一批。B/C 仍不开放实际产品文本网络；D2 原生测试仅授权隔离 fixture，E 的正式入口才可能启用。平台能力不足时记 blocked，保留负例，不降低门禁。E 不代表 GUI/CLI 消息功能完成。
+
+### 13.3 明文授权与接入不变量（计划）
+
+- 默认及既有发现启动方式保持不变；明文文本必须另行显式启用，与发现授权、明文风险说明以及精确 peer allowlist 三者同时生效。仅前台、用户明确指定的单一接口，不新增 OS 管理员权限要求；不得从广播发现、用户名匹配、环境变量、历史地址或入站报文推断授权。不自动信任同网段所有主机。配置候选为有限运行期 allowlist（完整 interface scope、IPv4 endpoint、sender_name/host bytes），初始上限 64；具体 CLI 参数/配置语法在 E 冻结，不提前开放 IPC。选中 peer 必须存在于当前权威在线表并匹配完整键，失联/网卡变更/授权撤销立即使相关派发失效；重新发现不自动恢复已撤销授权，需明确重新授权。该 allowlist 是风险约束，不是加密身份认证。
+- Text ingress 必须来自授权接口，实际目的为该接口配置的本地单播地址与 UDP/2425，实际来源为同网段可用单播、非本机地址、非零端口；不根据 envelope 自报地址选路。严格 parse 且匹配原始 peer 身份及当前会话。出站只向精确授权 endpoint 单播，逐次重查 native 预检与 socket scope，不复用过期派发，不回复广播/组播/未知源、不自动转发，不做普通 UDP fallback。收发 ACK 与 SENDMSG 同等校验；ACK 只取原 SENDMSG 报文号作关联。
+- 单一 owner 以 elapsed monotonic Duration 从 0 开始推进状态；每个新 discovery/SENDMSG/RECVMSG 共用一个分配器，只有重试使用原 bytes/原号。先保留原 discovery-only u64 兼容；文本显式启用模式下三类新出站报文一律限定 u32，耗尽拒绝且停止文本，不回绕。发送预留号后即永久消耗（编码/本地错误亦不回收）；应用 MessageId epoch 与线号独立。所有未来跨进程文本启用必须先证明可安全预留新 epoch/区间，不把 UNIX 秒、随机号或进程 ID 当作防重放保证。
+- B2 设计候选为 owner 持有现有单实例锁时提交应用私有的版本化高水位/epoch 元数据，先持久化预留区间上界再发包，崩溃后跳过全部已预留号。仅存版本/数值，不存地址/名字/正文；区间提交需按平台验证持久写/替换及失败恢复语义，无法证明时拒绝文本。首次初始化必须明确区分安装首次启用与已启用状态丢失；不静默重建缺失/损坏/不可确认的历史。回滚磁盘镜像、跨设备复制、恶意篡改及底层存储不兑现持久化无法由文件本身可靠判断，不能宣称防重放；对发现到的异常 fail closed，不能证明恢复时保持文本关闭，不自动重置。B2 验证具体文件布局、锁、错误与人工恢复策略，再由 E 启用。
+- 接收队列无 IPC 消费者的本阶段仅在测试/受控 owner 内消费真实接纳结果，不把接纳当作 UI 已展示。候选接收队列 64 条（每条仍受 8192-byte codec 约束）；队满时保守拒绝新文本处理，暂不产生 ACK，包括可延后处理的重复包。队列有位才允许首次 ReceiveState 接纳，并在同一 owner 原子顺序完成内存入队，然后才考虑 ACK；无位/冲突/非法时不提交接收记录或 ACK。重复只消耗有限 ACK 决策，不重复入队。后续如优化队满重复 ACK，须证明不会导致新消息被误确认。
+- 保留最多 32 次原生接收尝试/poll，不因文本无限 drain；发送/重试/ACK 各阶段使用有界预算、公平轮转并与发现 tick/IPC/stop 交替。C1 候选初始统一文本出站限额：全局 16 次/秒（burst 16），每精确 peer 4 次/秒（burst 4），SENDMSG、重试、ACK 均计入。无权或节流不分配出站号/不预留发送尝试；ACK 无可用额度立即放弃此次决定而非无界排队，重试待后续 poll 且遵循 Core 总 deadline。只在实际准入前扣减额度，不因此放宽现有 3 次、2 秒、10 秒及每接收键 ACK 上限。节流记录只跟随有界 allowlist，不按任意来源创建状态；参数为开发默认值，待 D2 实测和 P03.05 性能验证。
+- 本地 send 成功只记 Submitted；确认从未提交才记 NotSubmitted；系统调用边界不明确记 Indeterminate。撤销/IO 终止时先封闭派发，清空接收/ACK 决策，关闭 SendState 并可观察消费结果；保留不确定语义，不把未确认写成失败或成功、不自动重发、不恢复历史内容。原生授权/路由终止继续沿用 P02 fail-closed；仅已授权会话内的正常待确认超时不应关闭发现。
+- 日志仅使用已有结构化脱敏统计/错误码（例如接纳/拒绝/节流/提交/超时/撤销计数），不写正文、原始报文、真实身份地址映射；fixture 与证据仅用合成数据。保留 P02.07B3、普通账户、真实断链、目标飞秋及固定 #249；P03 实机独立选 main 候选，家庭网络重新确认实际网卡/IP 后执行，不提前在公司网络发送测试文本。
+
+B1 是下一项独立代码任务；本文仅设计，所有新能力、参数及验收矩阵为待实施/待验证，未改变能力矩阵的现状。
