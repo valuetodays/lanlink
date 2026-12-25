@@ -239,3 +239,20 @@ B2a 新增 `crates/lanlink-core/src/packet_journal.rs`，复用 SharedPacketNumb
 - 信任前提：目录必须由 B2b 保证应用私有；误损校验不抵御恶意修改、整个文件回滚、合法旧前缀替换、跨机器复制或同长原地改写。Unix 显式同步父目录；Windows 文件 sync 不构成首次创建目录元数据断电持久的证明。进程 kill 不是断电实验；未证明磁盘/文件系统兑现写入承诺。此阶段不宣称完整产品重启安全能力已完成。
 
 预计新增 11 项 Core 测试（其中 1 项为子进程 fixture）：缺失/重复初始化、重开跳过尾部、预留扩展、损坏/截断、合法校验和但非法历史、锁竞争、真实写入失败后封闭、运行期长度改变、编号/epoch 极限、真实子进程被 kill 后锁释放及预留不复用。预期 Core 127、Desktop 46，实际以精确 head 双平台 CI 日志为准。未运行本地 cargo，不提前标记 B2 verified。P02 #249 和家庭实机验收遗留不变。
+
+## 17. P03.03B2a 实证与 B2b1 原生私有状态目录（2026-12-25）
+
+[Main 产品 #330](https://github.com/valuetodays/lanlink/actions/runs/51779661662) 实际 Windows/Ubuntu Core 各116/116，零失败、零忽略。B2a [PR #114](https://github.com/valuetodays/lanlink/pull/114) 首次 [PR 产品 #331](https://github.com/valuetodays/lanlink/actions/runs/51780174575) 因新增常量 rustfmt 排版失败；按诊断修正，精确 head `39d0d2375143ab019d3670f5402442826f4e98fa` 的 [PR 产品 #332](https://github.com/valuetodays/lanlink/actions/runs/51780292690)、[PR Desktop #46](https://github.com/valuetodays/lanlink/actions/runs/51780292703) 四个 jobs 均成功。实际 main `f1aa769699ca7ae52aebca51a20c3c9bfb6edeec`，[Main 产品 #333](https://github.com/valuetodays/lanlink/actions/runs/51780781291)、[Main Desktop #47](https://github.com/valuetodays/lanlink/actions/runs/51780781345) 四个 jobs 均成功，独立日志：
+
+| 平台 | Core | packet_journal | Desktop |
+| --- | --- | --- | --- |
+| Windows Server 2022 | 127/127 | 11/11 | 46/46 |
+| Ubuntu 22.04 | 127/127 | 11/11 | 46/46 |
+
+0 failed、0 ignored；真实 child kill 不等于断电。B2a 通过，B2 整体尚未完成。
+
+B2b 进一步拆分，避免同一 PR 同时修改安全边界和生命周期：
+
+- B2b1（本次）：复用 lanlink-ipc 既有原生账户/安全 API，在 linux/windows 原生模块下新增 packet_state；与 Core 的纯日志机制分离。Linux 由 getpwuid_r 查询有效 UID 账号 home，固定 `~/.lanlink-packet-state-v1`（不使用 HOME、XDG 或 /tmp IPC 目录），检查 home 及祖先非符号链接、安全所有者与不允许 group/other 写，目录 create 新建 0700、检查所有权/权限、同步父目录。Windows 由 SHGetKnownFolderPath(LocalAppData) 获取当前账户实际系统路径，固定 `LanLinkPacketState-v1` 子目录（不读取 LOCALAPPDATA 环境变量且与日志目录分离），拒绝非本地盘及可观察 reparse point，以 CreateDirectoryW 显式写入仅当前 SID full control 的保护 DACL（文件/子目录继承），使用 READ_CONTROL 打开目录本身核验所有者、protected DACL 和单个精确 ACE。信任 OS 账户映射及系统/账户管理辖域，不防同账号恶意修改、管理员、恶意 ACL 变更竞态、磁盘回滚或未知文件系统行为；Windows 目录创建未证明断电持久性。
+- 只提供固定路径查询、显式首次创建、已有目录验证三个原生方法，无自动创建/修复、无生产路径写入测试、无实际 Daemon 启动接入；即使缺目录也不推断首次使用。拒绝已存在目录的显式创建，不 chmod/改 ACL。每平台新增两项原生测试（固定路径查询；真实 temp 目录创建、权限/ACL 校验、重复创建及不安全路径拒绝）。现有 Core 127、Desktop 46 不变；以精确 head CI 为准，未运行本地 cargo。
+- B2b2：在现有 canonical Instance 生命周期内才能执行明示首次创建/日志初始化、只读预检及恢复预留，验证实际日志文件所有权/ACL/链接边界并保证 journal owner 先于 Instance 释放；缺失、坏历史、无权限、路径异常及竞争均拒绝。首次初始化与历史丢失必须通过独立授权区分，不能自动重新建立命名空间。不启用真实文本或更改默认发现模式。不提前 C1/D1。P02 实机固定 #249 及所有遗留不变。
