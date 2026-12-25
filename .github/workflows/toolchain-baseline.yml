@@ -203,6 +203,26 @@ jobs:
           test "$rc" -eq 1
           echo "[PASS] Windows fixture refused startup without explicit private lab flag"
 
+      - name: P03.03D2c Windows private text fixture opt-in refusal
+        if: runner.os == 'Windows'
+        timeout-minutes: 2
+        shell: bash
+        run: |
+          set -euo pipefail
+          unset LANLINK_D2_WINDOWS_PRIVATE_LAB
+          for mode in roundtrip faults; do
+            set +e
+            cargo test -p lanlink-network --lib --locked "discovery_session::tests::native_text_session_${mode}_in_private_windows_lab" -- --exact --ignored --nocapture > d2c-guard.log 2>&1
+            rc=$?
+            set -e
+            cat d2c-guard.log
+            test "$rc" -eq 101
+            grep -F "D2c explicit Windows private lab confirmation required" d2c-guard.log
+            grep -F "0 passed; 1 failed; 0 ignored" d2c-guard.log
+            echo "[PASS] D2c $mode refused before any native lab access"
+          done
+          echo "[BLOCKED] D2c positive Windows private session requires independently authorized three-guest topology"
+
       - name: Upload traceable CI binaries
         id: upload
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
