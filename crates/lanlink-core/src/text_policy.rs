@@ -238,6 +238,12 @@ impl TextPolicy {
             .cloned())
     }
 
+    /// Read-only grant check after the owner's current snapshot refresh.
+    /// Does not spend either token bucket and is not native preflight.
+    pub fn has_grant(&self, peer: &PeerKey) -> bool {
+        !self.closed && self.peers.contains_key(peer)
+    }
+
     /// Charge exactly one ready outbound attempt (new text, retry or ACK)
     /// against both buckets, only if both have a token. No refund on local
     /// submission failure. Caller must check readiness and native preflight
