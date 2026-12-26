@@ -27,6 +27,7 @@ impl SubscriptionId {
 enum QueueKind {
     #[default]
     Ordinary,
+    Reserved(u64),
     Text(u64),
 }
 
@@ -136,16 +137,43 @@ impl Hub {
         if requested_session == 0 || availability != TextAvailability::Active(requested_session) {
             return Err(ErrorCode::AccessDenied);
         }
-        if self.subscriptions.values().any(
-            |queue| matches!(queue.kind, QueueKind::Text(session) if session != requested_session),
-        ) {
+        let id = self.reserve_text(requested_session)?;
+        self.confirm_text(id)?;
+        Ok(id)
+    }
+
+    /// Reserve capacity only. The authenticated owner supplies its verified
+    /// epoch, never a client-selected grant. No fan-out before confirmation.
+    pub fn reserve_text(&mut self, epoch: u64) -> Result<TextSubscriptionId, ErrorCode> {
+        if epoch == 0
+            || self.subscriptions.values().any(|queue| match queue.kind {
+                QueueKind::Text(other) | QueueKind::Reserved(other) => other != epoch,
+                QueueKind::Ordinary => false,
+            })
+        {
             return Err(ErrorCode::AccessDenied);
         }
-        let id = self.subscribe_kind(QueueKind::Text(requested_session))?;
-        Ok(TextSubscriptionId {
-            id,
-            session: requested_session,
-        })
+        let id = self.subscribe_kind(QueueKind::Reserved(epoch))?;
+        Ok(TextSubscriptionId { id, session: epoch })
+    }
+
+    pub fn is_text_reserved(&self, id: TextSubscriptionId) -> bool {
+        self.subscriptions
+            .get(&id.id)
+            .is_some_and(|queue| queue.kind == QueueKind::Reserved(id.session))
+    }
+
+    /// Only after the owner has verified the handshake and current epoch.
+    pub fn confirm_text(&mut self, id: TextSubscriptionId) -> Result<(), ErrorCode> {
+        let queue = self
+            .subscriptions
+            .get_mut(&id.id)
+            .ok_or(ErrorCode::AccessDenied)?;
+        if queue.kind != QueueKind::Reserved(id.session) {
+            return Err(ErrorCode::AccessDenied);
+        }
+        queue.kind = QueueKind::Text(id.session);
+        Ok(())
     }
 
     pub fn unsubscribe(&mut self, id: SubscriptionId) -> bool {
@@ -156,7 +184,7 @@ impl Hub {
     }
 
     pub fn unsubscribe_text(&mut self, id: TextSubscriptionId) -> bool {
-        if !self.is_text_subscribed(id) {
+        if !self.is_text_subscribed(id) && !self.is_text_reserved(id) {
             return false;
         }
         self.subscriptions.remove(&id.id).is_some()
@@ -333,6 +361,41 @@ mod tests {
     fn next(hub: &mut Hub, id: SubscriptionId) -> String {
         let payload = hub.pop(id).unwrap().unwrap();
         decode_event(&payload, &id.wire_id()).unwrap().event_id
+    }
+
+    #[test]
+    fn reserved_text_counts_against_capacity_without_delivery_or_grant() {
+        let mut hub = Hub::default();
+        let active = TextAvailability::Active(9);
+        assert_eq!(hub.reserve_text(0), Err(ErrorCode::AccessDenied));
+        let id = hub.reserve_text(9).unwrap();
+        assert_eq!(hub.reserve_text(8), Err(ErrorCode::AccessDenied));
+        assert!(hub.is_text_reserved(id));
+        assert!(!hub.is_text_subscribed(id));
+        assert!(!hub.has_live_text_subscriber(active));
+        assert_eq!(hub.pop_text(id, active), Err(ErrorCode::AccessDenied));
+        for _ in 1..MAX_SUBSCRIPTIONS {
+            hub.subscribe().unwrap();
+        }
+        assert_eq!(hub.subscribe(), Err(ErrorCode::ResourceLimit));
+        hub.confirm_text(id).unwrap();
+        assert!(hub.is_live_text_subscription(id));
+        assert_eq!(hub.confirm_text(id), Err(ErrorCode::AccessDenied));
+        assert_eq!(hub.pop_text(id, active), Ok(None));
+    }
+
+    #[test]
+    fn cancelled_text_reservations_cannot_be_confirmed_or_reused() {
+        let mut hub = Hub::default();
+        let ordinary = hub.subscribe().unwrap();
+        let first = hub.reserve_text(1).unwrap();
+        assert!(hub.unsubscribe_text(first));
+        let second = hub.reserve_text(2).unwrap();
+        assert_ne!(first.wire_id(), second.wire_id());
+        assert_eq!(hub.confirm_text(first), Err(ErrorCode::AccessDenied));
+        hub.invalidate_text_subscriptions();
+        assert_eq!(hub.confirm_text(second), Err(ErrorCode::AccessDenied));
+        assert!(hub.is_subscribed(ordinary));
     }
 
     #[test]
