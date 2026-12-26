@@ -13,6 +13,7 @@ const VERSION: u64 = 1;
 
 pub mod peer_events;
 pub mod subscription;
+pub mod text;
 pub mod users;
 pub mod users_snapshot;
 
