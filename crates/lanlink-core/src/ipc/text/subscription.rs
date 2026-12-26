@@ -193,7 +193,10 @@ mod tests {
             (r#","session":"1""#, ""),
             (r#""subscription_id":"s""#, r#""subscription_id":"""#),
             (r#""subscription_id":"s""#, r#""subscription_id":"bad id""#),
-            (r#""subscription_id":"s""#, r#""subscription_id":"s","history":true"#),
+            (
+                r#""subscription_id":"s""#,
+                r#""subscription_id":"s","history":true"#,
+            ),
             (r#""ok":true"#, r#""ok":true,"error":null"#),
             (r#""ok":true"#, r#""ok":false"#),
             (r#"{"subscription_id":"s","session":"1"}"#, "null"),
