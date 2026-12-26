@@ -229,6 +229,16 @@ def peer(network, name, host_ns):
                         and data == f"1:{number}:fixture:host:33:201\0".encode(),
                         "E3c2a unexpected candidate ACK")
                 print("CANDIDATE-ACK-PASS", flush=True)
+            elif command == "ipc-outbound":
+                data, source = receive_peer(sock, network, name, 3)
+                require(source == (network + ".1", PORT)
+                        and data == b"1:4:fixture:host:288:ipc-fixture\0",
+                        "B2c2 SENDMSG source, number or payload mismatch")
+                sock.sendto(b"1:202:allowed:host:33:4\0", (network + ".1", PORT))
+                data, source = receive_peer(sock, network, name, 3)
+                require(source == (network + ".1", PORT)
+                        and data == b"1:5:fixture:host:2:", "B2c2 EXIT mismatch")
+                print("IPC-WIRE-PASS", flush=True)
             elif command == "candidate-revoke":
                 sock.sendto(b"1:400:allowed:host:2:", (network + ".1", PORT))
                 print("SENT", flush=True)
@@ -619,12 +629,12 @@ def verify_daemon(release, host_ns, host_mount):
             cleanup(process)
 
 
-def candidate_active_prefix(child, timeout=5):
+def candidate_active_prefix(child, timeout=5, marker=b"E3C2A_ACTIVE\n"):
     # No buffered reads precede communicate(); retain all bytes consumed
     # here so the exact test result and fixture markers remain auditable.
     deadline = time.monotonic() + timeout
     prefix = b""
-    while b"E3C2A_ACTIVE\n" not in prefix:
+    while marker not in prefix:
         remaining = deadline - time.monotonic()
         require(remaining > 0, "candidate activation marker timed out")
         ready, _, _ = select.select([child.stdout], [], [], remaining)
@@ -634,6 +644,50 @@ def candidate_active_prefix(child, timeout=5):
         prefix += chunk
         require(len(prefix) <= 16384, "candidate activation output limit exceeded")
     return prefix.decode("utf-8")
+
+
+def verify_bound_ipc(binary, env, processes, allowed, denied, scenario):
+    def launch(role):
+        child = subprocess.Popen(
+            [str(binary), "--exact",
+             "packet_state::tests::native_candidate_process_in_private_namespace",
+             "--ignored", "--nocapture"],
+            env={**env, "LANLINK_E3C_SCENARIO": role},
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+        )
+        processes.append(child)
+        return child
+
+    def check(child, marker, prefix=""):
+        stdout, _ = child.communicate(timeout=8)
+        stdout = prefix + stdout
+        print(stdout, end="", flush=True)
+        require(child.returncode == 0 and "1 passed; 0 failed; 0 ignored" in stdout
+                and marker in stdout, "B2c2 process failed: " + marker)
+
+    server = launch(scenario)
+    require(command_line(allowed, "candidate-discover", timeout=8)
+            == "CANDIDATE-DISCOVERED", "B2c2 private discovery failed")
+    client = launch(scenario + "-client")
+    prefix = candidate_active_prefix(client, marker=b"B2C2_ACTIVE\n")
+    require(command_line(denied, "entry") == "SENT", "excluded entry failed")
+    require(command_line(denied, "candidate-stimulus") == "SENT", "excluded text failed")
+    require(command_line(denied, "quiet") == "QUIET", "B2c2 excluded link leaked")
+    if scenario == "ipc":
+        require(command_line(allowed, "candidate-text") == "CANDIDATE-ACK-PASS",
+                "B2c2 inbound ACK mismatch")
+        require(command_line(allowed, "ipc-outbound", timeout=7) == "IPC-WIRE-PASS",
+                "B2c2 outbound exchange failed")
+    else:
+        require(command_line(allowed, "candidate-revoke") == "SENT", "peer EXIT failed")
+    check(client, "[PASS] B2c2 typed IPC client verified", prefix)
+    check(server, f"[PASS] B2c2 {scenario} stopped, port released and journal resumed at 4097")
+    require(command_line(allowed, "quiet") == "QUIET", "B2c2 unexpected traffic after stop")
+    require(command_line(denied, "quiet") == "QUIET", "B2c2 excluded EXIT leaked")
+    if scenario == "ipc":
+        print("[PASS] B2c2 native IPC, wire 1-5, matched ACK and excluded link quiet", flush=True)
+    else:
+        print("[PASS] B2c2 peer EXIT, stream closed, replay denied and IPC stop", flush=True)
 
 
 def verify_candidate(binary, host_ns, host_mount):
@@ -757,6 +811,8 @@ def verify_candidate(binary, host_ns, host_mount):
                 require(command_line(allowed, "quiet") == "QUIET", "recovered EXIT repeated")
                 print("[PASS] E3c2b2 fresh authorization, native wire 4097-4100 and journal reuse",
                       flush=True)
+        for scenario in ("ipc", "ipc-revoke"):
+            verify_bound_ipc(binary, env, processes, allowed, denied, scenario)
     finally:
         for process in reversed(processes):
             cleanup(process)

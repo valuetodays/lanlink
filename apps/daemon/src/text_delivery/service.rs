@@ -24,8 +24,17 @@ impl TextService {
         namespace: &str,
         prepare: impl FnOnce() -> io::Result<DiscoverySession>,
     ) -> io::Result<Self> {
-        let mut instance = Instance::acquire(namespace)?;
-        let owner = TextOwner::pending(prepare()?, instance.take_hub())?;
+        let instance = Instance::acquire(namespace)?;
+        let source = prepare()?;
+        Self::from_pending(instance, source)
+    }
+
+    // Keep the same IPC guard across journal recovery, bind and service life.
+    pub(crate) fn from_pending(
+        mut instance: Instance,
+        source: DiscoverySession,
+    ) -> io::Result<Self> {
+        let owner = TextOwner::pending(source, instance.take_hub())?;
         Ok(Self {
             owner,
             instance,

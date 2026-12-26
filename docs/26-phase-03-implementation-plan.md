@@ -989,3 +989,21 @@ A1a 本批仅 Core typed 状态查询、发送请求及响应；A1b 再处理接
 - Linux Unix socket 与 Windows 命名管道保持原有鉴权、连接上限与回收方式。每轮在 Network 前检查已有文本连接。已观察到的 EOF、额外输入、读异常或写超时立即释放预留或活跃凭据，阻止刚写完首回复的失效连接被提升。此检查只能发现当时可见的断开，写出前仍复查连接与凭据。普通启动不创建 TextService。
 - 三项自动化测试覆盖首回复后断开或多发字节、重复实例及准备失败释放、隔离测试子进程的候选查询、错误 epoch 拒绝、首订阅与合成终态、双订阅逐一退出、旧 epoch 拒绝及本机控制。子进程使用原生 IPC 和正式 typed client，候选和事件仅在测试构建内合成，不能发送 UDP。未本地执行 Cargo，待 PR 及独立 Main 两平台产品和 Desktop CI。
 - B2c2 再验证隔离授权 Network、持久化编号和真实 IPC 联动。此处不开放产品启动、GUI、CLI，不计入 LAN 验收。Windows D2c 私有正例、P02 固定 #249 及实机遗留不变。
+
+## 57. P03.04B2c1 实际门禁及 B2c2 隔离网络与 IPC 联动（2026-12-26）
+
+[PR #154](https://github.com/valuetodays/lanlink/pull/154) 的 [产品 #442](https://github.com/valuetodays/lanlink/actions/runs/51954871280) 在 rustfmt 拒绝两处换行。修正后 head `075a7d17be41fb5bea7b974e996156251ec7ede3` 的 [产品 #443](https://github.com/valuetodays/lanlink/actions/runs/51954958047) 和 [Desktop #155](https://github.com/valuetodays/lanlink/actions/runs/51954958033) 均通过。合并提交 `3e10f42a70fb573773873a0b5fe4543403e74749` 的独立 [Main 产品 #444](https://github.com/valuetodays/lanlink/actions/runs/51955424153) 与 [Desktop #156](https://github.com/valuetodays/lanlink/actions/runs/51955424087) 均通过。两轮各四项作业成功，日志一致。
+
+| 平台 | Core | IPC client | Daemon 常规 unit | Network 常规 | B2c1 新增（含于 Daemon） | E3c1 进程 | Desktop |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Windows Server 2022 | 186/186 | 36/36 | 67 passed / 3 ignored | 76 passed / 2 ignored | 3/3 | 4/4 | 46/46 |
+| Ubuntu 22.04 | 187/187 | 32/32 | 76 passed / 4 ignored | 70 passed / 2 ignored | 3/3 | 4/4 | 46/46 |
+
+常规零失败。disabled 原生进程回归通过。Ubuntu D2a、D2b、E3c2a 拒绝与正常、E3c2b1 撤销、E3c2b2 强退与恢复均 PASS。Windows D2c 两项 refusal PASS，私有正例仍 BLOCKED。
+
+### B2c2 隔离进程门禁
+
+- 扩展既有 Ubuntu 专项 `python tools/p02-04/verify-linux-isolation.py --candidate-test "$test_binary"`。保留 E3c2 的网络与挂载命名空间、私有 tmpfs、无默认路由、双链路及直接运行拒绝检查。新增两组分别启动的服务端和 typed IPC 客户端。均为 Daemon 测试二进制的受限进程，仅使用合成身份和数据。常规 ignored 数量不变，专项逐个检查精确测试名、退出状态及结果标记。
+- 服务在同一个 IPC 实例持有期间恢复显式初始化的独立 journal，复用候选参数校验与 Network 绑定，经 TextService 处理 Unix socket。发现后仍须匹配 epoch 的显式文本订阅。客户端分别验证提前发送、错误订阅 epoch、错误主机名和错误发送 epoch 被拒绝。
+- 正常场景核对授权链路的 ENTRY、ANSENTRY、入站文本 ACK、出站 SENDMSG、停止 EXIT，预期本端编号连续为 1～5。客户端校验入站完整身份、编号、编码、正文与 ACK 请求，再关联发送受理 ID 和 AckMatched 终态。ACK 只表示协议匹配。撤销场景由对端发送 EXIT，要求原流断开、Closed、旧会话发送及再订阅拒绝，仍可通过本机 IPC 正常停止，撤销仅报告一次。
+- 两组均检查排除链路静默、停止后无多余报文、端口与实例可重获，重新打开原 journal 后首号 4097。未本地执行 Cargo，待 PR 与独立 Main 产品和 Desktop CI。该项限定 Ubuntu 隔离网络，未验证 Windows 私有正例、真实 LAN 或发布版文本启动。普通启动保持关闭，P02 固定 #249 和实机遗留不变。

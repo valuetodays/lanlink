@@ -10,6 +10,9 @@ use std::ffi::OsString;
 use std::io;
 use std::path::Path;
 
+#[cfg(all(test, target_os = "linux"))]
+mod private_ipc;
+
 const JOURNAL: &str = "numbers.v1";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -477,10 +480,15 @@ mod tests {
         assert_ne!(chosen.index, excluded.index);
 
         let scenario = std::env::var("LANLINK_E3C_SCENARIO").unwrap();
-        assert!(matches!(
-            scenario.as_str(),
-            "normal" | "revoke" | "crash" | "recover"
-        ));
+        let ipc = match scenario.as_str() {
+            "ipc-client" | "ipc-revoke-client" => {
+                private_ipc::client(chosen.index, scenario == "ipc-revoke-client");
+                return;
+            }
+            "ipc" | "ipc-revoke" => true,
+            "normal" | "revoke" | "crash" | "recover" => false,
+            _ => panic!("unknown private scenario"),
+        };
 
         // Only the two crash/recovery processes share this fixed fixture,
         // after the private network and tmpfs guards above have passed.
@@ -495,7 +503,11 @@ mod tests {
                 namespace,
             }
         } else {
-            Fixture::new()
+            let mut fixture = Fixture::new();
+            if ipc {
+                fixture.namespace = private_ipc::NAMESPACE.to_owned();
+            }
+            fixture
         };
         let mut instance = fixture.acquire();
         // The second process is recovery-only; never recreate missing history.
@@ -525,12 +537,21 @@ mod tests {
         .collect();
         assert!(!crate::STOP.load(Ordering::Relaxed));
         crate::platform::prepare(false).unwrap();
-        let result = crate::text_candidate::run_private_fixture(
-            instance,
-            &fixture.directory,
-            &args,
-            &crate::STOP,
-        );
+        let result = if ipc {
+            private_ipc::serve(
+                instance,
+                &fixture.directory,
+                &args,
+                scenario == "ipc-revoke",
+            )
+        } else {
+            crate::text_candidate::run_private_fixture(
+                instance,
+                &fixture.directory,
+                &args,
+                &crate::STOP,
+            )
+        };
         assert_ne!(scenario, "crash", "crash fixture returned before SIGKILL");
         if scenario == "revoke" {
             assert_eq!(result.unwrap_err().to_string(), "text candidate revoked");
@@ -551,7 +572,9 @@ mod tests {
             RESERVATION_SIZE + 1
         };
         assert_eq!(recovered.allocate().unwrap(), expected);
-        if scenario == "revoke" {
+        if ipc {
+            println!("[PASS] B2c2 {scenario} stopped, port released and journal resumed at 4097");
+        } else if scenario == "revoke" {
             println!("[PASS] E3c2b1 candidate revoked and owners recovered");
         } else if scenario == "recover" {
             println!("[PASS] E3c2b2 recovered candidate stopped and owners recovered");
