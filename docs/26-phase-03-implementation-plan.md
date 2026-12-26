@@ -854,3 +854,27 @@ A1a 本批仅 Core typed 状态查询、发送请求及响应；A1b 再处理接
 - 受理返回 MessageId（仅 Queued），无 UDP、无 native route preflight、无 token 消耗、无立即重试。实际 poll 沿用同一刷新/native preflight、C1 共享 token bucket（ACK/new/retry）、有界候选 cursor、不可变 datagram/attempt 与 SendState 既定截止/终态；仍以实际 scope/route/grant 为准。owner clock/snapshot/number 故障映射 SessionFault 并 abort，保持已受理终态结果；正常拒绝不强退整个会话。退出或未发送过期必须可消费结果，不将 ACK 匹配视为认证、送达或已读。
 - 七项新增 Network 合成 transport/现有临时 journal 测试覆盖 pending 正例激活且只 poll 提交、错 epoch/全 peer 拒绝及编号未花费、显式编码与实际 wire 数字边界、含终态的每 peer 容量及限流、scope 失效与重新发现不恢复 grant、未发过期及 native preflight 故障、时钟回退及编号耗尽和清理。原 fixture-only 初次立即发送路径保留供历史实验，不改既有断言。未本地执行 Cargo/UDP，等待 PR/Main 实际双平台产品及 Desktop CI；合成验证不代替实际授权 LAN。
 - P02 固定 #249 和实机遗留、Windows D2c 私网正例保持；B1a 不改变默认文本关闭，不开放产品 IPC/GUI/CLI，尚未建立正式消费者，不宣布 P02/P03 完成。
+
+## 50. P03.04B1a 实际门禁及 P03.04B1b1 直接消费者接收受理（2026-12-26）
+
+[PR #147](https://github.com/valuetodays/lanlink/pull/147) 首轮产品 #421 rustfmt 拒绝（一处链式调用布局），按实际日志修正，不改变业务或门禁。最终 head `28227e71bcd8098e37fcc8ec2323632952c821f3`，[PR 产品 #422](https://github.com/valuetodays/lanlink/actions/runs/51933990798) / [Desktop #134](https://github.com/valuetodays/lanlink/actions/runs/51933990823) 四 jobs success，实际 main `1f52880c5b68685be28da35ee4f82ad8b079a603` 独立 [Main 产品 #423](https://github.com/valuetodays/lanlink/actions/runs/51942161228) / [Desktop #135](https://github.com/valuetodays/lanlink/actions/runs/51942161058) 四 jobs success。两轮实际日志：
+
+| 平台 | Core | IPC client | Daemon 常规 unit | Network 常规 | B1a（含于 Network） | E3c1 实际进程 integration | Desktop |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Windows Server 2022 | 174/174 | 35/35 | 45 passed / 3 ignored | 68 passed / 2 ignored | 7/7 | 4/4 | 46/46 |
+| Ubuntu 22.04 | 175/175 | 31/31 | 54 passed / 4 ignored | 62 passed / 2 ignored | 7/7 | 4/4 | 46/46 |
+
+常规零失败，Core/IPC client/Desktop 零忽略。Ubuntu D2a/D2b exact PASS、E3c2a refusal/normal、E3c2b1 revoke、E3c2b2 crash/recover 实际 marker PASS；Windows D2c 两 refusal PASS、私有正例 BLOCKED。B1a 自动化研发范围完成；未验证正式产品 IPC/真实 LAN。
+
+### B1b 分批
+
+- B1b1（本批）：Core 接收的同步消费者受理先于 dedup/ACK；直接以既有 Hub 作合成 bounded consumer 验证容量、慢消费者与拒绝语义。不改变 Network、Daemon 生效路径或诊断 fixture。
+- B1b2（待实施）：将上述 direct 模式接到 Network 同 owner 的实际 poll，明确模式在 activation 选择、当前 epoch 的消费者 liveness/受理结果、无消费者时新消息与重复消息 ACK 拒绝，以及 peer/session 失效时已入消费者队列和在途帧的同步清理边界。旧 diagnostic 模式不冒充正式消费。
+- B1b3（待实施，按实际接线拆分）：Daemon owner 正式有界 Hub 消费及 typed 终态/发送请求受理、连接关闭与撤销策略；B2 native IPC dispatch 和实际进程验证仍独立。启用时点及消费者 bootstrap 在 B2/D 按 §42 冻结，不提前开放启动选项。
+
+### B1b1 实施范围
+
+- 保留既有纯 ReceiveState 与有界 buffered TextInbox 行为；新增显式 `TextInbox::new_direct` / `receive_to`，delivery mode 构造时固定，禁止混用或静默回落诊断 FIFO；direct 本身不建立第二份 inbox 队列。仍由调用者独立提供真实、精确、已授权 ingress/peer 及当前消费者 liveness。严格解析、身份、dedup 容量先于调用 sink；对于新消息，同步 sink 只有在 bounded delivery state 实际受理至少一份后才可返回 true，然后才建立 dedup 记录并产生 ACK 决策。拒绝返回 ConsumerUnavailable，不写 dedup 或花费 ACK 决策；不承诺传输/已读/持久化。
+- 重复消息不重新发布；仅在当前消费者 live 时沿用原 ACK 间隔/次数；无消费者明确拒绝新消息和重复消息，不花费 ACK 决策。已授权 inbound ACK 分类不依赖接收消费者 liveness。dedup 保持原 volatile 首次见到 TTL/容量与 revoke/close 清理；不是永久重放防护，TTL 后旧报文可能重新被受理。实际 native ACK 仍由 Network 做 route/权限/限流校验，尚未接线。
+- 六项新增 Core 单测：消费者拒绝与重试/重复 ACK 预算、无消费者与 inbound ACK 独立、非法身份/冲突/容量及 TTL、固定模式与 close/revoke、最后 Hub 消费者溢出拒绝、慢订阅者溢出而快消费者接受且普通订阅隔离。Hub 测试实际用 publish_text 的 queued>0 判定，不以 liveness 或全局事件 ID 冒充入队。无实际连接/UDP，不承诺已接受帧不会在此后撤销/溢出时失效。未本地执行 Cargo，等待 PR/Main 实际双平台产品和 Desktop CI 验证。
+- P02 固定 #249、实机遗留及 Windows D2c 私网正例保持；B1b1 不改变默认关闭、不提前正式 IPC/GUI/CLI 或实际产品激活，不宣布 P02/P03 完成。
