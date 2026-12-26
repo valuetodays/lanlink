@@ -462,3 +462,22 @@ E2b1 新增 Network 3 项确定性测试：错误 peer 不满足 readiness、精
 [PR #128](https://github.com/valuetodays/lanlink/pull/128) [产品 #372](https://github.com/valuetodays/lanlink/actions/runs/51887409237) Ubuntu 在既有 Daemon 单测中出现两项失败：`packet_state::tests::explicit_initialization_and_read_only_inspection`（179 行 inspect）、`rejected_persistent_bind_burns_range_but_keeps_instance_owned`（211 行 recover），均为释放旧 journal 后重新取得锁返回 WouldBlock。Core 145/145 通过，但该 job 未运行到 Network 套件，不能宣称新增测试通过。
 
 检查 Journal 原来仅依赖 File drop 关闭 descriptor，而 Unix 共享 open file description（例如并行测试 fork/exec 的短暂继承）可能仍持有 flock；这是与观察一致的待验证解释，未直接观察到该轮 fork 继承。针对所有成功取得 journal 锁的路径引入内部 RAII LockedFile，正常释放/失败 unwind 时显式 unlock，再由 File drop 关闭，未成功取得锁绝不 unlock。现有 close() 仍仅停止发号、不提前释放锁；不改变持久号段、同步、授权或单 owner 判据；未引入 retry、sleep、串行化或跳过失败。本次加 Unix duplicate descriptor 回归：带重复 descriptor 的 close 仍拒绝竞争，在 owner drop 后可恢复、epoch 递增并跳过尾部。预期 Ubuntu Core 146、Windows Core 145；实际以新精确 PR head 及独立 Main CI 为准。未在本地执行 cargo。
+
+
+## 31. P03.03E2b1 实证及 E2b2a 候选配置与 owner 移交（2026-12-26）
+
+[PR #128](https://github.com/valuetodays/lanlink/pull/128) 最终 head `3ad93d8f5c5b8c461f4bc399b36b07615f8c12a8` 的 [PR 产品 #374](https://github.com/valuetodays/lanlink/actions/runs/51887634865) / [Desktop #88](https://github.com/valuetodays/lanlink/actions/runs/51887634898) 四 jobs success。实际 main `1db3730a6b873dbadde06fa144d29387089c6b08` 的独立 [Main 产品 #375](https://github.com/valuetodays/lanlink/actions/runs/51888113460) / [Desktop #89](https://github.com/valuetodays/lanlink/actions/runs/51888113528) 四 jobs success。实际 PR 与 Main 测试一致：
+
+| 平台 | Core | Daemon 常规 | Network 常规 | E2b1 Network 新增 | Desktop |
+| --- | --- | --- | --- | --- | --- |
+| Windows Server 2022 | 145/145 | 25 passed / 0 failed / 3 ignored | 53 passed / 0 failed / 2 ignored | 3/3 | 46/46 |
+| Ubuntu 22.04 | 146/146 | 34 passed / 0 failed / 3 ignored | 47 passed / 0 failed / 2 ignored | 3/3 | 46/46 |
+
+Core/Desktop 零失败、零忽略；Ubuntu 新增重复 descriptor 回归通过、#372 两项 Daemon journal 测试恢复通过。不能据此断言直接观测到此前 fork 竞态；现有修复及独立门禁通过。Ubuntu D2a/D2b exact 各1/1、零忽略（PR/Main 均2.64s/8.35s），实际 markers PASS；Windows 两 refusal PASS、私有拓扑正例 BLOCKED。E2b1 完成，P02 固定 #249 与现有实机遗留不变。
+
+### E2b2a（本批）及后续边界
+
+- 将前台参数结构与 owner 移交先做可测试的内部 seam；仅 test build 编译候选模块与移交 helper，非公开 binary 参数，普通前后台/discovery-only/离线维护行为不变。拟议内部语法 `--foreground --text-candidate INDEX IPV4/PREFIX LOCAL_NAME LOCAL_HOST --ack-plaintext --confirm-isolated-network --confirm-no-legacy-identity --peer IPV4:PORT PEER_NAME PEER_HOST [--peer ...]`；仅限后续开发 harness 使用，当前正式 Startup::parse 必须拒绝。
+- 复用已有选择和 ASCII alias（1..64字节）约束；规范 IPv4:port（非零端口），peer 地址在唯一所选子网内且非网络/广播/本机地址；1..64 个明确完整 PeerKey，不接受空表、重复、通配、隐式候选、环境变量或后台模式。两个确认只是操作者承诺授权隔离网络、使用与旧时间种子身份不相交且同一持久历史的专用身份命名空间，不证明物理拓扑/历史真实性，也不意味着每次重启初始化新命名空间。后续真正 native bind 仍必须核验 snapshot 和全局本地地址、epoch/完整身份，不以纯解析替代该检查。
+- real isolated Instance + verified journal 的移交 seam：同一 Instance 持有期间恢复 PacketOwner，移交独占 numbers 给 binder，成功时 CandidateOwner 按字段声明顺序先析构 source 再析构 Instance；不打开真实 socket，本批 binder 使用合成 source。恢复失败不调用 binder 或 provision；bind 失败烧掉已预留区间、释放 owner，不回退其他号源。三项测试实际竞争、source drop 时 Instance 仍独占、journal lock、重开跳号；bind 失败及缺失历史不回建。候选解析四项测试覆盖精确映射、现有公开 parser 拒绝、各缺失/错误确认、边界及上限。预计每平台新增 Daemon 7（Windows 32、Ubuntu 41 passed，原3项 ignored），Core/Network/Desktop 数量不变，未本地执行 cargo，以 CI 为准。
+- E2b2b：将上述 seam 晋升至内部前台 owner 循环，与真实 DiscoverySession::bind_persistent_text 及 E2b1 readiness/截止接合；用有限、可测试 source 状态机准备显式 activate，生产 binary 在 E3 前仍不接受新参数。E3 再处理状态消费、撤销、退出及实际进程门禁，然后才公开开发 opt-in；不提前实现 P03.04 IPC/GUI/CLI。禁止使用实际家庭/公司网络自动执行实验。
