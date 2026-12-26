@@ -7,7 +7,8 @@ use crate::packet_state::{CandidateOwner, recover_candidate};
 use lanlink_core::discovery_policy::{InterfaceSelection, Subnet};
 use lanlink_core::peer_table::{PeerChange, PeerKey, PeerTable};
 use lanlink_core::text_policy::MAX_AUTHORIZED_PEERS;
-use lanlink_network::discovery_session::DiscoverySession;
+use lanlink_core::text_send::SendStatus;
+use lanlink_network::discovery_session::{DiscoverySession, MAX_TEXT_CONSUME_BATCH, TextBatch};
 use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::io;
@@ -90,11 +91,14 @@ impl TextCandidateConfig {
     }
 }
 
-// The actual native candidate remains pending: E3 must arrange state
-// consumption before permitting activation. No public dispatch in E2b2b.
+// The native test-build path requires an explicit diagnostic consumer before
+// activation. No public dispatch until E3's cleanup and process gates pass.
 type NativeCandidate = CandidateOwner<DiscoveryOwner<CandidateSource<DiscoverySession>>>;
 
-fn prepare_native(config: TextCandidateConfig) -> io::Result<NativeCandidate> {
+fn prepare_native(
+    config: TextCandidateConfig,
+    consumer: DiagnosticConsumer,
+) -> io::Result<NativeCandidate> {
     recover_candidate(|numbers| {
         let source = DiscoverySession::bind_persistent_text(
             config.selection,
@@ -103,15 +107,15 @@ fn prepare_native(config: TextCandidateConfig) -> io::Result<NativeCandidate> {
             numbers,
             &config.allowlist,
         )?;
-        Ok(DiscoveryOwner::new(Some(CandidateSource::new(
-            source, false,
-        ))))
+        let candidate = CandidateSource::new(source, Some(consumer));
+        Ok(DiscoveryOwner::new(Some(candidate)))
     })
 }
 
 trait PendingSource: Source {
     fn pending_ready(&mut self) -> io::Result<bool>;
     fn activate(&mut self) -> io::Result<()>;
+    fn take_batch(&mut self) -> Option<TextBatch>;
 }
 
 impl PendingSource for DiscoverySession {
@@ -122,6 +126,10 @@ impl PendingSource for DiscoverySession {
     fn activate(&mut self) -> io::Result<()> {
         self.activate_text()
     }
+
+    fn take_batch(&mut self) -> Option<TextBatch> {
+        self.take_text_batch()
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -131,18 +139,62 @@ enum Stage {
     Closed,
 }
 
+// This is an explicitly lossy diagnostic sink, not a chat history or user
+// delivery interface. Ownership of the batch ends synchronously here. Only
+// three fixed-size counters survive; no body, identity, packet or ID is kept.
+#[derive(Default)]
+struct DiagnosticConsumer {
+    received: usize,
+    completed: usize,
+    ack_matched: usize,
+}
+
+impl DiagnosticConsumer {
+    fn consume(&mut self, batch: TextBatch) -> io::Result<()> {
+        let terminal = batch
+            .completed
+            .iter()
+            .all(|(_, status)| status.is_terminal());
+        if batch.received.len() > MAX_TEXT_CONSUME_BATCH
+            || batch.completed.len() > MAX_TEXT_CONSUME_BATCH
+            || !terminal
+        {
+            return Err(io::Error::other("invalid text consumption batch"));
+        }
+        let matched = batch
+            .completed
+            .iter()
+            .filter(|(_, status)| *status == SendStatus::AckMatched)
+            .count();
+        let add = |previous: usize, count: usize| {
+            previous
+                .checked_add(count)
+                .ok_or_else(|| io::Error::other("text diagnostic counter exhausted"))
+        };
+        let received = add(self.received, batch.received.len())?;
+        let completed = add(self.completed, batch.completed.len())?;
+        let ack_matched = add(self.ack_matched, matched)?;
+        *self = Self {
+            received,
+            completed,
+            ack_matched,
+        };
+        Ok(())
+    }
+}
+
 struct CandidateSource<S> {
     source: S,
     stage: Stage,
-    activation_prepared: bool,
+    consumer: Option<DiagnosticConsumer>,
 }
 
 impl<S: PendingSource> CandidateSource<S> {
-    fn new(source: S, activation_prepared: bool) -> Self {
+    fn new(source: S, consumer: Option<DiagnosticConsumer>) -> Self {
         Self {
             source,
             stage: Stage::Waiting,
-            activation_prepared,
+            consumer,
         }
     }
 
@@ -157,9 +209,20 @@ impl<S: PendingSource> CandidateSource<S> {
         // Recheck readiness immediately after a successful poll; never
         // activate on an old observation or if consumption is not prepared.
         let ready = self.stage == Stage::Waiting && self.source.pending_ready()?;
-        if ready && self.activation_prepared {
+        if ready && self.consumer.is_some() {
             self.source.activate()?;
             self.stage = Stage::Active;
+        }
+        if self.stage == Stage::Active {
+            let consumer = self
+                .consumer
+                .as_mut()
+                .ok_or_else(|| io::Error::other("text consumer unavailable"))?;
+            let batch = self
+                .source
+                .take_batch()
+                .ok_or_else(|| io::Error::other("active text batch unavailable"))?;
+            consumer.consume(batch)?;
         }
         Ok(changes)
     }
@@ -186,12 +249,14 @@ impl<S: PendingSource> Source for CandidateSource<S> {
             return Ok(());
         }
         self.stage = Stage::Closed;
+        self.consumer = None;
         self.source.stop(now)
     }
 
     fn abort(&mut self) {
         if self.stage != Stage::Closed {
             self.stage = Stage::Closed;
+            self.consumer = None;
             self.source.abort();
         }
     }
@@ -201,7 +266,11 @@ impl<S: PendingSource> Source for CandidateSource<S> {
 mod tests {
     use super::*;
     use crate::{discovery_config::Startup, packet_state::Action};
+    use lanlink_core::discovery_policy::Ingress;
+    use lanlink_core::ipmsg_text::{TextEncoding, TextEnvelope, TextPayload};
     use lanlink_core::peer_table::PeerPolicy;
+    use lanlink_core::text_receive::{ReceiveDisposition, ReceivePolicy, TextInbox};
+    use lanlink_core::text_send::MessageId;
     use std::net::Ipv4Addr;
     use std::sync::atomic::AtomicBool;
 
@@ -211,6 +280,7 @@ mod tests {
         Poll,
         Readiness,
         Activation,
+        BatchMissing,
     }
 
     struct Fake {
@@ -220,6 +290,8 @@ mod tests {
         polls: usize,
         readiness: usize,
         activations: usize,
+        batch_reads: usize,
+        batch: Option<TextBatch>,
         stops: usize,
         aborts: usize,
     }
@@ -233,6 +305,8 @@ mod tests {
                 polls: 0,
                 readiness: 0,
                 activations: 0,
+                batch_reads: 0,
+                batch: None,
                 stops: 0,
                 aborts: 0,
             }
@@ -254,11 +328,13 @@ mod tests {
 
         fn stop(&mut self, _: Duration) -> io::Result<()> {
             self.stops += 1;
+            self.batch = None;
             Ok(())
         }
 
         fn abort(&mut self) {
             self.aborts += 1;
+            self.batch = None;
         }
     }
 
@@ -278,11 +354,25 @@ mod tests {
             }
             Ok(())
         }
+
+        fn take_batch(&mut self) -> Option<TextBatch> {
+            assert_eq!(self.activations, 1);
+            assert!(self.polls > self.batch_reads);
+            self.batch_reads += 1;
+            if self.failure == Failure::BatchMissing {
+                return None;
+            }
+            Some(self.batch.take().unwrap_or(TextBatch {
+                received: Vec::new(),
+                completed: Vec::new(),
+            }))
+        }
     }
 
     #[test]
     fn native_candidate_path_is_type_checked_without_binding_or_public_dispatch() {
-        let _prepare: fn(TextCandidateConfig) -> io::Result<NativeCandidate> = prepare_native;
+        let _prepare: fn(TextCandidateConfig, DiagnosticConsumer) -> io::Result<NativeCandidate> =
+            prepare_native;
         let _run: fn(NativeCandidate, &AtomicBool) -> io::Result<()> =
             crate::packet_state::run_candidate_until;
         assert!(Startup::parse(&explicit()).is_none());
@@ -290,12 +380,13 @@ mod tests {
 
     #[test]
     fn readiness_without_prepared_consumption_never_activates() {
-        let mut candidate = CandidateSource::new(Fake::new(true, Failure::None), false);
+        let mut candidate = CandidateSource::new(Fake::new(true, Failure::None), None);
         for tick in 0..3 {
             candidate.poll(Duration::from_secs(tick)).unwrap();
         }
         assert_eq!(candidate.source.readiness, 3);
         assert_eq!(candidate.source.activations, 0);
+        assert_eq!(candidate.source.batch_reads, 0);
         candidate.stop(Duration::from_secs(3)).unwrap();
         assert!(candidate.peers().is_none());
         assert_eq!(candidate.source.stops, 1);
@@ -303,7 +394,8 @@ mod tests {
 
     #[test]
     fn prepared_candidate_activates_only_once_after_successful_ready_poll() {
-        let mut candidate = CandidateSource::new(Fake::new(false, Failure::None), true);
+        let source = Fake::new(false, Failure::None);
+        let mut candidate = CandidateSource::new(source, Some(DiagnosticConsumer::default()));
         candidate.poll(Duration::ZERO).unwrap();
         assert_eq!(candidate.source.activations, 0);
         candidate.source.ready = true;
@@ -312,6 +404,7 @@ mod tests {
         assert_eq!(candidate.source.polls, 3);
         assert_eq!(candidate.source.readiness, 2);
         assert_eq!(candidate.source.activations, 1);
+        assert_eq!(candidate.source.batch_reads, 2);
         candidate.stop(Duration::from_secs(3)).unwrap();
         candidate.stop(Duration::from_secs(3)).unwrap();
         assert_eq!(candidate.source.stops, 1);
@@ -324,7 +417,8 @@ mod tests {
             (Failure::Readiness, 1, 0),
             (Failure::Activation, 1, 1),
         ] {
-            let mut candidate = CandidateSource::new(Fake::new(true, failure), true);
+            let source = Fake::new(true, failure);
+            let mut candidate = CandidateSource::new(source, Some(DiagnosticConsumer::default()));
             assert!(candidate.poll(Duration::ZERO).is_err());
             assert!(candidate.peers().is_none());
             assert!(candidate.poll(Duration::from_secs(1)).is_err());
@@ -333,9 +427,130 @@ mod tests {
             assert_eq!(candidate.source.polls, 1);
             assert_eq!(candidate.source.readiness, readiness);
             assert_eq!(candidate.source.activations, activations);
+            assert_eq!(candidate.source.batch_reads, 0);
+            assert!(candidate.consumer.is_none());
             assert_eq!(candidate.source.aborts, 1);
             assert_eq!(candidate.source.stops, 0);
         }
+    }
+
+    fn fixture_batch() -> TextBatch {
+        let config = TextCandidateConfig::parse(&explicit()).unwrap();
+        let peer = &config.allowlist[0];
+        let mut inbox = TextInbox::new(ReceivePolicy::default()).unwrap();
+        let ingress = Ingress {
+            interface_index: config.selection.index,
+            source: peer.endpoint,
+            destination: SocketAddrV4::new(config.selection.address, peer.endpoint.port()),
+        };
+        for number in 1..=2 {
+            let bytes = TextEnvelope {
+                packet_number: number,
+                sender_name: "remote",
+                sender_host: "remote-host",
+                encoding: TextEncoding::Ascii,
+                payload: TextPayload::Message {
+                    body: "fixture",
+                    request_ack: false,
+                },
+            }
+            .encode()
+            .unwrap();
+            let result = inbox
+                .receive(Duration::ZERO, ingress, Some(peer), &bytes)
+                .unwrap();
+            assert_eq!(result.disposition, ReceiveDisposition::Accepted);
+        }
+        TextBatch {
+            received: std::iter::from_fn(|| inbox.pop()).collect(),
+            completed: vec![
+                (message_id(1), SendStatus::AckMatched),
+                (message_id(2), SendStatus::SentWithoutAck),
+            ],
+        }
+    }
+
+    fn message_id(sequence: u64) -> MessageId {
+        MessageId {
+            session: 1,
+            sequence,
+        }
+    }
+
+    #[test]
+    fn active_owner_consumes_one_batch_per_poll_without_retaining_text() {
+        let mut source = Fake::new(false, Failure::None);
+        source.batch = Some(fixture_batch());
+        let mut candidate = CandidateSource::new(source, Some(DiagnosticConsumer::default()));
+        candidate.poll(Duration::ZERO).unwrap();
+        assert_eq!(candidate.source.batch_reads, 0);
+        candidate.source.ready = true;
+        candidate.poll(Duration::from_secs(1)).unwrap();
+        let consumer = candidate.consumer.as_ref().unwrap();
+        assert_eq!(consumer.received, 2);
+        assert_eq!(consumer.completed, 2);
+        assert_eq!(consumer.ack_matched, 1);
+        assert!(candidate.source.batch.is_none());
+        candidate.poll(Duration::from_secs(2)).unwrap();
+        let consumer = candidate.consumer.as_ref().unwrap();
+        assert_eq!(consumer.received, 2);
+        assert_eq!(consumer.completed, 2);
+        assert_eq!(candidate.source.batch_reads, 2);
+        candidate.stop(Duration::from_secs(3)).unwrap();
+        assert!(candidate.consumer.is_none());
+    }
+
+    #[test]
+    fn missing_active_batch_is_terminal_without_fallback() {
+        let source = Fake::new(true, Failure::BatchMissing);
+        let mut candidate = CandidateSource::new(source, Some(DiagnosticConsumer::default()));
+        assert!(candidate.poll(Duration::ZERO).is_err());
+        assert!(candidate.consumer.is_none());
+        assert!(candidate.peers().is_none());
+        assert_eq!(candidate.source.activations, 1);
+        assert_eq!(candidate.source.batch_reads, 1);
+        assert_eq!(candidate.source.aborts, 1);
+        assert!(candidate.poll(Duration::from_secs(1)).is_err());
+        assert_eq!(candidate.source.batch_reads, 1);
+    }
+
+    #[test]
+    fn diagnostic_consumer_rejects_invalid_batches_without_partial_counts() {
+        let mut consumer = DiagnosticConsumer::default();
+        let mut batch = fixture_batch();
+        batch.completed = vec![(message_id(1), SendStatus::WaitingForAck)];
+        assert!(consumer.consume(batch).is_err());
+        let mut batch = fixture_batch();
+        let item = (message_id(1), SendStatus::AckMatched);
+        batch.completed = vec![item; MAX_TEXT_CONSUME_BATCH + 1];
+        assert!(consumer.consume(batch).is_err());
+        let mut batch = fixture_batch();
+        for _ in 0..MAX_TEXT_CONSUME_BATCH {
+            batch.received.extend(fixture_batch().received);
+        }
+        assert!(consumer.consume(batch).is_err());
+        assert_eq!(consumer.received, 0);
+        assert_eq!(consumer.completed, 0);
+        assert_eq!(consumer.ack_matched, 0);
+        consumer.received = usize::MAX;
+        assert!(consumer.consume(fixture_batch()).is_err());
+        assert_eq!(consumer.received, usize::MAX);
+        assert_eq!(consumer.completed, 0);
+    }
+
+    #[test]
+    fn active_poll_failure_never_reads_another_batch() {
+        let source = Fake::new(true, Failure::None);
+        let mut candidate = CandidateSource::new(source, Some(DiagnosticConsumer::default()));
+        candidate.poll(Duration::ZERO).unwrap();
+        candidate.source.batch = Some(fixture_batch());
+        candidate.source.failure = Failure::Poll;
+        assert!(candidate.poll(Duration::from_secs(1)).is_err());
+        assert_eq!(candidate.source.batch_reads, 1);
+        assert!(candidate.source.batch.is_none());
+        assert!(candidate.consumer.is_none());
+        assert_eq!(candidate.source.aborts, 1);
+        assert!(candidate.peers().is_none());
     }
 
     fn args(values: &[&str]) -> Vec<OsString> {
