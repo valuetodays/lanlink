@@ -1,5 +1,7 @@
 """Dedicated CI user only: actual desktop worker and foreground daemon."""
+import json
 import os
+import sys
 from pathlib import Path
 import subprocess
 import tempfile
@@ -146,6 +148,39 @@ def watch_cycle(root, env, mode):
     print(f"[PASS] {prefix}: absent, connect, daemon exit, reconnect; independent daemon", flush=True)
 
 
+def test_binary(name, *selection):
+    # Resolve only the artifact built by this Cargo invocation, never a stale glob.
+    result = subprocess.run(
+        ["cargo", "test", "--locked", "--no-run", "--message-format=json",
+         "--bin", name, *selection],
+        stdout=subprocess.PIPE, text=True, check=True, timeout=180,
+    )
+    artifacts = [json.loads(line) for line in result.stdout.splitlines()]
+    paths = [item["executable"] for item in artifacts
+             if item["reason"] == "compiler-artifact" and item["target"]["name"] == name
+             and item["profile"]["test"] and item["executable"]]
+    require(len(paths) == 1, "expected exactly one test binary for " + name)
+    return Path(paths[0]).resolve(strict=True)
+
+
+def private_receive():
+    desktop = test_binary("lanlink-desktop", "--manifest-path", "apps/desktop/Cargo.toml")
+    daemon = test_binary("lanlink-daemon", "-p", "lanlink-daemon")
+    env = {k: v for k, v in os.environ.items() if not k.startswith("LANLINK_")}
+    refused = subprocess.run(
+        [desktop, "--ignored", "--exact", "inbox::tests::private_receive::receive_and_revoke"],
+        env=env, capture_output=True, text=True, timeout=10,
+    )
+    require(refused.returncode != 0 and "private Desktop fixture required" in refused.stdout
+            and "0 passed; 1 failed" in refused.stdout, "missing isolation refusal")
+    print("[PASS] C1b2 direct Desktop fixture refused before IPC", flush=True)
+    subprocess.run(
+        [sys.executable, "tools/p02-04/verify-linux-isolation.py",
+         "--candidate-test", daemon, "--desktop-test", desktop],
+        env=env, check=True, timeout=80,
+    )
+
+
 def main():
     start = time.monotonic()
     code = 1
@@ -162,6 +197,8 @@ def main():
             cycle(root, env)
             watch_cycle(root, env, "--watch-probe")
             watch_cycle(root, env, "--live-probe")
+        if sys.platform == "linux":
+            private_receive()
         code = 0
     finally:
         print(f"[END] {datetime.now(timezone.utc).isoformat()} "
