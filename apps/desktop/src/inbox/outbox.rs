@@ -222,7 +222,7 @@ impl Inbox {
                 }
                 lanlink_ipc::text::send("desktop-send", request)
             }) {
-                draft.discard();
+                draft.submitted(ui.ctx());
             }
         }
     }
