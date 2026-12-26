@@ -332,7 +332,26 @@ fn queue_error(error: SendError) -> TextQueueError {
     }
 }
 
+/// One consumer owned by one explicit activation. Calls are synchronous on
+/// the session owner: do not block on IPC, re-enter the owner or log payloads.
+/// A consumer must check the supplied epoch against its current subscriptions.
+pub trait TextConsumer: Send {
+    fn is_live(&self, epoch: u64) -> bool;
+
+    /// Return true only after bounded admission to at least one live consumer.
+    fn accept(&mut self, epoch: u64, item: ReceivedText) -> bool;
+
+    /// Invalidate queued and in-flight delivery for this peer before returning.
+    /// A consumer without per-peer cancellation must invalidate all text streams.
+    fn revoke_peer(&mut self, epoch: u64, peer: &PeerKey);
+
+    /// Invalidate this consumer's queues and in-flight delivery, including on
+    /// failed activation. Bytes already delivered cannot be recalled.
+    fn close(&mut self);
+}
+
 struct TextReceiver {
+    consumer: Option<Box<dyn TextConsumer>>,
     selection: InterfaceSelection,
     policy: TextPolicy,
     inbox: TextInbox,
@@ -383,6 +402,9 @@ impl<T: Transport> Session<T> {
         self.pending_text = None;
         self.last_poll = None;
         if let Some(text) = self.text.as_mut() {
+            if let Some(mut consumer) = text.consumer.take() {
+                consumer.close();
+            }
             text.policy.close();
             text.inbox.close();
             text.retry_cursor = None;
@@ -454,14 +476,27 @@ impl<T: Transport> Session<T> {
     }
 
     fn activate_text(&mut self) -> io::Result<()> {
-        let result = self.activate_text_inner();
+        self.activate_text_with(None)
+    }
+
+    fn activate_text_with(
+        &mut self,
+        mut consumer: Option<Box<dyn TextConsumer>>,
+    ) -> io::Result<()> {
+        let result = self.activate_text_inner(&mut consumer);
         if result.is_err() {
+            if let Some(mut rejected) = consumer {
+                rejected.close();
+            }
             self.abort();
         }
         result
     }
 
-    fn activate_text_inner(&mut self) -> io::Result<()> {
+    fn activate_text_inner(
+        &mut self,
+        consumer: &mut Option<Box<dyn TextConsumer>>,
+    ) -> io::Result<()> {
         let pending = self
             .pending_text
             .take()
@@ -483,13 +518,24 @@ impl<T: Transport> Session<T> {
         }
         let policy = TextPolicy::new(now, &snapshot, pending.selection, &pending.allowlist, table)
             .map_err(|_| invalid("text candidate not currently authorized"))?;
+        let inbox = match consumer.as_ref() {
+            Some(sink) => {
+                if !sink.is_live(pending.epoch) {
+                    return Err(invalid("text consumer unavailable for current epoch"));
+                }
+                TextInbox::new_direct(ReceivePolicy::default())
+            }
+            None => TextInbox::new(ReceivePolicy::default()),
+        }
+        .map_err(|_| invalid("invalid text receive policy"))?;
+        let send = SendState::new(pending.epoch).map_err(|_| invalid("invalid text send epoch"))?;
         self.text = Some(TextReceiver {
+            consumer: consumer.take(),
             selection: pending.selection,
             policy,
-            inbox: TextInbox::new(ReceivePolicy::default())
-                .map_err(|_| invalid("invalid text receive policy"))?,
+            inbox,
             epoch: pending.epoch,
-            send: SendState::new(pending.epoch).map_err(|_| invalid("invalid text send epoch"))?,
+            send,
             retry_cursor: None,
             retry_first: false,
             closed_results: Vec::new(),
@@ -538,6 +584,9 @@ impl<T: Transport> Session<T> {
             .refresh(now, &snapshot, table, changes)
             .map_err(|_| invalid("text authorization refresh failed"))?;
         for peer in text.policy.take_revoked() {
+            if let Some(consumer) = text.consumer.as_mut() {
+                consumer.revoke_peer(text.epoch, &peer);
+            }
             text.inbox.revoke_peer(&peer);
             text.send.invalidate_peer(&peer);
         }
@@ -573,10 +622,18 @@ impl<T: Transport> Session<T> {
         let Some(peer) = peer else {
             return Ok(());
         };
-        let outcome = text
-            .inbox
-            .receive(now, ingress, Some(&peer), bytes)
-            .map_err(|_| invalid("text inbox admission failed"))?;
+        let outcome = match text.consumer.as_mut() {
+            Some(consumer) => {
+                let epoch = text.epoch;
+                let live = consumer.is_live(epoch);
+                text.inbox
+                    .receive_to(now, ingress, Some(&peer), bytes, live, |item| {
+                        consumer.accept(epoch, item)
+                    })
+            }
+            None => text.inbox.receive(now, ingress, Some(&peer), bytes),
+        }
+        .map_err(|_| invalid("text inbox admission failed"))?;
         if outcome.disposition == ReceiveDisposition::IncomingAck {
             text.send.receive_ack(
                 text.epoch,
@@ -989,6 +1046,14 @@ impl DiscoverySession {
         self.inner.activate_text()
     }
 
+    /// Same one-shot grant checks as activate_text, plus a live consumer
+    /// for the persistent epoch. No fallback to buffered reception. On error
+    /// the candidate consumer is closed and the entire session is revoked.
+    /// On success the owner retains the consumer until stop, abort or drop.
+    pub fn activate_text_direct(&mut self, consumer: Box<dyn TextConsumer>) -> io::Result<()> {
+        self.inner.activate_text_with(Some(consumer))
+    }
+
     /// Current explicit grant count after a successful poll. None for
     /// discovery-only, pending, or terminated sessions. No I/O or grant.
     pub fn text_authorized_count(&self) -> Option<usize> {
@@ -1013,6 +1078,8 @@ impl DiscoverySession {
     /// poll. None for discovery-only, pending, or terminated sessions.
     /// Does not poll, grant, send, acknowledge, or remove dedup records.
     /// The caller owns this volatile batch and must discard it on revocation.
+    /// Direct mode delivers synchronously during poll, so received is empty
+    /// and this method still transfers terminal send statuses.
     /// Terminal send status is not proof of delivery or user reading.
     pub fn take_text_batch(&mut self) -> Option<TextBatch> {
         self.inner.take_text_batch()
@@ -1236,6 +1303,7 @@ mod tests {
         )
         .unwrap();
         session.text = Some(TextReceiver {
+            consumer: None,
             selection: selection(),
             policy,
             inbox: TextInbox::new(ReceivePolicy::default()).unwrap(),
@@ -1326,6 +1394,225 @@ mod tests {
             .unwrap(),
         );
         session
+    }
+
+    #[derive(Default)]
+    struct ConsumerState {
+        live_epoch: Option<u64>,
+        full: bool,
+        calls: usize,
+        queued: Option<ReceivedText>,
+        writing: Option<ReceivedText>,
+        revoked: Vec<(u64, PeerKey)>,
+        closes: usize,
+    }
+
+    #[derive(Clone, Default)]
+    struct TestConsumer(std::sync::Arc<std::sync::Mutex<ConsumerState>>);
+
+    impl TestConsumer {
+        fn state(&self) -> std::sync::MutexGuard<'_, ConsumerState> {
+            self.0.lock().unwrap()
+        }
+    }
+
+    impl TextConsumer for TestConsumer {
+        fn is_live(&self, epoch: u64) -> bool {
+            self.state().live_epoch == Some(epoch)
+        }
+
+        fn accept(&mut self, epoch: u64, item: ReceivedText) -> bool {
+            let mut state = self.state();
+            assert_eq!(state.live_epoch, Some(epoch));
+            state.calls += 1;
+            if state.full || state.queued.is_some() {
+                return false;
+            }
+            state.queued = Some(item);
+            true
+        }
+
+        fn revoke_peer(&mut self, epoch: u64, peer: &PeerKey) {
+            let mut state = self.state();
+            state.revoked.push((epoch, peer.clone()));
+            state.queued = None;
+            state.writing = None;
+        }
+
+        fn close(&mut self) {
+            let mut state = self.state();
+            state.live_epoch = None;
+            state.closes += 1;
+            state.queued = None;
+            state.writing = None;
+        }
+    }
+
+    fn direct_session(fixture: &JournalFixture) -> (Session<Fake>, TestConsumer) {
+        let mut session = pending_session(fixture);
+        let sink = TestConsumer::default();
+        sink.state().live_epoch = Some(1);
+        enqueue(&mut session, packet());
+        session.poll(Duration::ZERO).unwrap();
+        session
+            .activate_text_with(Some(Box::new(sink.clone())))
+            .unwrap();
+        (session, sink)
+    }
+
+    #[test]
+    fn direct_activation_requires_both_current_consumer_and_exact_peer() {
+        for (epoch, observed) in [(None, true), (Some(2), true), (Some(1), false)] {
+            let fixture = JournalFixture::new();
+            let mut session = pending_session(&fixture);
+            let sink = TestConsumer::default();
+            sink.state().live_epoch = epoch;
+            if observed {
+                enqueue(&mut session, packet());
+            }
+            session.poll(Duration::ZERO).unwrap();
+            assert!(
+                session
+                    .activate_text_with(Some(Box::new(sink.clone())))
+                    .is_err()
+            );
+            assert!(session.transport.revoked);
+            assert!(session.text.is_none());
+            assert!(session.activate_text().is_err());
+            assert_eq!(sink.state().closes, 1);
+        }
+    }
+
+    #[test]
+    fn direct_poll_requires_admission_before_ack_and_never_buffers_a_copy() {
+        let fixture = JournalFixture::new();
+        let (mut session, sink) = direct_session(&fixture);
+        sink.state().full = true;
+        enqueue(&mut session, text_packet(3, 77, true));
+        enqueue(&mut session, text_packet(2, 77, true));
+        session.poll(Duration::ZERO).unwrap();
+        assert_eq!(sink.state().calls, 1);
+        assert_eq!(session.transport.preflights, 0);
+        assert!(session.transport.text_sent.is_empty());
+        sink.state().full = false;
+        enqueue(&mut session, text_packet(2, 77, true));
+        session.poll(Duration::from_secs(1)).unwrap();
+        let item = sink.state().queued.take().unwrap();
+        assert_eq!(item.peer, key(2));
+        assert_eq!(item.packet_number, 77);
+        assert_eq!(item.body, "fixture");
+        assert!(session.take_text_batch().unwrap().received.is_empty());
+        assert_eq!(session.transport.text_sent.len(), 1);
+        let ack = TextEnvelope::parse(&session.transport.text_sent[0].2).unwrap();
+        assert_eq!(ack.packet_number, 3);
+        assert_eq!(
+            ack.payload,
+            TextPayload::Ack {
+                original_packet_number: 77
+            }
+        );
+    }
+
+    #[test]
+    fn direct_poll_rechecks_epoch_for_duplicates_and_new_messages() {
+        let fixture = JournalFixture::new();
+        let (mut session, sink) = direct_session(&fixture);
+        enqueue(&mut session, text_packet(2, 77, true));
+        session.poll(Duration::ZERO).unwrap();
+        sink.state().queued = None;
+        sink.state().live_epoch = Some(2);
+        enqueue(&mut session, text_packet(2, 77, true));
+        enqueue(&mut session, text_packet(2, 78, true));
+        session.poll(Duration::from_secs(1)).unwrap();
+        assert_eq!(sink.state().calls, 1);
+        assert_eq!(session.transport.text_sent.len(), 1);
+        sink.state().live_epoch = Some(1);
+        enqueue(&mut session, text_packet(2, 77, true));
+        enqueue(&mut session, text_packet(2, 78, false));
+        session.poll(Duration::from_secs(2)).unwrap();
+        assert_eq!(session.transport.text_sent.len(), 2);
+        assert_eq!(sink.state().calls, 2);
+        assert_eq!(sink.state().queued.take().unwrap().packet_number, 78);
+    }
+
+    #[test]
+    fn direct_inbound_ack_still_completes_send_after_consumer_loss() {
+        let fixture = JournalFixture::new();
+        let (mut session, sink) = direct_session(&fixture);
+        let peer = key(2);
+        let mut request = queue_request(&peer);
+        request.request_ack = true;
+        let id = session.queue_text(Duration::ZERO, request).unwrap();
+        session.poll(Duration::ZERO).unwrap();
+        let original = send_record(&session, id).packet_number();
+        sink.state().live_epoch = None;
+        enqueue(&mut session, ack_packet(2, 80, original));
+        session.poll(Duration::from_millis(10)).unwrap();
+        assert_eq!(sink.state().calls, 0);
+        let batch = session.take_text_batch().unwrap();
+        assert_eq!(batch.completed, vec![(id, SendStatus::AckMatched)]);
+        assert!(batch.received.is_empty());
+        assert!(session.take_text_batch().unwrap().completed.is_empty());
+    }
+
+    #[test]
+    fn direct_revocation_clears_queued_and_writing_on_poll_or_send_refresh() {
+        for via_send in [false, true] {
+            let fixture = JournalFixture::new();
+            let (mut session, sink) = direct_session(&fixture);
+            enqueue(&mut session, text_packet(2, 77, false));
+            session.poll(Duration::ZERO).unwrap();
+            {
+                let mut state = sink.state();
+                state.writing = state.queued.take();
+                assert!(state.writing.is_some());
+            }
+            enqueue(&mut session, text_packet(2, 78, false));
+            session.poll(Duration::from_secs(1)).unwrap();
+            assert!(sink.state().queued.is_some());
+            session.transport.snapshot.clear();
+            let now = Duration::from_secs(2);
+            if via_send {
+                assert_eq!(
+                    session.queue_text(now, queue_request(&key(2))),
+                    Err(TextQueueError::Unauthorized)
+                );
+            } else {
+                session.poll(now).unwrap();
+            }
+            assert_eq!(sink.state().revoked, vec![(1, key(2))]);
+            assert!(sink.state().writing.is_none());
+            assert!(sink.state().queued.is_none());
+            assert_eq!(session.text_authorized_count(), Some(0));
+        }
+    }
+
+    #[test]
+    fn direct_close_invalidates_once_on_stop_drop_and_ack_preflight_failure() {
+        for mode in ["stop", "drop", "fault"] {
+            let fixture = JournalFixture::new();
+            let (mut session, sink) = direct_session(&fixture);
+            session.transport.fail_preflight = mode == "fault";
+            enqueue(&mut session, text_packet(2, 77, true));
+            let result = session.poll(Duration::ZERO);
+            assert_eq!(sink.state().calls, 1);
+            if mode == "fault" {
+                assert!(result.is_err());
+                assert!(session.transport.text_sent.is_empty());
+                assert_eq!(sink.state().closes, 1);
+                session.abort();
+            } else {
+                result.unwrap();
+                assert!(sink.state().queued.is_some());
+                if mode == "stop" {
+                    session.stop(Duration::from_secs(1)).unwrap();
+                    assert_eq!(sink.state().closes, 1);
+                }
+            }
+            drop(session);
+            assert_eq!(sink.state().closes, 1);
+            assert!(sink.state().queued.is_none());
+        }
     }
 
     fn queue_request(peer: &PeerKey) -> TextQueueRequest<'_> {
@@ -2739,6 +3026,7 @@ mod tests {
         )
         .unwrap();
         session.text = Some(TextReceiver {
+            consumer: None,
             selection: selected,
             policy,
             inbox: TextInbox::new(ReceivePolicy::default()).unwrap(),

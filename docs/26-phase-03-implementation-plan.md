@@ -878,3 +878,22 @@ A1a 本批仅 Core typed 状态查询、发送请求及响应；A1b 再处理接
 - 重复消息不重新发布；仅在当前消费者 live 时沿用原 ACK 间隔/次数；无消费者明确拒绝新消息和重复消息，不花费 ACK 决策。已授权 inbound ACK 分类不依赖接收消费者 liveness。dedup 保持原 volatile 首次见到 TTL/容量与 revoke/close 清理；不是永久重放防护，TTL 后旧报文可能重新被受理。实际 native ACK 仍由 Network 做 route/权限/限流校验，尚未接线。
 - 六项新增 Core 单测：消费者拒绝与重试/重复 ACK 预算、无消费者与 inbound ACK 独立、非法身份/冲突/容量及 TTL、固定模式与 close/revoke、最后 Hub 消费者溢出拒绝、慢订阅者溢出而快消费者接受且普通订阅隔离。Hub 测试实际用 publish_text 的 queued>0 判定，不以 liveness 或全局事件 ID 冒充入队。无实际连接/UDP，不承诺已接受帧不会在此后撤销/溢出时失效。未本地执行 Cargo，等待 PR/Main 实际双平台产品和 Desktop CI 验证。
 - P02 固定 #249、实机遗留及 Windows D2c 私网正例保持；B1b1 不改变默认关闭、不提前正式 IPC/GUI/CLI 或实际产品激活，不宣布 P02/P03 完成。
+
+## 51. P03.04B1b1 实际门禁及 B1b2 Network 直接接收（2026-12-26）
+
+[PR #148](https://github.com/valuetodays/lanlink/pull/148) 首轮产品 [#424](https://github.com/valuetodays/lanlink/actions/runs/51942837923) 双平台 rustfmt 拒绝三处测试调用布局。按日志修正后，head `a726aba65b308caa719a304bb0cd504734cdfb84` 的 [产品 #425](https://github.com/valuetodays/lanlink/actions/runs/51943058548) 和 [Desktop #137](https://github.com/valuetodays/lanlink/actions/runs/51943058560) 四项作业全部通过。合并提交 `5f3b4cb6987bde8bf3cfd4a91e52aef2ed3a91dd` 独立 [Main 产品 #426](https://github.com/valuetodays/lanlink/actions/runs/51943512279) 和 [Desktop #138](https://github.com/valuetodays/lanlink/actions/runs/51943512239) 四项作业全部通过。两轮实际日志一致。
+
+| 平台 | Core | B1b1（含于 Core） | IPC client | Daemon 常规 unit | Network 常规 | E3c1 实际进程 | Desktop |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Windows Server 2022 | 180/180 | 6/6 | 35/35 | 45 passed / 3 ignored | 68 passed / 2 ignored | 4/4 | 46/46 |
+| Ubuntu 22.04 | 181/181 | 6/6 | 31/31 | 54 passed / 4 ignored | 62 passed / 2 ignored | 4/4 | 46/46 |
+
+常规测试零失败。Ubuntu D2a/D2b、E3c2a 拒绝和正常路径、E3c2b1 撤销、E3c2b2 强退和恢复均有 PASS 记录。Windows D2c 两条 refusal PASS，私有正例 BLOCKED。B1b1 自动化范围完成。
+
+### B1b2 范围与验证
+
+- 在 `discovery_session.rs` 中增加显式 `activate_text_direct`。候选仍须经过原有 poll、精确 peer、接口范围及持久 epoch 校验，并要求有当前 epoch 的活跃消费者。会话独占消费者，激活失败关闭候选和会话。旧 `activate_text` 仍使用诊断 FIFO，直接模式没有回退。
+- 经授权的报文在同一 poll 内检查当前消费者，调用 Core `receive_to`，新消息须实际受理才可进入 ACK 决策。重复报文不再发布。已有发送的入站 ACK 匹配不依赖接收者。沿用原有计数、限流、原生预检和持久编号。直接模式的 batch 仅转移发送终态。
+- poll 或发送受理刷新发现撤销时，同步通知消费者清理相关排队及在途内容。不能按 peer 取消的实现必须使全部文本流失效。stop、abort、错误和 Drop 只关闭已安装消费者一次。已经发出的字节无法收回。消费者必须同步、有界，不得阻塞等待 IPC。
+- 六项 Network 测试使用现有 Fake 传输、临时持久编号与有界测试消费者，覆盖激活拒绝、拒收重试与无重复 FIFO、重复包与 epoch 变化、消费者失效后的入站 ACK、两条撤销路径和关闭/预检失败。尚未本地执行 Cargo，等待双平台产品和 Desktop PR / Main CI。
+- 仅验证 Network 与消费者的调用契约。真实 Hub、连接和在途写清理、终态发布及请求授权留给 B1b3/B2。没有新增启动选项或实际产品文本激活。P02 固定 #249、各项实机遗留和 Windows D2c 正例不变。
