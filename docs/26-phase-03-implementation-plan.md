@@ -747,3 +747,28 @@ A1a 本批仅 Core typed 状态查询、发送请求及响应；A1b 再处理接
 - `text.send_status` 仅含 session、sequence、status；前两者沿用 A1a 无损非零 decimal u64 字符串、与受理结果按 MessageId 相关联。不包含远端 wire 编号或正文，不能由事件构造发送许可。保留现有九种 SendStatus 语义及固定 snake_case 值，无 delivered/read；ACK matched 仅为未经认证的匹配声明。定义可编码的现有状态，不承诺逐一推送每个中间状态；现 owner 仅能有界消费终态，后续 B1 按实际状态来源接入。
 - 六项 Core 合成测试覆盖二类事件、全部状态及固定值、remote u32 边界、u64 无损、完整 peer、实际 datagram 长度边界、错误订阅/epoch、严格对象重复/未知字段、版本/帧及普通 fixture/peer codec 隔离。数据不进入既有订阅 Hub；不提前添加 text subscribe、历史重放、dispatch、owner、网络或 GUI/CLI。未在本地运行 cargo 或实际网络，待 PR 和 Main 双平台产品及 Desktop CI 实证。
 - 下一步 A2 明确文本专用订阅与有界消费边界；B/C/D 仍遵守 §42。P02 固定 #249 与全部实机遗留不变，默认正式文本关闭、Windows D2c 私有正例及物理 LAN 仍待验收。
+
+## 45. P03.04A1b 实际门禁及 P03.04A2a 显式文本订阅契约（2026-12-26）
+
+[PR #142](https://github.com/valuetodays/lanlink/pull/142) 首轮产品 #407 Ubuntu rustfmt import 顺序和两处元组换行拒绝，按实际日志修正，不调整门禁。最终 head `7c00e81027f6b317a29a8449feb9101304cc6102`，[PR 产品 #408](https://github.com/valuetodays/lanlink/actions/runs/51924351975) / [Desktop #120](https://github.com/valuetodays/lanlink/actions/runs/51924351935) 四 jobs success。实际 main `1c744778413580e90cbca9f1e173c052d174db32` 独立 [Main 产品 #409](https://github.com/valuetodays/lanlink/actions/runs/51925179899) / [Desktop #121](https://github.com/valuetodays/lanlink/actions/runs/51925179963) 四 jobs success。两轮实际日志：
+
+| 平台 | Core | A1b（含于 Core） | Daemon 常规 unit | Network 常规 | E3c1 实际进程 integration | Desktop |
+| --- | --- | --- | --- | --- | --- | --- |
+| Windows Server 2022 | 161/161 | 6/6 | 45 passed / 3 ignored | 61 passed / 2 ignored | 4/4 | 46/46 |
+| Ubuntu 22.04 | 162/162 | 6/6 | 54 passed / 4 ignored | 55 passed / 2 ignored | 4/4 | 46/46 |
+
+常规零失败，Core/Desktop 零忽略。Ubuntu D2a/D2b exact PASS，E3c2a refusal/normal、E3c2b1 revoke、E3c2b2 crash/recover 实际 marker PASS；Windows D2c 两 refusal PASS、私有正例 BLOCKED。A1a/A1b 累计 15 项 Core 单测通过，A1 的自动化研发范围完成，非正式产品文本或真实 LAN 验收。
+
+### A2 分批原则
+
+- A2a（本批）：Core 明确 `text_subscribe` typed request、epoch-bound ACK 与后续事件解码绑定。
+- A2b（待实施）：在既有 Hub 中显式区分 ordinary 与 text，复用总计 31 subscriptions、每队列 64 events/1 MiB 限额，不能另外开无限或独立倍增容量。文本订阅须由已授权 owner 对非零当前 active epoch 显式批准；旧订阅 API 不接收正文、不隐式升级。明确 no-consumer、overflow、取消/撤销和 in-flight 连接关闭的边界，不承诺历史重放或无损聊天。
+- A2c（待实施）：复用 IPC client 连接及 frame deadline，接入 typed 请求/ACK、专用事件消费、错误/EOF/超时/顺序约束；没有真实 dispatch 前，以受控合成端点检验，不提前接入实际网络、UI 或 CLI。实际 owner/Daemon 正式消费及派发留给 B。
+
+### A2a 实施范围
+
+- `text_subscribe` request 只有必需 session（非零 canonical decimal u64 字符串），纳入现有 `TextCommand`；仍用严格 v1 envelope，未注册旧的空 params `subscribe` 为 text。请求 codec 成功仅是结构合法，不产生订阅、权限或网络行为。
+- 成功 ACK result 必须有 subscription_id 与 session；由 `TextSubscription` 保存经过校验的 ID、非零 epoch，响应解码对应精确 request_id 和请求 epoch。失败沿用现有明确错误码，不包含成功 result。普通订阅成功回执缺 session，不能供文本 decoder 接受，反向也拒绝；同一标准失败码不用于隐式升级。
+- `TextSubscription::decode_event` 以自身 ID/epoch 解码 A1b text event，拒绝不匹配、旧的 fixture/peer 类型，不接受自动换 epoch、不管理顺序或跨连接状态。本批不改现有 Hub、Daemon/客户端连接、默认行为；后续 A2b/A2c 才验证有界队列、关联顺序、连接失效及权限。
+- 新增六项测试覆盖显式 request 与无损 u64 上界、非法 params/版本、ACK 关联及普通订阅隔离、明确失败、严格 ACK/构造器边界、事件与订阅绑定隔离。未运行本地 Cargo 或网络，待实际 PR/Main 双平台产品和 Desktop CI 取证。
+- P02 固定 #249、P02.07B3/普通账户/真实断链/飞秋和 Windows D2c 正例遗留均不变。正式文本默认关闭，不宣布 P02/P03 完成。
