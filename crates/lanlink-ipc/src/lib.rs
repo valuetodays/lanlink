@@ -15,6 +15,8 @@ pub mod subscription;
 ))]
 pub mod test_fixture;
 #[cfg(any(target_os = "linux", target_os = "windows"))]
+pub mod text;
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 pub mod users;
 #[cfg(target_os = "windows")]
 pub mod windows;

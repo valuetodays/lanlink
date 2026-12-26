@@ -792,3 +792,21 @@ A1a 本批仅 Core typed 状态查询、发送请求及响应；A1b 再处理接
 - `pop_text` 每次重新核对 owner 当前 active epoch 和所属 token，失效后拒绝读取已排队正文。普通/文本取消独立；owner 可撤销全部 text queues（清正文、释放容量、保留 ordinary 和全局 ID），全局失效仍清全部。owner 未来必须关闭对应真实连接和撤销在途帧；Hub 不能撤回已交付的数据。epoch 关闭后终态不保证通知，用户界面不得推断成失败或成功。live 检查不是预留帧容量，B1 必须将接收 admission、授权、队列容量与真实消费者绑定，在 ACK 前校验，不承认已知无法交付的消息。
 - 七项 Core 合成单测覆盖显式 active/拒绝无消费者、共享容量、普通/文本 FIFO 全局 ID 与无历史、非法输入原子性、慢读隔离和终态、精确 framing 字节及最后消费者溢出可见、撤销清理和新 epoch 必须重新订阅。旧 Hub 回归不删不降级；无新运行时入口或真实 IPC/网络行为。未在本地运行 Cargo 或网络，待 PR/Main 双平台产品及 Desktop CI 实证。
 - 下一步 A2c IPC client 有界消费（合成端点）；B/C/D 仍遵守 §42/45。P02 固定 #249 与实机遗留、Windows D2c 正例、正式真实文本仍未验收，默认关闭。
+
+## 47. P03.04A2b 实际门禁及 P03.04A2c1 单次 typed IPC client（2026-12-26）
+
+[PR #144](https://github.com/valuetodays/lanlink/pull/144) 最终 head `20111a2a547a5c96766fd1e045b9e7a72791cf67`，[PR 产品 #414](https://github.com/valuetodays/lanlink/actions/runs/51927604045) / [Desktop #126](https://github.com/valuetodays/lanlink/actions/runs/51927604088) 四 jobs success，实际 main `0858e11b725a4cb3d7ce2d0f66bc3c160c0d0f82` 独立 [Main 产品 #415](https://github.com/valuetodays/lanlink/actions/runs/51930078396) / [Desktop #127](https://github.com/valuetodays/lanlink/actions/runs/51930078353) 四 jobs success。两轮实际日志：
+
+| 平台 | Core | A2b（含于 Core） | Daemon 常规 unit | Network 常规 | E3c1 实际进程 integration | Desktop |
+| --- | --- | --- | --- | --- | --- | --- |
+| Windows Server 2022 | 174/174 | 7/7 | 45 passed / 3 ignored | 61 passed / 2 ignored | 4/4 | 46/46 |
+| Ubuntu 22.04 | 175/175 | 7/7 | 54 passed / 4 ignored | 55 passed / 2 ignored | 4/4 | 46/46 |
+
+常规零失败，Core/Desktop 零忽略。Ubuntu D2a/D2b exact PASS、E3c2a refusal/normal、E3c2b1 revoke、E3c2b2 crash/recover 实际 marker PASS；Windows D2c 两 refusal PASS、私有正例 BLOCKED。A2b 自动化研发门禁完成。
+
+### A2c 分批
+
+- A2c1（本批）：仅在 lanlink-ipc 增加 Windows/Linux typed 状态查询及发送受理单次客户端；复用现有认证原生连接、frame deadline、错误码和 Core codec。单次连接只写一个请求并读取一个对应结果；连接 3s、帧交换 5s 且总计不超过 8s，进度不延长期限。不隐式起 daemon、启用文本、发现 peer、迁移 session 或重试；请求本地合法性先于连接。成功发送结果只是本机受理的 MessageId，不是网络提交或送达。超时、EOF、帧错误等发生在发送过程中时结果可能未知，上层不得推断为未受理或自动重发。严格 request_id、session 与响应类型关联。
+- 六项新增合成单测覆盖非法请求本地拒绝、逐字节 fragmented 全部状态、发送与完整目标的编解码及 u64 上界、错误 ID/epoch 与拒绝、EOF/非法 frame、部分写超时及已到期 deadline；断言只写一次请求。合成 transport 不代表实际 native endpoint 文本正例，暂不更改 daemon dispatch。未本地运行 Cargo 或网络，实际结果以 PR/Main 为准。
+- A2c2（待实施）：文本专用连接 ACK、epoch/subscription 绑定、单调 canonical event ID（允许共享 Hub 导致间隔）、错误/EOF/超时/撤销后终止并释放连接、无重放/自动重连，受控合成端点验证。普通订阅不改变；无实际网络授权，无 GUI/CLI 接线。B/C/D 按 §42/45 推进。
+- P02 固定 #249 与全部实机遗留不变、Windows D2c 正例及正式真实文本仍未验收。默认关闭，不宣布 P02/P03 完成。
