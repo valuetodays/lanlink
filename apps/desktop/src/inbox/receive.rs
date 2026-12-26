@@ -27,6 +27,19 @@ pub(super) fn post(tx: &SyncSender<Update>, item: Update) -> Result<(), ReceiveE
     })
 }
 
+pub(super) fn forward(tx: &SyncSender<Update>, data: TextEventData) -> Result<(), ReceiveError> {
+    // A status from another client cannot create a local message or
+    // a claim of delivery. Local sending is not enabled in this increment.
+    if let TextEventData::Received(message) = data {
+        let item = Incoming {
+            message,
+            received: SystemTime::now(),
+        };
+        post(tx, Update::Message(item))?;
+    }
+    Ok(())
+}
+
 pub(super) fn listen(
     observed: TextAvailability,
     stop: &AtomicBool,
@@ -43,14 +56,6 @@ pub(super) fn listen(
     post(tx, Update::Accepted(stream.session()))?;
     loop {
         let event = stream.receive_next(None, stop)?;
-        // No local sends in this increment. A status from another client
-        // cannot create a message or a claim of delivery here.
-        if let TextEventData::Received(message) = event.data {
-            let item = Incoming {
-                message,
-                received: SystemTime::now(),
-            };
-            post(tx, Update::Message(item))?;
-        }
+        forward(tx, event.data)?;
     }
 }
