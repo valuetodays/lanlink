@@ -56,6 +56,10 @@ impl TextStatus {
         }
     }
 
+    pub fn observed(&self) -> Option<TextAvailability> {
+        self.reading.and_then(Result::ok)
+    }
+
     pub fn disabled(&self) -> bool {
         self.reading == Some(Ok(TextAvailability::Disabled))
     }
