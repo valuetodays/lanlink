@@ -1596,13 +1596,10 @@ mod tests {
         let completed = submitted(&mut session, 2, 0, false);
         let batch = session.take_text_batch().unwrap();
         assert!(batch.received.is_empty());
-        assert_eq!(
-            batch.completed,
-            vec![(completed, SendStatus::SentWithoutAck)]
-        );
-        assert!(
-            session.text.as_ref().unwrap().send.record(waiting).is_some()
-        );
+        let expected = vec![(completed, SendStatus::SentWithoutAck)];
+        assert_eq!(batch.completed, expected);
+        let send = &session.text.as_ref().unwrap().send;
+        assert!(send.record(waiting).is_some());
 
         enqueue(&mut session, text_packet(2, 77, false));
         enqueue(&mut session, text_packet(2, 77, false));
