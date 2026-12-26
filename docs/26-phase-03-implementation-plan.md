@@ -1062,3 +1062,21 @@ A1a 本批仅 Core typed 状态查询、发送请求及响应；A1b 再处理接
 - 当前订阅在内存中合计保留最近 64 条入站消息，滚动淘汰有提示。设备行显示缓存条数，不声称未读。会话窗口按接口、IPv4 端点、发送者名称和主机的完整 PeerKey 匹配，显示本机接收 UTC 时间和可选择正文。关闭单个窗口不影响全局接收，Stop and clear 结束订阅并清空收件。无正文日志、历史落盘、自动重放或自动重发。发送状态事件暂不生成界面消息。
 - 新增七项 Desktop 自动化测试，覆盖候选号选择、被动绘制与合成消息精确分流、错误 epoch 和发送状态隔离、缓存上限、停止与迟到事件、邮箱溢出和断线。计划以双平台产品与 Desktop 的 PR、独立 Main CI 验证，未本地运行 Cargo。合成输入的 headless 测试不替代已激活 Desktop 的原生 IPC 端到端验证，后者单独安排。
 - 后续 C1 继续验证隔离接收、实现发送与终态关联、IME 和快捷键。CLI 与正式前台入口仍按 §42.2 分批。普通产品文本保持关闭。Windows D2c 私网正例、固定 P02 #249 和实机遗留不变。
+
+## 61. P03.04C1b 实际门禁与 C1b2 Desktop 隔离接收验证（2026-12-26）
+
+[PR #158](https://github.com/valuetodays/lanlink/pull/158) 首轮 [Desktop #166](https://github.com/valuetodays/lanlink/actions/runs/51966919589) 在 rustfmt 检查发现两处排版差异。修正后最终头 `c5c05df07bbaa4346ae1e66e733580aa5ad89bcb` 的 [PR 产品 #455](https://github.com/valuetodays/lanlink/actions/runs/51967012241)、[Desktop #167](https://github.com/valuetodays/lanlink/actions/runs/51967012300) 均通过。合并提交 `244cf84fdd613ba8d5af5cb4c5b4e04f46e86d0c` 的独立 [Main 产品 #456](https://github.com/valuetodays/lanlink/actions/runs/51967573829)、[Desktop #168](https://github.com/valuetodays/lanlink/actions/runs/51967573818) 均通过。两轮各四项作业成功，实际日志一致。
+
+| 平台 | Core | IPC client | Daemon 常规 unit | Network 常规 | E3c1 进程 | Desktop | C1b 新增（含于 Desktop） |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Windows Server 2022 | 186/186 | 36/36 | 68 passed / 3 ignored | 76 passed / 2 ignored | 4/4 | 59/59 | 7/7 |
+| Ubuntu 22.04 | 187/187 | 32/32 | 77 passed / 4 ignored | 70 passed / 2 ignored | 4/4 | 59/59 | 7/7 |
+
+双平台 Daemon 状态、设备、watch 与 live 探针通过。Ubuntu 实际窗口、隔离 B2c2 正常与撤销、B2c3 强退与恢复通过。Windows D2c 拒绝门禁通过，私有网络正例仍 BLOCKED。
+
+### C1b2 验证范围
+
+- 在专用 CI 账户完成 Desktop 和 workspace 的 locked Release 构建后运行 `python tools/desktop/verify_status.py`。Linux 通过 Cargo JSON 精确定位本轮两套测试程序，先验证无控制器直接运行时在 IPC 前拒绝，再由 `tools/p02-04/verify-linux-isolation.py` 在私有用户、网络、挂载命名空间运行一项显式 ignored 专项。常规测试与专项分别计数。
+- 沿用两组 veth、无默认路由与全新私有 tmpfs。Daemon 测试进程只在该环境内使用 v1 套接字和单独的临时编号目录。Desktop 测试进程经原生客户端访问，观察 Pending 时被动绘制不激活，向实际 egui 按钮注入按下与释放，确认订阅和 Active(1) 后才放行对端发包。
+- 核对入站 201、线 ACK 3、完整 PeerKey 对应会话绘制及同端点错误主机名不可见。正文绘制后触发对端 EXIT，核对断流、缓存与会话清空、Closed、IPC stop、端口释放和编号恢复至 4097。排除链路保持静默。仅用合成正文，不输出正文。
+- 该项使用无窗口 egui 绘制和真实 IPC、UDP。独立的 Release 窗口冒烟仍保留。计划经双平台 PR 和 Main 产品、Desktop CI 验证，未在本地运行 Cargo。此项不覆盖 Windows 私网或跨机实测，不开放正式文本入口，不实施发送、CLI 或历史持久化。P02 #249 固定候选和实机遗留不变。
