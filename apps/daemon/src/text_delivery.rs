@@ -75,7 +75,10 @@ impl State {
             return Err(io::Error::other("invalid direct text batch"));
         }
         for (id, status) in batch.completed {
-            if !self.publish(TextEventData::SendStatus(TextSendStatusEvent { id, status })) {
+            if !self.publish(TextEventData::SendStatus(TextSendStatusEvent {
+                id,
+                status,
+            })) {
                 return Err(io::Error::other("text terminal publication failed"));
             }
         }
@@ -284,9 +287,9 @@ impl TextOwner {
 
 fn queue_error(error: TextQueueError) -> ErrorCode {
     match error {
-        TextQueueError::Inactive | TextQueueError::SessionMismatch | TextQueueError::Unauthorized => {
-            ErrorCode::AccessDenied
-        }
+        TextQueueError::Inactive
+        | TextQueueError::SessionMismatch
+        | TextQueueError::Unauthorized => ErrorCode::AccessDenied,
         TextQueueError::Capacity => ErrorCode::ResourceLimit,
         TextQueueError::InvalidDraft => ErrorCode::InvalidFrame,
         TextQueueError::SessionFault => ErrorCode::Internal,
@@ -514,7 +517,9 @@ mod tests {
         }
         let mut oversized = batch(1);
         let entry = oversized.completed[0];
-        oversized.completed.resize(MAX_TEXT_CONSUME_BATCH + 1, entry);
+        oversized
+            .completed
+            .resize(MAX_TEXT_CONSUME_BATCH + 1, entry);
         assert!(state.complete(oversized).is_err());
         state.write(id, |_| panic!("unexpected frame")).unwrap();
     }
