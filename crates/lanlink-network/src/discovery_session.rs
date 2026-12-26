@@ -718,7 +718,9 @@ impl<T: Transport> Session<T> {
         if !text.policy.has_grant(request.peer) {
             return Err(TextQueueError::Unauthorized);
         }
-        text.send.check_capacity(request.peer).map_err(queue_error)?;
+        text.send
+            .check_capacity(request.peer)
+            .map_err(queue_error)?;
         let sender_name =
             std::str::from_utf8(&self.identity.name).map_err(|_| TextQueueError::SessionFault)?;
         let sender_host =
