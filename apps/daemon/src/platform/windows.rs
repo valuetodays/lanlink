@@ -3,6 +3,7 @@ use crate::discovery::{DiscoveryOwner, Source};
 #[cfg(test)]
 use crate::session::PeerFixture;
 use crate::session::{Progress, Session, Transport, UsersOwner};
+use crate::text_delivery::connection::Endpoint;
 use lanlink_core::peer_table::PeerTable;
 use lanlink_core::subscriptions::Hub;
 use lanlink_ipc::windows::PipeServer;
@@ -60,7 +61,7 @@ pub struct Instance {
     // Every handle remains owned until shutdown, including the first instance.
     // A connected slot owns its pending operations and session.
     slots: Vec<Option<Slot>>,
-    hub: Hub,
+    pub(super) hub: Hub,
     users: UsersOwner,
     #[cfg(test)]
     peer_fixture: PeerFixture,
@@ -99,7 +100,7 @@ impl Instance {
 
     #[cfg(test)]
     pub fn poll(&mut self) -> io::Result<()> {
-        self.poll_sessions(None)
+        self.poll_sessions(None, None)
     }
 
     pub fn poll_discovery(
@@ -110,12 +111,25 @@ impl Instance {
             return Ok(false);
         }
         let revoked = discovery.poll(&mut self.hub);
-        self.poll_sessions(discovery.peers())?;
+        self.poll_sessions(discovery.peers(), None)?;
         Ok(revoked)
     }
 
-    fn poll_sessions(&mut self, peers: Option<&PeerTable>) -> io::Result<()> {
-        if let Some(next) = self.fixture_tick
+    pub(super) fn probe_text(&mut self) {
+        for slot in self.slots.iter_mut().flatten() {
+            if let Slot::Connected(session) = slot {
+                session.probe_text();
+            }
+        }
+    }
+
+    pub(super) fn poll_sessions(
+        &mut self,
+        peers: Option<&PeerTable>,
+        bound: Option<Endpoint<'_>>,
+    ) -> io::Result<()> {
+        if bound.is_none()
+            && let Some(next) = self.fixture_tick
             && Instant::now() >= next
         {
             self.hub
@@ -125,6 +139,7 @@ impl Instance {
         }
         #[cfg(test)]
         let peers = peers.or_else(|| self.peer_fixture.peers());
+        let mut endpoint = bound.unwrap_or(Endpoint::Ordinary(&mut self.hub, peers));
         for slot in &mut self.slots {
             if STOP.load(Ordering::Relaxed) {
                 break;
@@ -141,14 +156,14 @@ impl Instance {
                     }
                 }
                 Slot::Connected(mut session) => {
-                    match session.poll(&mut self.hub, &mut self.users, peers) {
+                    match session.poll_using(&mut endpoint, &mut self.users) {
                         Ok(Progress::Pending) => Slot::Connected(session),
                         Ok(Progress::Stop) => {
                             STOP.store(true, Ordering::Relaxed);
                             Slot::Connected(session)
                         }
                         Ok(Progress::Close) | Err(_) => {
-                            let mut pipe = session.unsubscribe(&mut self.hub);
+                            let mut pipe = endpoint.release(session)?;
                             pipe.reset()?;
                             Slot::Accept(pipe)
                         }
