@@ -2,94 +2,16 @@
 //! Parsing is not native scope verification, authorization, or a grant.
 //! Do not expose this entry until E3 state consumption is ready.
 use crate::discovery::{DiscoveryOwner, Source};
-use crate::discovery_config::{alias, selection};
 use crate::packet_state::{CandidateOwner, recover_candidate};
-use lanlink_core::discovery_policy::{InterfaceSelection, Subnet};
+use crate::text_config::{TextCandidateConfig, bind_source};
 use lanlink_core::peer_table::{PeerChange, PeerKey, PeerTable};
 use lanlink_core::text_policy::MAX_AUTHORIZED_PEERS;
 use lanlink_core::text_send::{MAX_SEND_RECORDS, MessageId, SendStatus};
 use lanlink_network::discovery_session::{DiscoverySession, MAX_TEXT_CONSUME_BATCH, TextBatch};
-use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::io;
 use std::net::SocketAddrV4;
 use std::time::Duration;
-
-struct TextCandidateConfig {
-    selection: InterfaceSelection,
-    name: String,
-    host: String,
-    allowlist: Vec<PeerKey>,
-}
-
-impl TextCandidateConfig {
-    // Both confirmations describe obligations on the operator, not facts
-    // inferred from the IP range or the mere existence of a journal.
-    fn parse(args: &[OsString]) -> Option<Self> {
-        let [
-            mode,
-            command,
-            index,
-            cidr,
-            name,
-            host,
-            ack,
-            isolated,
-            dedicated,
-        ] = args.get(..9)?
-        else {
-            return None;
-        };
-        if mode != "--foreground"
-            || command != "--text-candidate"
-            || ack != "--ack-plaintext"
-            || isolated != "--confirm-isolated-network"
-            || dedicated != "--confirm-no-legacy-identity"
-        {
-            return None;
-        }
-        let selection = selection(index, cidr)?;
-        let name = alias(name)?;
-        let host = alias(host)?;
-        let subnet = Subnet::new(selection.address, selection.prefix).ok()?;
-        let (peers, remainder) = args.get(9..)?.as_chunks::<4>();
-        if peers.is_empty() || !remainder.is_empty() || peers.len() > MAX_AUTHORIZED_PEERS {
-            return None;
-        }
-        let mut unique = BTreeSet::new();
-        let mut allowlist = Vec::new();
-        for [flag, endpoint, sender, remote_host] in peers {
-            if flag != "--peer" {
-                return None;
-            }
-            let text = endpoint.to_str()?;
-            let endpoint = text.parse::<SocketAddrV4>().ok()?;
-            if endpoint.to_string() != text
-                || endpoint.port() == 0
-                || endpoint.ip() == &selection.address
-                || !subnet.contains_host(*endpoint.ip())
-            {
-                return None;
-            }
-            let key = PeerKey {
-                interface_scope: selection.index,
-                endpoint,
-                sender_name: alias(sender)?.into_bytes(),
-                sender_host: alias(remote_host)?.into_bytes(),
-            };
-            if !unique.insert(key.clone()) {
-                return None;
-            }
-            allowlist.push(key);
-        }
-        Some(Self {
-            selection,
-            name,
-            host,
-            allowlist,
-        })
-    }
-}
 
 // The native test-build path requires an explicit diagnostic consumer before
 // activation. No public dispatch until E3's cleanup and process gates pass.
@@ -112,19 +34,6 @@ fn bind_candidate(
     let mut candidate = CandidateSource::new(source, Some(consumer));
     candidate.on_active = on_active;
     Ok(DiscoveryOwner::new(Some(candidate)))
-}
-
-fn bind_source(
-    config: TextCandidateConfig,
-    numbers: lanlink_core::packet_journal::PersistentPacketNumbers,
-) -> io::Result<DiscoverySession> {
-    DiscoverySession::bind_persistent_text(
-        config.selection,
-        config.name.as_bytes(),
-        config.host.as_bytes(),
-        numbers,
-        &config.allowlist,
-    )
 }
 
 #[cfg(target_os = "linux")]
