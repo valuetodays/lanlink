@@ -523,3 +523,22 @@ Core/Desktop 零失败、零忽略；Ubuntu D2a/D2b exact PASS，Windows D2c 两
 - Core SendState::take_terminal(limit) 按稳定 MessageId 顺序取走最多 limit 个终态；不移动、删除 pending record，不返回正文/datagram，不重置本地序号与 wire packet watermark。limit=0 不改变任何状态；已匹配 ACK 只表示未认证的匹配 claim，不是送达或已读。
 - Network DiscoverySession::take_text_batch() 只在尚存活且已激活的 session 内从原 TextInbox FIFO 与 SendState 各消费最多 32 项；无第二套队列、无 wire 行为、无隐式授权，不删除去重历史。None 表示 disabled/pending/terminated，Some 空批表示有效会话暂时无状态。调用者在成功 poll 后同步消费 volatile batch，不得跨撤销保留正文。关闭时的终态缓存与异常清理仍由 E3b 处理。
 - 新增 Core 1 项与 Network 3 项常规测试（含合成 transport 和隔离 journal fixture，不执行实际 native text bind）。预计 Core Win146/Ubuntu147，Network Win56/Ubuntu50（各 2 ignored）；Daemon/Desktop 不变。未本地运行 cargo，实际以 PR/Main CI 日志为准；不启用新的 public Startup 参数、IPC、GUI、CLI。
+
+## 34. P03.03E3a1 实证及 E3a2 Daemon 有界状态消费（2026-12-26）
+
+[PR #131](https://github.com/valuetodays/lanlink/pull/131) head `5f49a287438ccfa22bbd6f8891def2bfde5cb916` [PR 产品 #383](https://github.com/valuetodays/lanlink/actions/runs/51894159503) / [Desktop #97](https://github.com/valuetodays/lanlink/actions/runs/51894159478) 四 jobs success。实际 main `aab83446e4ec6bb87d5eeb665c39290dbd7d1b74` 独立 [Main 产品 #384](https://github.com/valuetodays/lanlink/actions/runs/51896534796) / [Desktop #98](https://github.com/valuetodays/lanlink/actions/runs/51896534725) 四 jobs success。实际日志：
+
+| 平台 | Core | Daemon 常规 | Network 常规 | E3a1 新增 | Desktop |
+| --- | --- | --- | --- | --- | --- |
+| Windows Server 2022 | 146/146 | 37 passed / 0 failed / 3 ignored | 56 passed / 0 failed / 2 ignored | 4/4 | 46/46 |
+| Ubuntu 22.04 | 147/147 | 46 passed / 0 failed / 3 ignored | 50 passed / 0 failed / 2 ignored | 4/4 | 46/46 |
+
+Core/Desktop 零失败、零忽略；Ubuntu D2a/D2b exact PASS，Windows D2c 两 refusal PASS，私有拓扑正例 BLOCKED。E3a1 独立门禁完成；P02 固定 #249 与实机遗留不变。
+
+### E3a2 实施（本批）
+
+- Daemon test-build 内部 CandidateSource 不再以单一 bool 表示消费已准备，改为显式持有 Option<DiagnosticConsumer>；native 构造要求消费对象作为参数，继续使用原 canonical Instance、journal 和已验证 scope/allowlist。真实 native bind 仅签名类型检查，本批不执行、不公开 Startup 开关。
+- 成功 poll 且 peer table 存在才进入 readiness 门禁；等待期无消费者或未 ready 时不激活、不消费。仅首次 ready 且有消费对象时 activate；随后同一 owner 每成功 poll 同步调用一次 E3a1 take_text_batch（激活当轮也可取空批），不新增线程/队列/网络行为。
+- 本批采用明确有损的内部诊断消费者：批次正文、精确身份、报文号、MessageId 随消费结束丢弃，只有固定大小的 received/completed/ack_matched 三个累计计数；无日志/持久聊天历史，也不是用户已读、送达证明或正式产品消费接口。ACK 匹配仅为未认证的 claim。每类最多 32 项、completed 只接受终态；全部计数 checked_add 后才统一更新；缺失 active batch、超限、非法状态或溢出一律 terminal abort，不重试、不降级、不跨撤销保留。正常 stop/abort 丢弃诊断消费对象。
+- 既有测试保留/调整并新增 Daemon 4 项：真实 Core TextInbox 合成消息的单批消费及激活顺序；active batch missing 终止；两类超限/非终态/计数溢出拒绝无部分提交；active poll 失败后不再消费。预计 Daemon Win41/Ubuntu50 passed，各 3 ignored；Core/Network/Desktop 不变。未本地运行 cargo，以 PR/Main CI 为准。
+- 后续 E3b 单独实现异常与撤销清理、未消费终态处理；E3c 授权隔离实际 binary 门禁。P03.04 正式文本 IPC、GUI、CLI 及用户消息交付不提前。P02 未完成、Windows private 正例未验收。
