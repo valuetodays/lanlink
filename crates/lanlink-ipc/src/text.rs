@@ -28,14 +28,15 @@ fn exchange<T>(
     }
 }
 
-fn request<T>(
+pub(crate) fn request_with<T>(
+    connect: impl FnOnce(Instant) -> Result<native::Connection, ErrorCode>,
     request_id: &str,
     command: TextCommand,
     decode: impl FnOnce(&[u8]) -> Result<TextOutcome<T>, ProtocolError>,
 ) -> Result<T, ErrorCode> {
     let payload = encode_text_request(request_id, &command).map_err(protocol_error)?;
     let outer = Instant::now() + ipc::CONNECT_BUDGET + ipc::FRAME_BUDGET;
-    let mut connection = native::subscription_connect(outer - ipc::FRAME_BUDGET)?;
+    let mut connection = connect(outer - ipc::FRAME_BUDGET)?;
     let deadline = (Instant::now() + ipc::FRAME_BUDGET).min(outer);
     let stop = AtomicBool::new(false);
     exchange(
@@ -50,18 +51,24 @@ fn request<T>(
 
 /// Query the canonical current-user daemon without enabling text.
 pub fn status(request_id: &str) -> Result<TextAvailability, ErrorCode> {
-    request(request_id, TextCommand::Status, |payload| {
-        decode_status_response(payload, request_id)
-    })
+    request_with(
+        native::subscription_connect,
+        request_id,
+        TextCommand::Status,
+        |payload| decode_status_response(payload, request_id),
+    )
 }
 
 /// Success is local acceptance only, not submission or delivery.
 /// An error after writing may leave the outcome unknown; never retry implicitly.
 pub fn send(request_id: &str, send: TextSendRequest) -> Result<MessageId, ErrorCode> {
     let session = send.session;
-    request(request_id, TextCommand::Send(send), |payload| {
-        decode_send_response(payload, request_id, session)
-    })
+    request_with(
+        native::subscription_connect,
+        request_id,
+        TextCommand::Send(send),
+        |payload| decode_send_response(payload, request_id, session),
+    )
 }
 
 #[cfg(test)]
