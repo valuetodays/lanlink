@@ -485,7 +485,11 @@ mod tests {
                 private_ipc::client(chosen.index, scenario == "ipc-revoke-client");
                 return;
             }
-            "ipc" | "ipc-revoke" => true,
+            "ipc-check" | "ipc-finish" => {
+                private_ipc::after_client_loss(chosen.index, scenario == "ipc-finish");
+                return;
+            }
+            "ipc" | "ipc-revoke" | "ipc-kill" => true,
             "normal" | "revoke" | "crash" | "recover" => false,
             _ => panic!("unknown private scenario"),
         };
@@ -538,12 +542,7 @@ mod tests {
         assert!(!crate::STOP.load(Ordering::Relaxed));
         crate::platform::prepare(false).unwrap();
         let result = if ipc {
-            private_ipc::serve(
-                instance,
-                &fixture.directory,
-                &args,
-                scenario == "ipc-revoke",
-            )
+            private_ipc::serve(instance, &fixture.directory, &args, scenario != "ipc")
         } else {
             crate::text_candidate::run_private_fixture(
                 instance,
