@@ -20,8 +20,17 @@ impl TextCandidateConfig {
     // Both confirmations describe obligations on the operator, not facts
     // inferred from the IP range or the mere existence of a journal.
     fn parse(args: &[OsString]) -> Option<Self> {
-        let [mode, command, index, cidr, name, host, ack, isolated, dedicated] =
-            args.get(..9)?
+        let [
+            mode,
+            command,
+            index,
+            cidr,
+            name,
+            host,
+            ack,
+            isolated,
+            dedicated,
+        ] = args.get(..9)?
         else {
             return None;
         };
