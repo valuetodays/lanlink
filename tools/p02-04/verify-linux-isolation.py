@@ -229,6 +229,13 @@ def peer(network, name, host_ns):
                         and data == f"1:{number}:fixture:host:33:201\0".encode(),
                         "E3c2a unexpected candidate ACK")
                 print("CANDIDATE-ACK-PASS", flush=True)
+            elif command == "desktop-outbound":
+                data, source = receive_peer(sock, network, name, 3)
+                expected = "1:4:fixture:host:8388896:桌面测试\0".encode("utf-8")
+                require(source == (network + ".1", PORT) and data == expected,
+                        "C1c Desktop SENDMSG source, flags, number or UTF-8 mismatch")
+                sock.sendto(b"1:202:allowed:host:33:4\0", (network + ".1", PORT))
+                print("DESKTOP-WIRE-PASS", flush=True)
             elif command == "ipc-outbound":
                 data, source = receive_peer(sock, network, name, 3)
                 require(source == (network + ".1", PORT)
@@ -686,6 +693,10 @@ def verify_bound_ipc(binary, env, processes, allowed, denied, scenario, desktop=
     elif scenario in ("ipc-revoke", "desktop"):
         if scenario == "desktop":
             prefix += candidate_active_prefix(client, marker=b"C1B2_RENDERED\n")
+            require(command_line(allowed, "desktop-outbound", timeout=5) == "DESKTOP-WIRE-PASS",
+                    "C1c Desktop outbound exchange failed")
+            prefix += candidate_active_prefix(client, marker=b"C1C_ACK_MATCHED\n")
+            print("[PASS] C1c Desktop UTF-8 SENDMSG 4 and matched ACK rendered", flush=True)
         require(command_line(allowed, "candidate-revoke") == "SENT", "peer EXIT failed")
     else:
         require(scenario == "ipc-kill" and client.poll() is None,
