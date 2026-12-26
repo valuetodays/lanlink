@@ -1045,6 +1045,11 @@ impl DiscoverySession {
         Ok(Self { inner })
     }
 
+    /// Structural check only. No readiness, epoch disclosure or grant.
+    pub fn has_pending_text(&self) -> bool {
+        self.inner.pending_text.is_some()
+    }
+
     /// Query the candidate immediately after a poll, using that poll's
     /// monotonic time. This never grants permission or sends a packet.
     /// Scope/epoch failure revokes the session; false means keep waiting.
