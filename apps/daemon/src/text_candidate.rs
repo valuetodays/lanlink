@@ -103,9 +103,7 @@ fn prepare_native(config: TextCandidateConfig) -> io::Result<NativeCandidate> {
             numbers,
             &config.allowlist,
         )?;
-        Ok(DiscoveryOwner::new(Some(CandidateSource::new(
-            source, false,
-        ))))
+        Ok(DiscoveryOwner::new(Some(CandidateSource::new(source, false))))
     })
 }
 
@@ -156,9 +154,7 @@ impl<S: PendingSource> CandidateSource<S> {
         }
         // Recheck readiness immediately after a successful poll; never
         // activate on an old observation or if consumption is not prepared.
-        if self.stage == Stage::Waiting
-            && self.source.pending_ready()?
-            && self.activation_prepared
+        if self.stage == Stage::Waiting && self.source.pending_ready()? && self.activation_prepared
         {
             self.source.activate()?;
             self.stage = Stage::Active;
