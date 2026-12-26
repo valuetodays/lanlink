@@ -646,12 +646,15 @@ def candidate_active_prefix(child, timeout=5, marker=b"E3C2A_ACTIVE\n"):
     return prefix.decode("utf-8")
 
 
-def verify_bound_ipc(binary, env, processes, allowed, denied, scenario):
+def verify_bound_ipc(binary, env, processes, allowed, denied, scenario, desktop=None):
     def launch(role):
+        executable = binary
+        test = "packet_state::tests::native_candidate_process_in_private_namespace"
+        if role == "desktop-client":
+            executable = desktop
+            test = "inbox::tests::private_receive::receive_and_revoke"
         child = subprocess.Popen(
-            [str(binary), "--exact",
-             "packet_state::tests::native_candidate_process_in_private_namespace",
-             "--ignored", "--nocapture"],
+            [str(executable), "--exact", test, "--ignored", "--nocapture"],
             env={**env, "LANLINK_E3C_SCENARIO": role},
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
         )
@@ -669,16 +672,20 @@ def verify_bound_ipc(binary, env, processes, allowed, denied, scenario):
     require(command_line(allowed, "candidate-discover", timeout=8)
             == "CANDIDATE-DISCOVERED", "B2c2 private discovery failed")
     client = launch("ipc-client" if scenario == "ipc-kill" else scenario + "-client")
-    prefix = candidate_active_prefix(client, marker=b"B2C2_ACTIVE\n")
+    active = b"C1B2_ACTIVE\n" if scenario == "desktop" else b"B2C2_ACTIVE\n"
+    prefix = candidate_active_prefix(client, marker=active)
     require(command_line(denied, "entry") == "SENT", "excluded entry failed")
     require(command_line(denied, "candidate-stimulus") == "SENT", "excluded text failed")
     require(command_line(denied, "quiet") == "QUIET", "B2c2 excluded link leaked")
-    if scenario == "ipc":
+    if scenario in ("ipc", "desktop"):
         require(command_line(allowed, "candidate-text") == "CANDIDATE-ACK-PASS",
                 "B2c2 inbound ACK mismatch")
+    if scenario == "ipc":
         require(command_line(allowed, "ipc-outbound", timeout=7) == "IPC-WIRE-PASS",
                 "B2c2 outbound exchange failed")
-    elif scenario == "ipc-revoke":
+    elif scenario in ("ipc-revoke", "desktop"):
+        if scenario == "desktop":
+            prefix += candidate_active_prefix(client, marker=b"C1B2_RENDERED\n")
         require(command_line(allowed, "candidate-revoke") == "SENT", "peer EXIT failed")
     else:
         require(scenario == "ipc-kill" and client.poll() is None,
@@ -697,12 +704,16 @@ def verify_bound_ipc(binary, env, processes, allowed, denied, scenario):
         require(command_line(denied, "quiet") == "QUIET", "B2c3 excluded link leaked")
         require(server.poll() is None, "B2c3 server exited before IPC stop")
         check(launch("ipc-finish"), marker + "true")
-    if scenario != "ipc-kill":
+    if scenario == "desktop":
+        check(client, "[PASS] C1b2 explicit click, peer rendering and stream cleanup", prefix)
+    elif scenario != "ipc-kill":
         check(client, "[PASS] B2c2 typed IPC client verified", prefix)
     check(server, f"[PASS] B2c2 {scenario} stopped, port released and journal resumed at 4097")
     require(command_line(allowed, "quiet") == "QUIET", "B2c2 unexpected traffic after stop")
     require(command_line(denied, "quiet") == "QUIET", "B2c2 excluded EXIT leaked")
-    if scenario == "ipc":
+    if scenario == "desktop":
+        print("[PASS] C1b2 UDP ACK, Desktop receive, peer EXIT and excluded link quiet", flush=True)
+    elif scenario == "ipc":
         print("[PASS] B2c2 native IPC, wire 1-5, matched ACK and excluded link quiet", flush=True)
     elif scenario == "ipc-revoke":
         print("[PASS] B2c2 peer EXIT, stream closed, replay denied and IPC stop", flush=True)
@@ -710,12 +721,13 @@ def verify_bound_ipc(binary, env, processes, allowed, denied, scenario):
         print("[PASS] B2c3 last client SIGKILL, no reactivation and local stop", flush=True)
 
 
-def verify_candidate(binary, host_ns, host_mount):
+def verify_candidate(binary, host_ns, host_mount, desktop=None):
     require(namespace() != host_ns, "host networking refused")
     require(os.readlink("/proc/self/ns/mnt") != host_mount, "host mounts refused")
     require(os.geteuid() == 0, "mapped root required")
     empty_namespace()
-    require(not any(str(path).startswith("/tmp/") for path in (SCRIPT, binary)),
+    paths = (SCRIPT, binary) if desktop is None else (SCRIPT, binary, desktop)
+    require(not any(str(path).startswith("/tmp/") for path in paths),
             "fixture binaries must be outside private tmpfs")
     require(not any("shared:" in line.split(" - ", 1)[0]
                     for line in Path("/proc/self/mountinfo").read_text().splitlines()),
@@ -741,6 +753,11 @@ def verify_candidate(binary, host_ns, host_mount):
         denied = add_peer(processes, "excluded", "198.51.100", "excluded", host_ns)
         require(not json.loads(ip("-j", "-4", "route", "show", "default")),
                 "default route refused")
+        if desktop is not None:
+            index = json.loads(ip("-j", "link", "show", "dev", "chosen"))[0]["ifindex"]
+            env["LANLINK_C1B2_SCOPE"] = str(index)
+            verify_bound_ipc(binary, env, processes, allowed, denied, "desktop", desktop)
+            return
         journal = Path("/tmp/lanlink-packet-e3c-crash/numbers.v1")
         require(not journal.parent.exists(), "crash fixture must be fresh")
         checkpoint = None
@@ -838,7 +855,7 @@ def verify_candidate(binary, host_ns, host_mount):
             cleanup(process)
 
 
-def isolated_run(binary, daemon=False, session=False, faults=False, candidate=False):
+def isolated_run(binary, daemon=False, session=False, faults=False, candidate=False, desktop=None):
     args = ["unshare", "--user", "--map-root-user", "--net"]
     if daemon or candidate:
         args += ["--mount", "--propagation", "private"]
@@ -849,6 +866,8 @@ def isolated_run(binary, daemon=False, session=False, faults=False, candidate=Fa
              str(binary), namespace()]
     if daemon or candidate:
         args += [os.readlink("/proc/self/ns/mnt")]
+    if desktop is not None:
+        args += ["--desktop-test", str(desktop)]
     child = subprocess.Popen(args, start_new_session=True)
     try:
         return child.wait(timeout=60 if daemon or candidate else 40)
@@ -868,6 +887,7 @@ def main():
     parser.add_argument("--daemon-inside", nargs=3)
     parser.add_argument("--candidate-inside", nargs=3)
     parser.add_argument("--candidate-test", type=Path)
+    parser.add_argument("--desktop-test", type=Path)
     parser.add_argument("--session-inside", nargs=2)
     parser.add_argument("--session-test", type=Path)
     parser.add_argument("--session-fault-inside", nargs=2)
@@ -875,6 +895,13 @@ def main():
     parser.add_argument("binary", nargs="?")
     parser.add_argument("--release-dir", type=Path)
     args = parser.parse_args()
+    desktop = None
+    if args.desktop_test:
+        require(bool(args.candidate_test) != bool(args.candidate_inside)
+                and not any((args.peer, args.inside, args.daemon_inside, args.session_inside,
+                             args.session_fault_inside, args.session_test, args.session_fault_test,
+                             args.binary, args.release_dir)), "Desktop requires a candidate pair")
+        desktop = args.desktop_test.resolve(strict=True)
     if args.peer:
         peer(*args.peer)
     elif args.inside:
@@ -882,7 +909,7 @@ def main():
     elif args.daemon_inside:
         verify_daemon(Path(args.daemon_inside[0]), *args.daemon_inside[1:])
     elif args.candidate_inside:
-        verify_candidate(Path(args.candidate_inside[0]), *args.candidate_inside[1:])
+        verify_candidate(Path(args.candidate_inside[0]), *args.candidate_inside[1:], desktop=desktop)
     elif args.session_inside:
         verify_session(Path(args.session_inside[0]), args.session_inside[1])
     elif args.session_fault_inside:
@@ -896,7 +923,7 @@ def main():
         result = 1
         print("[START]", datetime.datetime.now(datetime.timezone.utc).isoformat(), flush=True)
         try:
-            result = isolated_run(binary, candidate=True)
+            result = isolated_run(binary, candidate=True, desktop=desktop)
         finally:
             print("[END]", datetime.datetime.now(datetime.timezone.utc).isoformat(),
                   f"elapsed={time.monotonic() - started:.3f}s exit={result}", flush=True)
