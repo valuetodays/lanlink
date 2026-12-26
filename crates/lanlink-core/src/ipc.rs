@@ -195,18 +195,43 @@ pub fn encode_request(request_id: &str, method: &str) -> Result<Vec<u8>, Protoco
     })
 }
 
-pub fn decode_request(payload: &[u8]) -> Result<Request, ProtocolError> {
+fn request_envelope(payload: &[u8]) -> Result<RequestIn, ProtocolError> {
     let request: RequestIn = object(payload)?;
     version(request.v)?;
     if request.kind != "request" || !identifier(&request.request_id) || !identifier(&request.method)
     {
         return Err(ProtocolError::InvalidFrame);
     }
+    Ok(request)
+}
+
+fn empty_request(request: RequestIn) -> Result<Request, ProtocolError> {
     let _: EmptyParams = object(request.params.get().as_bytes())?;
     Ok(Request {
         request_id: request.request_id,
         method: request.method,
     })
+}
+
+pub fn decode_request(payload: &[u8]) -> Result<Request, ProtocolError> {
+    empty_request(request_envelope(payload)?)
+}
+
+/// One strictly decoded request. No Debug because text may contain private data.
+pub enum DaemonRequest {
+    Control(Request),
+    Text(text::TextRequest),
+}
+
+/// Select by validated method, never by trying a different schema on failure.
+pub fn decode_daemon_request(payload: &[u8]) -> Result<DaemonRequest, ProtocolError> {
+    let request = request_envelope(payload)?;
+    match request.method.as_str() {
+        "text_status" | "text_send" | "text_subscribe" => {
+            text::decode_envelope(request).map(DaemonRequest::Text)
+        }
+        _ => empty_request(request).map(DaemonRequest::Control),
+    }
 }
 
 pub fn encode_response(request_id: &str, outcome: Outcome) -> Result<Vec<u8>, ProtocolError> {
