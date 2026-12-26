@@ -542,3 +542,26 @@ Core/Desktop 零失败、零忽略；Ubuntu D2a/D2b exact PASS，Windows D2c 两
 - 本批采用明确有损的内部诊断消费者：批次正文、精确身份、报文号、MessageId 随消费结束丢弃，只有固定大小的 received/completed/ack_matched 三个累计计数；无日志/持久聊天历史，也不是用户已读、送达证明或正式产品消费接口。ACK 匹配仅为未认证的 claim。每类最多 32 项、completed 只接受终态；全部计数 checked_add 后才统一更新；缺失 active batch、超限、非法状态或溢出一律 terminal abort，不重试、不降级、不跨撤销保留。正常 stop/abort 丢弃诊断消费对象。
 - 既有测试保留/调整并新增 Daemon 4 项：真实 Core TextInbox 合成消息的单批消费及激活顺序；active batch missing 终止；两类超限/非终态/计数溢出拒绝无部分提交；active poll 失败后不再消费。预计 Daemon Win41/Ubuntu50 passed，各 3 ignored；Core/Network/Desktop 不变。未本地运行 cargo，以 PR/Main CI 为准。
 - 后续 E3b 单独实现异常与撤销清理、未消费终态处理；E3c 授权隔离实际 binary 门禁。P03.04 正式文本 IPC、GUI、CLI 及用户消息交付不提前。P02 未完成、Windows private 正例未验收。
+
+## 35. P03.03E3a2 实证及 E3b1 Network 关闭终态处理（2026-12-26）
+
+[PR #132](https://github.com/valuetodays/lanlink/pull/132) head `0367e00d61a7b6a888d3eca376e80e60d3b29bd2` [PR 产品 #385](https://github.com/valuetodays/lanlink/actions/runs/51897362921) / [Desktop #99](https://github.com/valuetodays/lanlink/actions/runs/51897362895) 四 jobs success。实际 main `96341a176af36558efe52b697cb75a76f065fd99` 独立 [Main 产品 #386](https://github.com/valuetodays/lanlink/actions/runs/51897884896) / [Desktop #100](https://github.com/valuetodays/lanlink/actions/runs/51897884895) 四 jobs success。实际日志：
+
+| 平台 | Core | Daemon 常规 | Network 常规 | E3a2 Daemon 新增 | Desktop |
+| --- | --- | --- | --- | --- | --- |
+| Windows Server 2022 | 146/146 | 41 passed / 0 failed / 3 ignored | 56 passed / 0 failed / 2 ignored | 4/4 | 46/46 |
+| Ubuntu 22.04 | 147/147 | 50 passed / 0 failed / 3 ignored | 50 passed / 0 failed / 2 ignored | 4/4 | 46/46 |
+
+Core/Desktop 零失败、零忽略；Ubuntu D2a/D2b exact PASS，Windows D2c 两 refusal PASS，私有拓扑正例 BLOCKED。E3a2 独立门禁完成；P02 固定 #249 与实机遗留不变。
+
+### E3b 分批边界
+
+- E3b1：Network 原关闭缓存的有界消费、已关闭和活跃状态隔离、peer 撤销与关闭回归。
+- E3b2：Daemon owner 正常停止、授权撤销与异常退出的关闭终态消费和资源清理，保持错误传播、无降级、无正式 IPC；E3c 再执行实际 binary 授权隔离门禁。
+
+### E3b1 实施（本批）
+
+- DiscoverySession::take_closed_text_results() 仅在先前已激活且 session 实际终止（scheduler None）时允许消费闭合的原 closed_results；每次最多 MAX_TEXT_CONSUME_BATCH（32）项、稳定 MessageId 顺序、一次性从原缓存移除。None 表示 live 或从未激活，Some(empty) 表示已关闭且结果耗尽。仅返回 MessageId 与终态，不包含收件、正文、peer identity 或 wire number，不发包、不回收报文编号、不复活会话。
+- 复用 SendState::close 原终态映射：Queued -> CancelledUnsent，Submitting/WaitingForAck -> OutcomeUnknown，既有终态原样保留，已由活跃 batch 消费的结果不重复出现。原缓存最多为既有发送记录容量；重复 stop/abort 不追加已释放结果。终止同时清空 inbox、grant、retry_cursor、retry_first 和 last_poll，保持持久编号 owner close，未消费终态仍仅为 process-local 元数据。关闭后活跃 batch 永不可用。
+- 单 peer/scope 文本授权撤销仍按原 Network 语义清除对应 inbox 和 grant、终结对应待发记录但不擅自改变 discovery session lifecycle；存活时只经 E3a1 活跃 batch 消费终态，不允许关闭缓存接口。Daemon 全部撤销处理及进程收尾留 E3b2。ACK 匹配不代表已读或可靠交付。
+- 新增 Network 5 项常规测试：从未激活/活跃/关闭区分；正常 stop 保留未消费终态且清除正文和 retry 状态；33 项分批及重复 abort/失败 poll 无重放；poll 与 EXIT 失败保留终态并禁止再次发送；存活 session peer 撤销的活跃消费与关闭缓存隔离。合成 transport/journal fixture，未本地运行 cargo。预计 Network Win61/Ubuntu55（各2 ignored），Core/Daemon/Desktop 不变；精确测试结果以 PR/Main CI 为准。不开放生产文本候选启动/IPC/GUI/CLI；Windows private 正例仍 blocked。
