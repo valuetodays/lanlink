@@ -578,7 +578,8 @@ mod tests {
         );
         assert!(decode_text_request(&vec![b' '; super::super::MAX_FRAME + 1]).is_err());
         assert!(encode_text_request("bad id", &TextCommand::Status).is_err());
-        let status = r#"{"v":1,"kind":"request","request_id":"r","method":"text_status","params":[]}"#;
+        let status =
+            r#"{"v":1,"kind":"request","request_id":"r","method":"text_status","params":[]}"#;
         assert!(decode_text_request(status.as_bytes()).is_err());
     }
 }
