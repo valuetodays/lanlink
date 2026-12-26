@@ -728,3 +728,22 @@ A1a 本批仅 Core typed 状态查询、发送请求及响应；A1b 再处理接
 - 正文使用现有 ASCII/UTF-8、非空、控制字符及 8192 byte body 预检（LF/TAB 允许），完整 UDP envelope 含本机身份/header/终止符仍须由实际网络 codec 独立验证。禁止截断、隐式编码降级，正文请求类型不提供 Debug。复用 peer key wire codec 与文本正文校验，无行为重写。
 - 九项合成单测覆盖全部状态、u64 上界、完整 peer、双 encoding/ACK 位、正文边界/非法内容、严格对象与重复字段、响应排他性和请求/session 匹配、旧方法隔离、版本及 frame 上限。未执行本地 cargo 或网络；PR 及独立 Main 的实际 Windows/Ubuntu 产品和 Desktop CI 结果后续取证，不预填通过数量。
 - P02 固定 #249 与实机遗留不变，P03.03 Windows D2c 私有正例、真实文本账户与物理 LAN 仍未验收。默认文本关闭，无新增任何网络行为。
+
+## 44. P03.04A1a 实际门禁及 P03.04A1b 文本事件 codec（2026-12-26）
+
+[PR #141](https://github.com/valuetodays/lanlink/pull/141) 首轮产品 #404 Ubuntu rustfmt 长行拒绝，按日志修正，不改变门禁。最终 head `d90594ed5f4fa081bca1317bcd050487840603d9`，[PR 产品 #405](https://github.com/valuetodays/lanlink/actions/runs/51922309919) / [Desktop #117](https://github.com/valuetodays/lanlink/actions/runs/51922309909) 四 jobs success。实际 main `ed8f904c3458275896f9e382bb43c30a2b5fe821` 独立 [Main 产品 #406](https://github.com/valuetodays/lanlink/actions/runs/51923709295) / [Desktop #118](https://github.com/valuetodays/lanlink/actions/runs/51923709251) 四 jobs success。两轮实际日志：
+
+| 平台 | Core | A1a（含于 Core） | Daemon 常规 unit | Network 常规 | E3c1 实际进程 integration | Desktop |
+| --- | --- | --- | --- | --- | --- | --- |
+| Windows Server 2022 | 155/155 | 9/9 | 45 passed / 3 ignored | 61 passed / 2 ignored | 4/4 | 46/46 |
+| Ubuntu 22.04 | 156/156 | 9/9 | 54 passed / 4 ignored | 55 passed / 2 ignored | 4/4 | 46/46 |
+
+常规零失败，Core/Desktop 零忽略。Ubuntu D2a/D2b exact PASS，E3c2a refusal/normal、E3c2b1 revoke、E3c2b2 crash/recover 实际 marker PASS；Windows D2c 两 refusal PASS、私有正例 BLOCKED。A1a 自动化研发门禁完成，不等于正式文本入口或产品验收。
+
+### A1b 实施范围
+
+- Core 新增 `ipc::text::events`，严格 v1 event envelope、明确 subscription_id、event_id、type、data。解码须匹配调用者期望的 subscription_id 和非零 epoch；严禁自动接纳另一 epoch。事件 ID 只做格式校验，排序、消息相关性、overflow、断线及订阅授权由后续有界消费实现，不宣称事件送达保证。
+- `text.received` 包含 session、完整 PeerKey、远端 packet_number (u32 JSON integer，复用既有兼容 codec 的 0..=u32::MAX)、encoding、body、request_ack。远端编号不是本机 MessageId、全局唯一 ID 或永久去重键。接收方的 peer 即实际远端身份，重用 A1a 精确身份校验和文本 wire codec 校验完整 canonical datagram 的长度、ASCII/UTF-8 一致性、身份/正文字符；只在内存构建验证，绝不发送。不得记录私有正文或整条接收事件（无 Debug）。
+- `text.send_status` 仅含 session、sequence、status；前两者沿用 A1a 无损非零 decimal u64 字符串、与受理结果按 MessageId 相关联。不包含远端 wire 编号或正文，不能由事件构造发送许可。保留现有九种 SendStatus 语义及固定 snake_case 值，无 delivered/read；ACK matched 仅为未经认证的匹配声明。定义可编码的现有状态，不承诺逐一推送每个中间状态；现 owner 仅能有界消费终态，后续 B1 按实际状态来源接入。
+- 六项 Core 合成测试覆盖二类事件、全部状态及固定值、remote u32 边界、u64 无损、完整 peer、实际 datagram 长度边界、错误订阅/epoch、严格对象重复/未知字段、版本/帧及普通 fixture/peer codec 隔离。数据不进入既有订阅 Hub；不提前添加 text subscribe、历史重放、dispatch、owner、网络或 GUI/CLI。未在本地运行 cargo 或实际网络，待 PR 和 Main 双平台产品及 Desktop CI 实证。
+- 下一步 A2 明确文本专用订阅与有界消费边界；B/C/D 仍遵守 §42。P02 固定 #249 与全部实机遗留不变，默认正式文本关闭、Windows D2c 私有正例及物理 LAN 仍待验收。
