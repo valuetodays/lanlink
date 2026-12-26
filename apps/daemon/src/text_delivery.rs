@@ -1,4 +1,4 @@
-//! Daemon-owned text delivery. No IPC dispatch, adapter selection or startup.
+//! Daemon-owned text delivery. No adapter selection or implicit startup.
 //! Only the owner and its private synchronous Network callback share state.
 //! Never call Network while holding the delivery guard.
 use lanlink_core::ipc::ErrorCode;
@@ -17,6 +17,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 pub(crate) mod connection;
+pub(crate) mod service;
+pub use service::TextService;
 
 struct Frame {
     id: TextSubscriptionId,

@@ -971,3 +971,21 @@ A1a 本批仅 Core typed 状态查询、发送请求及响应；A1b 再处理接
 - 每个成功预留的连接持有独占的文本订阅凭据，绑定具体 owner 和订阅 ID。完整回复写完且未超时、未观察到 EOF 或额外输入后才确认。首订阅仍等待下一轮 Network 复核。连接关闭、写失败、超时、owner 更换或撤销均停止继续写，释放预留、队列与在途帧。订阅空闲不占事件帧期限，开始尝试写事件即应用绝对 FRAME_BUDGET，部分进度或 would-block 不延长。
 - 新增五项受控传输测试，覆盖只读查询与错 epoch、部分回复和后续终态帧、写失败/EOF/额外输入、撤销中断以及不延长帧期限。实际使用 Session、Hub、typed codec 和候选状态，未用模拟发送成功替代实际 Network 验证。未本地执行 Cargo，待 PR 和独立 Main Windows/Ubuntu 产品及 Desktop CI。
 - 本批不改变平台启动入口。下一批接入隔离平台进程轮询、连接回收和实际授权 Network 正负例，尤其验证首订阅断开与网络轮询顺序。默认关闭、P02 固定 #249 与实机遗留、Windows D2c 私网正例均不变。
+
+## 56. P03.04B2b2 实际门禁及 B2c1 平台接线（2026-12-26）
+
+[PR #153](https://github.com/valuetodays/lanlink/pull/153) 的 [产品 #438](https://github.com/valuetodays/lanlink/actions/runs/51953086774) 在 rustfmt 失败，修正后 [产品 #439](https://github.com/valuetodays/lanlink/actions/runs/51953168199) 在 Windows Clippy 报 large_enum_variant。改为仅在文本订阅时分配 Box 后，head `ee944066a9effc841b5681dd4f86e8325b3c3641` 的 [产品 #440](https://github.com/valuetodays/lanlink/actions/runs/51953293219) 和 [Desktop #152](https://github.com/valuetodays/lanlink/actions/runs/51953293297) 全部通过。合并提交 `6109e6e2bd3fa000c5d7cfd8563be5908b6d85a6` 独立 [Main 产品 #441](https://github.com/valuetodays/lanlink/actions/runs/51953760669) 与 [Desktop #153](https://github.com/valuetodays/lanlink/actions/runs/51953760630) 全部通过。两轮各四项作业成功，实际日志一致。
+
+| 平台 | Core | IPC client | Daemon 常规 unit | Network 常规 | B2b2 新增（含于 Daemon） | E3c1 进程 | Desktop |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Windows Server 2022 | 186/186 | 36/36 | 64 passed / 3 ignored | 76 passed / 2 ignored | 5/5 | 4/4 | 46/46 |
+| Ubuntu 22.04 | 187/187 | 32/32 | 73 passed / 4 ignored | 70 passed / 2 ignored | 5/5 | 4/4 | 46/46 |
+
+常规零失败。原生 disabled 子进程回归通过。Ubuntu D2a、D2b、E3c2a 拒绝与正常、E3c2b1 撤销、E3c2b2 强退与恢复均 PASS。Windows D2c 两项 refusal PASS，私有正例仍 BLOCKED。
+
+### B2c1 平台轮询与隔离 IPC 子进程
+
+- TextService 先独占本机 IPC，再调用外层提供的显式候选准备函数。只接收 pending 的 DiscoverySession。实例、单调时钟、Hub 和 owner 随服务持有。正常停止沿用 Network 退出，未启动或已撤销不重发。轮询或设备变更发布失败时终止授权、清空订阅，仍可查询本机状态和停止，不重试。平台错误退出。
+- Linux Unix socket 与 Windows 命名管道保持原有鉴权、连接上限与回收方式。每轮在 Network 前检查已有文本连接。已观察到的 EOF、额外输入、读异常或写超时立即释放预留或活跃凭据，阻止刚写完首回复的失效连接被提升。此检查只能发现当时可见的断开，写出前仍复查连接与凭据。普通启动不创建 TextService。
+- 三项自动化测试覆盖首回复后断开或多发字节、重复实例及准备失败释放、隔离测试子进程的候选查询、错误 epoch 拒绝、首订阅与合成终态、双订阅逐一退出、旧 epoch 拒绝及本机控制。子进程使用原生 IPC 和正式 typed client，候选和事件仅在测试构建内合成，不能发送 UDP。未本地执行 Cargo，待 PR 及独立 Main 两平台产品和 Desktop CI。
+- B2c2 再验证隔离授权 Network、持久化编号和真实 IPC 联动。此处不开放产品启动、GUI、CLI，不计入 LAN 验收。Windows D2c 私有正例、P02 固定 #249 及实机遗留不变。

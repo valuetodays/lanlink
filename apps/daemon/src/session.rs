@@ -27,6 +27,7 @@ enum After {
 }
 
 enum Phase {
+    Closed,
     Read {
         bytes: Vec<u8>,
         used: usize,
@@ -257,6 +258,23 @@ impl<T: Transport> Session<T> {
         self.text = None;
     }
 
+    // Before advancing Network, discard any text consumer whose transport
+    // has already failed. Never read a new request or flush a reply here.
+    pub(crate) fn probe_text(&mut self) {
+        let Some(lease) = &self.text else {
+            return;
+        };
+        let expired = match self.phase {
+            Phase::Write { deadline, .. } => Instant::now() >= deadline,
+            Phase::Text => lease.expired(),
+            _ => true,
+        };
+        if expired || !matches!(self.stream.poll_read(&mut [0; 1]), Ok(None)) {
+            self.release_text();
+            self.phase = Phase::Closed;
+        }
+    }
+
     pub(crate) fn poll_using(
         &mut self,
         endpoint: &mut Endpoint<'_>,
@@ -307,6 +325,7 @@ impl<T: Transport> Session<T> {
         // Never wait for readiness or drain an entire queue in this call.
         for _ in 0..4 {
             match &mut self.phase {
+                Phase::Closed => return Ok(Progress::Close),
                 Phase::Read {
                     bytes,
                     used,

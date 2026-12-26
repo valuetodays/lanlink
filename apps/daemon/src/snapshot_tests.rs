@@ -79,6 +79,12 @@ fn native_snapshot_child() {
         .parse()
         .unwrap();
     let mut instance = platform::Instance::acquire(&namespace).unwrap();
+    if namespace.ends_with("-text-live") {
+        assert_eq!(total, 0);
+        println!("SNAPSHOT_READY");
+        io::stdout().flush().unwrap();
+        return text_delivery::service::run_fixture(instance).unwrap();
+    }
     instance.install_snapshot_fixture(fixture_table(total));
     println!("SNAPSHOT_READY");
     io::stdout().flush().unwrap();
@@ -731,6 +737,55 @@ fn native_disabled_text_process_denies_even_a_visible_peer() {
         text_status(&namespace, "after"),
         Ok(TextAvailability::Disabled)
     );
+    control(&namespace, "status", State::Running);
+    control(&namespace, "stop", State::Stopping);
+    child.wait();
+}
+
+#[test]
+fn native_text_process_handshake_event_and_last_disconnect() {
+    use lanlink_core::ipc::text::TextAvailability::{Active, Closed, Pending};
+    use lanlink_core::ipc::text::events::TextEventData;
+    use lanlink_core::text_send::SendStatus;
+    use lanlink_ipc::test_fixture::{text_candidate, text_status, text_subscribe};
+
+    let namespace = format!("test-users-{}-text-live", std::process::id());
+    let (mut child, _signals) = fixture(&namespace, 0);
+    let stop = AtomicBool::new(false);
+    assert_eq!(text_status(&namespace, "before"), Ok(Pending));
+    assert_eq!(text_candidate(&namespace, "candidate"), Ok(7));
+    assert!(matches!(
+        text_subscribe(&namespace, "stale", 8, &stop),
+        Err(ReceiveError::Protocol(ErrorCode::AccessDenied))
+    ));
+    assert_eq!(text_candidate(&namespace, "retry"), Ok(7));
+
+    let mut first = text_subscribe(&namespace, "first", 7, &stop).unwrap();
+    let end = Instant::now() + Duration::from_secs(5);
+    let event = first.receive_next(Some(end), &stop).unwrap();
+    let TextEventData::SendStatus(terminal) = event.data else {
+        panic!("missing synthetic terminal event");
+    };
+    assert_eq!(terminal.id.session, 7);
+    assert_eq!(terminal.id.sequence, 1);
+    assert_eq!(terminal.status, SendStatus::AckMatched);
+    assert_eq!(text_status(&namespace, "live"), Ok(Active(7)));
+
+    let second = text_subscribe(&namespace, "second", 7, &stop).unwrap();
+    assert_ne!(first.subscription_id(), second.subscription_id());
+    drop(first);
+    control(&namespace, "status", State::Running);
+    assert_eq!(text_status(&namespace, "remaining"), Ok(Active(7)));
+    drop(second);
+    let end = Instant::now() + Duration::from_secs(5);
+    while text_status(&namespace, "ended").unwrap() != Closed {
+        assert!(Instant::now() < end, "last subscription was not reclaimed");
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert!(matches!(
+        text_subscribe(&namespace, "replay", 7, &stop),
+        Err(ReceiveError::Protocol(ErrorCode::AccessDenied))
+    ));
     control(&namespace, "status", State::Running);
     control(&namespace, "stop", State::Stopping);
     child.wait();
