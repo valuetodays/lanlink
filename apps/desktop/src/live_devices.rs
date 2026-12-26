@@ -1,6 +1,7 @@
 //! Device refresh controller. The event stream invalidates, but never patches, snapshots.
 use crate::devices::{DeviceView, DevicesPanel};
 use crate::status::Status;
+use crate::text_status::TextStatus;
 use crate::toast::ToastKind;
 use crate::watch::{Link, Update, Watch};
 use eframe::egui;
@@ -66,6 +67,7 @@ impl Schedule {
 
 pub struct LiveDevices {
     panel: DevicesPanel,
+    text: TextStatus,
     watch: Option<Watch>,
     schedule: Schedule,
     watch_log_failed: bool,
@@ -81,6 +83,7 @@ impl LiveDevices {
         schedule.link = link;
         Self {
             panel: DevicesPanel::default(),
+            text: TextStatus::default(),
             watch,
             schedule,
             watch_log_failed: false,
@@ -91,6 +94,8 @@ impl LiveDevices {
         let previous = self.schedule.link;
         if self.schedule.update(update) {
             self.panel.invalidate();
+            self.text
+                .link_changed(self.schedule.link == Link::Connected);
         }
         if let Some(kind) = link_toast(previous, self.schedule.link) {
             self.panel.notify(kind);
@@ -117,6 +122,7 @@ impl LiveDevices {
         }
         // Invalidate before receiving the result. Keep one slot occupied until
         // the old request finishes, so a reconnect cannot create extra workers.
+        self.text.poll();
         self.panel.poll();
         if self.schedule.take_query(self.panel.busy(), Instant::now()) {
             self.panel.refresh();
@@ -133,6 +139,8 @@ impl LiveDevices {
     }
 
     pub fn draw(&mut self, ui: &mut egui::Ui) {
+        self.text.draw(ui, self.schedule.link == Link::Connected);
+        ui.separator();
         ui.heading("Devices");
         ui.label(self.link_label());
         if matches!(self.schedule.link, Link::Failed(_)) {
@@ -162,6 +170,7 @@ impl LiveDevices {
 
     pub fn ready_disabled(&self) -> bool {
         self.schedule.link == Link::Connected
+            && self.text.disabled()
             && !self.schedule.queued
             && !self.panel.busy()
             && !self.panel.reading.log_failed

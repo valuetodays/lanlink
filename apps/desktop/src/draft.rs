@@ -1,0 +1,233 @@
+//! A single in-memory draft. No logging, persistence or send path.
+use eframe::egui::{self, TextBuffer};
+use lanlink_core::ipmsg_discovery::MAX_DATAGRAM_BYTES;
+use lanlink_core::ipmsg_text::{TextEncoding, message};
+use lanlink_core::peer_table::PeerKey;
+use std::ops::Range;
+
+#[derive(Default)]
+struct Body {
+    text: String,
+    rejection: Option<&'static str>,
+}
+
+impl TextBuffer for Body {
+    fn type_id(&self) -> std::any::TypeId {
+        std::any::TypeId::of::<Self>()
+    }
+
+    fn is_mutable(&self) -> bool {
+        true
+    }
+
+    fn as_str(&self) -> &str {
+        &self.text
+    }
+
+    fn insert_text(&mut self, text: &str, index: usize) -> usize {
+        if text.is_empty() {
+            return 0;
+        }
+        if text.len() > MAX_DATAGRAM_BYTES - self.text.len() {
+            self.rejection = Some("Edit rejected. The draft exceeds the byte limit.");
+            return 0;
+        }
+        if message(TextEncoding::Utf8, text.as_bytes()).is_err() {
+            self.rejection = Some("Edit rejected. Unsupported control character.");
+            return 0;
+        }
+        self.text.insert_text(text, index)
+    }
+
+    fn delete_char_range(&mut self, range: Range<usize>) {
+        self.text.delete_char_range(range);
+    }
+}
+
+#[derive(Default)]
+pub struct Draft {
+    peer: Option<PeerKey>,
+    body: Body,
+    reset: bool,
+    warning: Option<&'static str>,
+}
+
+fn editor_id() -> egui::Id {
+    egui::Id::new("conversation-draft")
+}
+
+fn reset_editor(ctx: &egui::Context) {
+    let id = editor_id();
+    ctx.memory_mut(|memory| memory.surrender_focus(id));
+    ctx.data_mut(|data| data.remove::<egui::text_edit::TextEditState>(id));
+}
+
+impl Draft {
+    pub fn discard(&mut self) {
+        self.peer = None;
+        self.body = Body::default();
+        self.warning = None;
+        self.reset = true;
+    }
+
+    pub fn bind(&mut self, ctx: &egui::Context, key: Option<&PeerKey>) {
+        if self.peer.as_ref() != key {
+            self.discard();
+            self.peer = key.cloned();
+        }
+        if std::mem::take(&mut self.reset) {
+            // Widget undo history must not survive a change of recipient.
+            reset_editor(ctx);
+        }
+    }
+
+    fn finish_edit(&mut self, before: String) -> bool {
+        if let Some(reason) = self.body.rejection.take() {
+            // Replacing a selection deletes it before insert_text. Roll back
+            // the entire edit, including the deletion, on rejected input.
+            self.body.text = before;
+            self.warning = Some(reason);
+            return false;
+        }
+        if before != self.body.text {
+            self.warning = None;
+        }
+        true
+    }
+
+    pub fn draw(&mut self, ui: &mut egui::Ui) {
+        if self.peer.is_none() {
+            return;
+        }
+        ui.label("Local draft only. Sending is unavailable.");
+        ui.small("Closing, switching devices or losing the connection clears this draft.");
+        let before = self.body.text.clone();
+        egui::ScrollArea::vertical()
+            .max_height(160.0)
+            .show(ui, |ui| {
+                ui.add(
+                    egui::TextEdit::multiline(&mut self.body)
+                        .id(editor_id())
+                        .desired_rows(4)
+                        .desired_width(f32::INFINITY)
+                        .hint_text("Type a draft here"),
+                );
+            });
+        if !self.finish_edit(before) {
+            reset_editor(ui.ctx());
+        }
+        ui.horizontal_wrapped(|ui| {
+            ui.small(format!(
+                "{} / {MAX_DATAGRAM_BYTES} UTF-8 bytes (draft)",
+                self.body.text.len()
+            ));
+            if !self.body.text.is_empty() && ui.button("Clear draft").clicked() {
+                self.body = Body::default();
+                self.warning = None;
+                reset_editor(ui.ctx());
+            }
+        });
+        if let Some(reason) = self.warning {
+            ui.label(reason);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn peer(host: &[u8]) -> PeerKey {
+        PeerKey {
+            interface_scope: 1,
+            endpoint: "192.0.2.2:2425".parse().unwrap(),
+            sender_name: b"demo".to_vec(),
+            sender_host: host.to_vec(),
+        }
+    }
+
+    #[test]
+    fn draft_counts_utf8_bytes_and_rejects_whole_replacement() {
+        let mut draft = Draft::default();
+        let body = &mut draft.body;
+        assert_eq!(body.insert_text("你\n好\t", 0), 4);
+        assert_eq!(body.text.len(), 8);
+        let fill = "a".repeat(MAX_DATAGRAM_BYTES - 8);
+        assert_eq!(body.insert_text(&fill, 4), fill.len());
+        let before = body.text.clone();
+        body.delete_char_range(4..5);
+        assert_eq!(body.insert_text("界", 4), 0);
+        assert!(!draft.finish_edit(before.clone()));
+        assert!(draft.body.text == before);
+        assert!(draft.warning.is_some());
+    }
+
+    #[test]
+    fn invalid_controls_cannot_partially_replace_a_selection() {
+        for bad in ["a\0b", "a\rb", "\u{7f}"] {
+            let mut draft = Draft::default();
+            draft.body.insert_text("keep", 0);
+            let before = draft.body.text.clone();
+            draft.body.delete_char_range(0..4);
+            assert_eq!(draft.body.insert_text(bad, 0), 0);
+            assert!(!draft.finish_edit(before));
+            assert!(draft.body.text == "keep");
+        }
+    }
+
+    #[test]
+    fn egui_paste_replaces_selection_atomically() {
+        let ctx = egui::Context::default();
+        let mut draft = Draft::default();
+        draft.bind(&ctx, Some(&peer(b"host")));
+        let frame = |draft: &mut Draft, events| {
+            let input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| draft.draw(ui));
+            });
+        };
+        let select_all = egui::Event::Key {
+            key: egui::Key::A,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::COMMAND,
+        };
+        frame(&mut draft, vec![]);
+        ctx.memory_mut(|memory| memory.request_focus(editor_id()));
+        frame(&mut draft, vec![egui::Event::Paste("first".into())]);
+        assert!(draft.body.text == "first");
+        let valid = egui::Event::Paste("second\nline".into());
+        frame(&mut draft, vec![select_all.clone(), valid]);
+        assert!(draft.body.text == "second\nline");
+        let excess = egui::Event::Paste("x".repeat(MAX_DATAGRAM_BYTES + 1));
+        frame(&mut draft, vec![select_all, excess]);
+        assert!(draft.body.text == "second\nline");
+        assert!(draft.warning.is_some());
+    }
+
+    #[test]
+    fn exact_key_retains_draft_but_switch_or_close_resets_widget_history() {
+        let ctx = egui::Context::default();
+        let mut draft = Draft::default();
+        let first = peer(b"first");
+        draft.bind(&ctx, Some(&first));
+        draft.body.insert_text("demo", 0);
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| draft.draw(ui));
+        });
+        draft.bind(&ctx, Some(&first));
+        assert!(draft.body.text == "demo");
+        assert!(egui::text_edit::TextEditState::load(&ctx, editor_id()).is_some());
+        draft.bind(&ctx, Some(&peer(b"other")));
+        assert!(draft.body.text.is_empty());
+        assert!(egui::text_edit::TextEditState::load(&ctx, editor_id()).is_none());
+        draft.body.insert_text("another", 0);
+        draft.bind(&ctx, None);
+        draft.bind(&ctx, Some(&first));
+        assert!(draft.body.text.is_empty());
+    }
+}

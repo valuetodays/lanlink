@@ -1,4 +1,4 @@
-//! Desktop entry with read-only discovery observations; no message sending.
+//! Device observations, read-only messaging status and local drafts.
 #![forbid(unsafe_code)]
 use eframe::egui;
 use lanlink_core::ipc::ErrorCode;
@@ -13,8 +13,10 @@ use std::time::{Duration, Instant};
 mod device_list;
 mod devices;
 mod dialogs;
+mod draft;
 mod live_devices;
 mod status;
+mod text_status;
 mod toast;
 mod watch;
 
@@ -56,7 +58,6 @@ impl eframe::App for Desktop {
                 self.status_dialog.open();
             }
             ui.separator();
-            ui.label("Messaging is not available in this build.");
             self.devices.draw(ui);
         });
         if self.exit_dialog.pending() {
