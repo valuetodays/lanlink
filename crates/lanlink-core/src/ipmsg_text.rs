@@ -87,7 +87,9 @@ fn name(encoding: TextEncoding, bytes: &[u8]) -> Result<&str, TextError> {
     Ok(name)
 }
 
-pub(crate) fn message(encoding: TextEncoding, bytes: &[u8]) -> Result<&str, TextError> {
+/// Validate the body only, including explicit encoding and control characters.
+/// The full datagram still has to fit after the sender header is added.
+pub fn message(encoding: TextEncoding, bytes: &[u8]) -> Result<&str, TextError> {
     if bytes.len() > MAX_DATAGRAM_BYTES {
         return Err(EnvelopeError::TooLarge.into());
     }
