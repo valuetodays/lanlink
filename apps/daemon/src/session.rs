@@ -3,8 +3,8 @@ use crate::control;
 use lanlink_core::ipc::subscription::{SubscribeOutcome, encode_ack};
 use lanlink_core::ipc::text::subscription::encode_subscribe_response;
 use lanlink_core::ipc::text::{
-    TextAvailability, TextCommand, TextOutcome, TextRequest, encode_send_response,
-    encode_status_response,
+    TextAvailability, TextCommand, TextOutcome, TextRequest, encode_candidate_response,
+    encode_send_response, encode_status_response,
 };
 use lanlink_core::ipc::users::{UsersOutcome, encode_response as encode_users_response};
 use lanlink_core::ipc::users_snapshot::{encode_complete, encode_page};
@@ -160,6 +160,9 @@ fn disabled_text(request: TextRequest) -> io::Result<Vec<u8>> {
     Ok(match request.command {
         TextCommand::Status => {
             encode_status_response(id, TextOutcome::Success(TextAvailability::Disabled))?
+        }
+        TextCommand::Candidate => {
+            encode_candidate_response(id, TextOutcome::Failure(ErrorCode::AccessDenied))?
         }
         TextCommand::Send(_) => {
             encode_send_response(id, TextOutcome::Failure(ErrorCode::AccessDenied))?
