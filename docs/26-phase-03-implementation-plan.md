@@ -953,3 +953,21 @@ A1a 本批仅 Core typed 状态查询、发送请求及响应；A1b 再处理接
 - Hub 预留与普通、已确认文本订阅共享 31 个名额和原 ID 序列。预留不能接收事件、证明消费者活跃或维持会话。首次只能预留一条连接，其他请求明确拒绝。完整写出订阅响应后，必须在下一次成功 poll 重新验证同一 epoch 和全部授权条件，再由 Network 一次性激活。响应本身不承诺激活或收件。首连接中止、已预留后就绪丢失、scope/epoch 变化或超时均关闭该候选。容量不足未占位，不刷新期限。后续订阅确认前无历史补发，最后一个活跃消费者断开时未完成的预留也失效。
 - B2b1 实施 Core 严格 codec、IPC 只读客户端、普通 Daemon 拒绝路径、Network 就绪查询、Hub 预留与 Daemon owner 状态。新增 Core 4 项、IPC 1 项、Network 1 项、Daemon 4 项测试，并扩展原生 disabled 子进程拒绝断言。未本地运行 Cargo，等待双平台 PR 和独立 Main 产品及 Desktop 验证。
 - B2b2 再将候选和活跃路径接入连接分发、完整写确认与关闭清理，处理写期限、控制通道和共享 Hub。之后独立验证隔离进程正负例。当前正式启动仍关闭，未宣称原生首订阅正例或 LAN 已验收。保留 Windows D2c 正例、P02 固定 #249 及实机遗留。
+
+## 55. P03.04B2b1 实际门禁与 B2b2 单连接分发（2026-12-26）
+
+[PR #152](https://github.com/valuetodays/lanlink/pull/152) 首轮 [产品 #435](https://github.com/valuetodays/lanlink/actions/runs/51951478458) rustfmt 拒绝两处布局。按日志修正后 head `c129831c79374cd0dbb77fd14ba38ab94ba18f0a` 的 [产品 #436](https://github.com/valuetodays/lanlink/actions/runs/51951542630) 和 [Desktop #148](https://github.com/valuetodays/lanlink/actions/runs/51951542576) 全部通过。合并提交 `34d3df5bb1c72f4c27c2b6732ca2236bc367a09e` 的独立 [Main 产品 #437](https://github.com/valuetodays/lanlink/actions/runs/51952080756) 及 [Desktop #149](https://github.com/valuetodays/lanlink/actions/runs/51952080779) 全部通过。两轮各四项作业成功，实际日志一致。
+
+| 平台 | Core | IPC client | Daemon 常规 unit | Network 常规 | B2b1 新增（含于各模块） | E3c1 进程 | Desktop |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Windows Server 2022 | 186/186 | 36/36 | 59 passed / 3 ignored | 76 passed / 2 ignored | 10/10 | 4/4 | 46/46 |
+| Ubuntu 22.04 | 187/187 | 32/32 | 68 passed / 4 ignored | 70 passed / 2 ignored | 10/10 | 4/4 | 46/46 |
+
+常规零失败，扩展的原生 disabled 子进程拒绝测试通过。Ubuntu D2a、D2b、E3c2a 拒绝与正常、E3c2b1 撤销、E3c2b2 强退与恢复均 PASS。Windows D2c 两项 refusal PASS，私有正例 BLOCKED。
+
+### B2b2 单连接分发
+
+- 在 Daemon 既有 Session 帧状态机上增加绑定 TextOwner 的入口。普通入口仍为 Disabled。控制、普通订阅、快照访问同一 Hub 和同一 owner 的设备表。仅允许平台已经鉴权的连接进入，对应 owner 须由外层独立授权。发送沿用 owner 单调时钟和 queue，在 Network 调用期间不持有 Hub 锁。查询和发送结果均按 v1 关联请求 ID。
+- 每个成功预留的连接持有独占的文本订阅凭据，绑定具体 owner 和订阅 ID。完整回复写完且未超时、未观察到 EOF 或额外输入后才确认。首订阅仍等待下一轮 Network 复核。连接关闭、写失败、超时、owner 更换或撤销均停止继续写，释放预留、队列与在途帧。订阅空闲不占事件帧期限，开始尝试写事件即应用绝对 FRAME_BUDGET，部分进度或 would-block 不延长。
+- 新增五项受控传输测试，覆盖只读查询与错 epoch、部分回复和后续终态帧、写失败/EOF/额外输入、撤销中断以及不延长帧期限。实际使用 Session、Hub、typed codec 和候选状态，未用模拟发送成功替代实际 Network 验证。未本地执行 Cargo，待 PR 和独立 Main Windows/Ubuntu 产品及 Desktop CI。
+- 本批不改变平台启动入口。下一批接入隔离平台进程轮询、连接回收和实际授权 Network 正负例，尤其验证首订阅断开与网络轮询顺序。默认关闭、P02 固定 #249 与实机遗留、Windows D2c 私网正例均不变。

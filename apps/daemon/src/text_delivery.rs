@@ -16,6 +16,8 @@ use std::io;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
+pub(crate) mod connection;
+
 struct Frame {
     id: TextSubscriptionId,
     bytes: Vec<u8>,
@@ -27,7 +29,7 @@ struct FirstSubscription {
     replied: bool,
 }
 
-struct State {
+pub(crate) struct State {
     ready: Option<u64>,
     first: Option<FirstSubscription>,
     hub: Hub,
@@ -267,7 +269,7 @@ impl TextOwner {
 
     /// Give the daemon's ordinary control path a scoped borrow of the same
     /// Hub. Do not call Network or perform blocking I/O from this callback.
-    pub fn with_hub<T>(&mut self, f: impl FnOnce(&mut Hub) -> T) -> io::Result<T> {
+    fn with_hub<T>(&mut self, f: impl FnOnce(&mut Hub) -> T) -> io::Result<T> {
         let mut state = self.state()?;
         Ok(f(&mut state.hub))
     }
