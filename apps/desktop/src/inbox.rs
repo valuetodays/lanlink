@@ -2,7 +2,7 @@
 use eframe::egui;
 use lanlink_core::ipc::ErrorCode;
 use lanlink_core::ipc::text::TextAvailability;
-use lanlink_core::ipc::text::events::TextReceivedEvent;
+use lanlink_core::ipc::text::events::{TextReceivedEvent, TextSendStatusEvent};
 use lanlink_core::peer_table::PeerKey;
 use lanlink_ipc::subscription::ReceiveError;
 use std::collections::VecDeque;
@@ -12,6 +12,7 @@ use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, sync_channel};
 use std::thread;
 use std::time::SystemTime;
 
+mod outbox;
 mod receive;
 #[cfg(test)]
 mod tests;
@@ -26,6 +27,7 @@ struct Incoming {
 
 enum Update {
     Accepted(u64),
+    Status(TextSendStatusEvent),
     Message(Incoming),
 }
 
@@ -45,6 +47,8 @@ impl Drop for Worker {
 #[derive(Default)]
 pub struct Inbox {
     worker: Option<Worker>,
+    observed: Option<TextAvailability>,
+    outbox: outbox::Outbox,
     session: Option<u64>,
     recent: VecDeque<Incoming>,
     evicted: bool,
@@ -85,6 +89,8 @@ impl Inbox {
         if let Some(worker) = &self.worker {
             worker.cancel.store(true, Ordering::Relaxed);
         }
+        self.observed = None;
+        self.outbox.reset();
         self.recent.clear();
         self.session = None;
         self.evicted = false;
@@ -102,6 +108,9 @@ impl Inbox {
             Update::Accepted(epoch) if epoch != 0 && self.session.is_none() => {
                 self.session = Some(epoch);
             }
+            Update::Status(event) if self.session == Some(event.id.session) => {
+                self.outbox.event(event);
+            }
             Update::Message(item) if self.session == Some(item.message.session) => {
                 if self.recent.len() == RECENT {
                     self.recent.pop_front();
@@ -117,6 +126,7 @@ impl Inbox {
     // Called every frame. Terminal events take priority over buffered data.
     // Return true when the read-only daemon status should be refreshed.
     pub fn poll(&mut self) -> bool {
+        self.outbox.poll(std::time::Instant::now());
         let Some(worker) = &self.worker else {
             return false;
         };
@@ -150,6 +160,10 @@ impl Inbox {
     }
 
     pub fn controls(&mut self, ui: &mut egui::Ui, status: Option<TextAvailability>) {
+        self.observed = status;
+        if self.outbox.interrupted {
+            ui.label("Previous send interrupted. Outcome unknown. No automatic resubmission.");
+        }
         if self.stopping() {
             ui.label("Stopping text subscription...");
         } else if self.worker.is_some() {
