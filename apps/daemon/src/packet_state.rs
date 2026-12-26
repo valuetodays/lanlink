@@ -489,7 +489,7 @@ mod tests {
                 private_ipc::after_client_loss(chosen.index, scenario == "ipc-finish");
                 return;
             }
-            "ipc" | "ipc-revoke" | "ipc-kill" | "desktop" => true,
+            "ipc" | "ipc-revoke" | "ipc-kill" | "desktop" | "cli" => true,
             "normal" | "revoke" | "crash" | "recover" => false,
             _ => panic!("unknown private scenario"),
         };
@@ -508,8 +508,8 @@ mod tests {
             }
         } else {
             let mut fixture = Fixture::new();
-            if scenario == "desktop" {
-                // The unmodified Desktop client uses v1. Only expose it in
+            if matches!(scenario.as_str(), "desktop" | "cli") {
+                // Unmodified Desktop and CLI use v1. Only expose it in
                 // the fresh private tmpfs, with a separate fixture journal.
                 assert!(!Path::new("/tmp/lanlink-0").try_exists().unwrap());
                 fixture.namespace = "v1".to_owned();

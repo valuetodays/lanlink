@@ -229,6 +229,13 @@ def peer(network, name, host_ns):
                         and data == f"1:{number}:fixture:host:33:201\0".encode(),
                         "E3c2a unexpected candidate ACK")
                 print("CANDIDATE-ACK-PASS", flush=True)
+            elif command == "cli-outbound":
+                data, source = receive_peer(sock, network, name, 4)
+                expected = "1:4:fixture:host:8388896:辅助入口\n多行\0".encode("utf-8")
+                require(source == (network + ".1", PORT) and data == expected,
+                        "C2c CLI source, number, flags or payload mismatch")
+                sock.sendto(b"1:202:allowed:host:33:4\0", (network + ".1", PORT))
+                print("CLI-WIRE-PASS", flush=True)
             elif command == "desktop-outbound":
                 data, source = receive_peer(sock, network, name, 3)
                 expected = "1:4:fixture:host:8388896:桌面测试\0".encode("utf-8")
@@ -660,7 +667,87 @@ def candidate_active_prefix(child, timeout=5, marker=b"E3C2A_ACTIVE\n"):
     return prefix.decode("utf-8")
 
 
-def verify_bound_ipc(binary, env, processes, allowed, denied, scenario, desktop=None):
+def verify_cli_text(cli, env, processes, allowed, denied):
+    logs = Path("/tmp/cli-text-logs")
+    logs.mkdir(mode=0o700)
+    env = {**env, "LANLINK_LOG_DIR": str(logs), "LANLINK_LOG_LEVEL": "INFO"}
+
+    def invoke(args, code=0, body=b""):
+        child = subprocess.run([cli, *args], input=body, capture_output=True, env=env, timeout=6)
+        require(child.returncode == code, f"C2c {args[0]} exit={child.returncode}")
+        if code:
+            require(not child.stdout, "C2c unexpected failure output")
+            return json.loads(child.stderr)
+        require(not child.stderr, "C2c unexpected diagnostic")
+        return json.loads(child.stdout)
+
+    def state():
+        return invoke(["textstatus", "--json"])
+
+    require(state() == {"ok": True, "state": "pending", "session": None},
+            "C2c pending status mismatch")
+    scope = json.loads(ip("-j", "link", "show", "dev", "chosen"))[0]["ifindex"]
+    target = f"{scope}/192.0.2.2:2425/616c6c6f776564/686f7374"
+    send = ["sendtext", "--subscribe", "--stdin", "--json", "--to", target]
+    content = "辅助入口\n多行".encode("utf-8")
+    require(invoke(send, 4, content)["error"] == "ACCESS_DENIED"
+            and state()["state"] == "pending", "C2c send activated pending session")
+
+    def launch(args):
+        child = subprocess.Popen([cli, *args], env=env, stdin=subprocess.PIPE,
+                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        processes.append(child)
+        return child
+
+    listener = launch(["listentext", "--jsonl"])
+    deadline = time.monotonic() + 4
+    while True:
+        status = state()
+        if status["state"] == "active":
+            break
+        require(time.monotonic() < deadline and listener.poll() is None,
+                "C2c listener activation timeout")
+        time.sleep(0.02)
+    require(status["session"] == "1", "C2c session mismatch")
+    require(command_line(denied, "entry") == "SENT"
+            and command_line(denied, "candidate-stimulus") == "SENT"
+            and command_line(denied, "quiet") == "QUIET", "C2c excluded link leaked")
+    require(command_line(allowed, "candidate-text") == "CANDIDATE-ACK-PASS",
+            "C2c missing inbound ACK")
+    ready, _, _ = select.select([listener.stdout], [], [], 4)
+    require(ready, "C2c no received message")
+    event = json.loads(listener.stdout.readline())
+    require(event["type"] == "text.received" and event["data"]["session"] == "1"
+            and event["data"]["body"] == "peer-fixture" and event["data"]["packet_number"] == 201,
+            "C2c incoming event mismatch")
+    require(invoke(["/receivetext", "/timeout:1", "--json"], 5)["error"] == "TIMEOUT",
+            "C2c replay or timeout mismatch")
+    require(invoke([*send[:-1], target + "00"], 4, content)["error"] == "ACCESS_DENIED",
+            "C2c wrong identity accepted")
+    sender = launch(send)
+    sender.stdin.write(content)
+    sender.stdin.close()
+    require(command_line(allowed, "cli-outbound") == "CLI-WIRE-PASS",
+            "C2c outbound exchange failed")
+    require(sender.wait(timeout=5) == 0 and not sender.stderr.read(), "C2c send failed")
+    require(json.loads(sender.stdout.read()) == {
+        "accepted": True, "session": "1", "sequence": "1", "status": "ack_matched",
+    }, "C2c send result mismatch")
+    require(command_line(allowed, "candidate-revoke") == "SENT", "C2c peer EXIT failed")
+    require(listener.wait(timeout=5) == 12 and not listener.stdout.read()
+            and json.loads(listener.stderr.read())["error"] == "DISCONNECTED",
+            "C2c listener did not close cleanly")
+    require(state()["state"] == "closed", "C2c expected terminal closure")
+    require(invoke(["stop", "--json"])["state"] == "stopped", "C2c stop failed")
+    data = b"".join(path.read_bytes() for path in logs.glob("*.log"))
+    require(b"command_completed" in data and b"peer-fixture" not in data
+            and "辅助入口".encode() not in data and b"616c6c6f776564" not in data,
+            "C2c text log privacy failure")
+    print("[PASS] C2c CLI pending, explicit stream, ACK 3, timeout, exact target, "
+          "UTF-8 4, matched ACK, disconnect and private logs", flush=True)
+
+
+def verify_bound_ipc(binary, env, processes, allowed, denied, scenario, desktop=None, cli=None):
     def launch(role):
         executable = binary
         test = "packet_state::tests::native_candidate_process_in_private_namespace"
@@ -685,6 +772,12 @@ def verify_bound_ipc(binary, env, processes, allowed, denied, scenario, desktop=
     server = launch(scenario)
     require(command_line(allowed, "candidate-discover", timeout=8)
             == "CANDIDATE-DISCOVERED", "B2c2 private discovery failed")
+    if scenario == "cli":
+        verify_cli_text(cli, env, processes, allowed, denied)
+        check(server, "[PASS] B2c2 cli stopped, port released and journal resumed at 4097")
+        require(command_line(allowed, "quiet") == "QUIET"
+                and command_line(denied, "quiet") == "QUIET", "C2c leaked after revoke")
+        return
     client = launch("ipc-client" if scenario == "ipc-kill" else scenario + "-client")
     active = b"C1B2_ACTIVE\n" if scenario == "desktop" else b"B2C2_ACTIVE\n"
     prefix = candidate_active_prefix(client, marker=active)
@@ -744,12 +837,12 @@ def verify_bound_ipc(binary, env, processes, allowed, denied, scenario, desktop=
         print("[PASS] B2c3 last client SIGKILL, no reactivation and local stop", flush=True)
 
 
-def verify_candidate(binary, host_ns, host_mount, desktop=None):
+def verify_candidate(binary, host_ns, host_mount, desktop=None, cli=None):
     require(namespace() != host_ns, "host networking refused")
     require(os.readlink("/proc/self/ns/mnt") != host_mount, "host mounts refused")
     require(os.geteuid() == 0, "mapped root required")
     empty_namespace()
-    paths = (SCRIPT, binary) if desktop is None else (SCRIPT, binary, desktop)
+    paths = [path for path in (SCRIPT, binary, desktop, cli) if path is not None]
     require(not any(str(path).startswith("/tmp/") for path in paths),
             "fixture binaries must be outside private tmpfs")
     require(not any("shared:" in line.split(" - ", 1)[0]
@@ -776,6 +869,9 @@ def verify_candidate(binary, host_ns, host_mount, desktop=None):
         denied = add_peer(processes, "excluded", "198.51.100", "excluded", host_ns)
         require(not json.loads(ip("-j", "-4", "route", "show", "default")),
                 "default route refused")
+        if cli is not None:
+            verify_bound_ipc(binary, env, processes, allowed, denied, "cli", cli=cli)
+            return
         if desktop is not None:
             index = json.loads(ip("-j", "link", "show", "dev", "chosen"))[0]["ifindex"]
             env["LANLINK_C1B2_SCOPE"] = str(index)
@@ -878,7 +974,7 @@ def verify_candidate(binary, host_ns, host_mount, desktop=None):
             cleanup(process)
 
 
-def isolated_run(binary, daemon=False, session=False, faults=False, candidate=False, desktop=None):
+def isolated_run(binary, daemon=False, session=False, faults=False, candidate=False, desktop=None, cli=None):
     args = ["unshare", "--user", "--map-root-user", "--net"]
     if daemon or candidate:
         args += ["--mount", "--propagation", "private"]
@@ -891,6 +987,8 @@ def isolated_run(binary, daemon=False, session=False, faults=False, candidate=Fa
         args += [os.readlink("/proc/self/ns/mnt")]
     if desktop is not None:
         args += ["--desktop-test", str(desktop)]
+    if cli is not None:
+        args += ["--cli-test", str(cli)]
     child = subprocess.Popen(args, start_new_session=True)
     try:
         return child.wait(timeout=60 if daemon or candidate else 40)
@@ -910,7 +1008,9 @@ def main():
     parser.add_argument("--daemon-inside", nargs=3)
     parser.add_argument("--candidate-inside", nargs=3)
     parser.add_argument("--candidate-test", type=Path)
-    parser.add_argument("--desktop-test", type=Path)
+    client = parser.add_mutually_exclusive_group()
+    client.add_argument("--desktop-test", type=Path)
+    client.add_argument("--cli-test", type=Path)
     parser.add_argument("--session-inside", nargs=2)
     parser.add_argument("--session-test", type=Path)
     parser.add_argument("--session-fault-inside", nargs=2)
@@ -919,12 +1019,16 @@ def main():
     parser.add_argument("--release-dir", type=Path)
     args = parser.parse_args()
     desktop = None
-    if args.desktop_test:
+    cli = None
+    if args.desktop_test or args.cli_test:
         require(bool(args.candidate_test) != bool(args.candidate_inside)
                 and not any((args.peer, args.inside, args.daemon_inside, args.session_inside,
                              args.session_fault_inside, args.session_test, args.session_fault_test,
-                             args.binary, args.release_dir)), "Desktop requires a candidate pair")
-        desktop = args.desktop_test.resolve(strict=True)
+                             args.binary, args.release_dir)), "client requires a candidate pair")
+        if args.desktop_test:
+            desktop = args.desktop_test.resolve(strict=True)
+        else:
+            cli = args.cli_test.resolve(strict=True)
     if args.peer:
         peer(*args.peer)
     elif args.inside:
@@ -932,7 +1036,7 @@ def main():
     elif args.daemon_inside:
         verify_daemon(Path(args.daemon_inside[0]), *args.daemon_inside[1:])
     elif args.candidate_inside:
-        verify_candidate(Path(args.candidate_inside[0]), *args.candidate_inside[1:], desktop=desktop)
+        verify_candidate(Path(args.candidate_inside[0]), *args.candidate_inside[1:], desktop=desktop, cli=cli)
     elif args.session_inside:
         verify_session(Path(args.session_inside[0]), args.session_inside[1])
     elif args.session_fault_inside:
@@ -946,7 +1050,7 @@ def main():
         result = 1
         print("[START]", datetime.datetime.now(datetime.timezone.utc).isoformat(), flush=True)
         try:
-            result = isolated_run(binary, candidate=True, desktop=desktop)
+            result = isolated_run(binary, candidate=True, desktop=desktop, cli=cli)
         finally:
             print("[END]", datetime.datetime.now(datetime.timezone.utc).isoformat(),
                   f"elapsed={time.monotonic() - started:.3f}s exit={result}", flush=True)
