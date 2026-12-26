@@ -472,7 +472,13 @@ mod tests {
         assert!(super::super::decode_daemon_request(supplied).is_err());
         let valid = encode_candidate_response("r", TextOutcome::Success(7)).unwrap();
         let json = String::from_utf8(valid).unwrap();
-        for bad in ["7", "null", r#""0""#, r#""07""#, r#""18446744073709551616""#] {
+        for bad in [
+            "7",
+            "null",
+            r#""0""#,
+            r#""07""#,
+            r#""18446744073709551616""#,
+        ] {
             let invalid = json.replace(r#""7""#, bad);
             assert!(decode_candidate_response(invalid.as_bytes(), "r").is_err());
         }
