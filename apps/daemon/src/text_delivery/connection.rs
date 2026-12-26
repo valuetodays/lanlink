@@ -23,10 +23,7 @@ impl TextOwner {
     }
 
     pub fn release_connection<T: Transport>(&mut self, session: Session<T>) -> io::Result<T> {
-        // Release any lease before borrowing the Hub for ordinary cleanup.
-        let mut session = session;
-        session.release_text();
-        self.with_hub(|hub| session.unsubscribe(hub))
+        Endpoint::Bound(self, Duration::ZERO).release(session)
     }
 }
 
@@ -45,6 +42,11 @@ fn outcome<T>(value: Result<T, ErrorCode>) -> TextOutcome<T> {
 }
 
 impl Endpoint<'_> {
+    pub(crate) fn release<T: Transport>(&mut self, mut session: Session<T>) -> io::Result<T> {
+        session.release_text();
+        self.with_hub(|hub, _| session.unsubscribe(hub))
+    }
+
     pub(crate) fn peers(&self) -> Option<&PeerTable> {
         match self {
             Self::Ordinary(_, peers) => *peers,
@@ -153,6 +155,10 @@ impl Drop for Lease {
 }
 
 impl Lease {
+    pub(crate) fn expired(&self) -> bool {
+        self.deadline.is_some_and(|end| Instant::now() >= end)
+    }
+
     pub(crate) fn valid(&self, endpoint: &Endpoint<'_>) -> io::Result<bool> {
         if !endpoint
             .shared()
@@ -285,6 +291,27 @@ mod tests {
             completed: vec![(id, SendStatus::AckMatched)],
         };
         lock(shared).unwrap().complete(batch).unwrap();
+    }
+
+    #[test]
+    fn connection_probe_cancels_replied_first_before_activation() {
+        for eof in [true, false] {
+            let shared = prepared();
+            let (mut session, wire) = subscribe();
+            assert!(matches!(tick(&mut session, &shared), Ok(Progress::Pending)));
+            assert!(lock(&shared).unwrap().first.as_ref().unwrap().replied);
+            session.probe_text();
+            assert!(lock(&shared).unwrap().first.is_some());
+            if eof {
+                wire.0.borrow_mut().eof = true;
+            } else {
+                wire.0.borrow_mut().input.push_back(1);
+            }
+            session.probe_text();
+            assert_eq!(lock(&shared).unwrap().availability, TextAvailability::Closed);
+            assert!(lock(&shared).unwrap().observe_ready(Some(7)).is_err());
+            assert!(matches!(tick(&mut session, &shared), Ok(Progress::Close)));
+        }
     }
 
     #[test]
