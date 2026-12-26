@@ -1007,3 +1007,21 @@ A1a 本批仅 Core typed 状态查询、发送请求及响应；A1b 再处理接
 - 服务在同一个 IPC 实例持有期间恢复显式初始化的独立 journal，复用候选参数校验与 Network 绑定，经 TextService 处理 Unix socket。发现后仍须匹配 epoch 的显式文本订阅。客户端分别验证提前发送、错误订阅 epoch、错误主机名和错误发送 epoch 被拒绝。
 - 正常场景核对授权链路的 ENTRY、ANSENTRY、入站文本 ACK、出站 SENDMSG、停止 EXIT，预期本端编号连续为 1～5。客户端校验入站完整身份、编号、编码、正文与 ACK 请求，再关联发送受理 ID 和 AckMatched 终态。ACK 只表示协议匹配。撤销场景由对端发送 EXIT，要求原流断开、Closed、旧会话发送及再订阅拒绝，仍可通过本机 IPC 正常停止，撤销仅报告一次。
 - 两组均检查排除链路静默、停止后无多余报文、端口与实例可重获，重新打开原 journal 后首号 4097。未本地执行 Cargo，待 PR 与独立 Main 产品和 Desktop CI。该项限定 Ubuntu 隔离网络，未验证 Windows 私有正例、真实 LAN 或发布版文本启动。普通启动保持关闭，P02 固定 #249 和实机遗留不变。
+
+## 58. P03.04B2c2 实际门禁及 B2c3 慢读与异常断开（2026-12-26）
+
+[PR #155](https://github.com/valuetodays/lanlink/pull/155) 首轮 [产品 #445](https://github.com/valuetodays/lanlink/actions/runs/51959296430) 在 rustfmt 拒绝两处布局。修正后 head `c3f39017a8d95890d5285faf7491f93c325b8e26` 的 [产品 #446](https://github.com/valuetodays/lanlink/actions/runs/51959386704) 和 [Desktop #158](https://github.com/valuetodays/lanlink/actions/runs/51959386687) 均通过。合并提交 `bb321ce2e58a70d3dd84d555049340aff3e3642a` 的独立 [Main 产品 #447](https://github.com/valuetodays/lanlink/actions/runs/51959872331) 和 [Desktop #159](https://github.com/valuetodays/lanlink/actions/runs/51959872322) 均通过。两轮各四项作业成功，日志一致。
+
+| 平台 | Core | IPC client | Daemon 常规 unit | Network 常规 | E3c1 进程 | Desktop |
+| --- | --- | --- | --- | --- | --- | --- |
+| Windows Server 2022 | 186/186 | 36/36 | 67 passed / 3 ignored | 76 passed / 2 ignored | 4/4 | 46/46 |
+| Ubuntu 22.04 | 187/187 | 32/32 | 76 passed / 4 ignored | 70 passed / 2 ignored | 4/4 | 46/46 |
+
+两轮常规零失败。Ubuntu 的 B2c2 两组独立进程通过。正常组核对本端报文 1～5、匹配 ACK 与排除链路静默。撤销组核对对端 EXIT、事件流关闭、旧会话拒绝与本机停止。两组停止均释放端口，重开原 journal 的首号均为 4097。D2a、D2b、E3c2a 拒绝与正常、E3c2b1 撤销、E3c2b2 强退与恢复均 PASS。Windows D2c 两项 refusal PASS，私有正例仍 BLOCKED。
+
+### B2c3 测试范围
+
+- 依据 §42.2，已有慢读单测及普通设备事件流压力测试，本批补充文本专用原生连接证据。双平台 Daemon 常规测试 `native_text_pressure_reclaims_only_the_unread_stream` 使用独立测试子进程和真实命名管道或 Unix socket，按快客户端消费进度发布四批各 32 条合成文本事件。每批低于单连接队列上限。检验事件编号、内容、会话状态和控制响应。
+- 慢客户端保持句柄且不读。先让快客户端和新增订阅占满全部 31 个名额，确认超额拒绝与控制通道可用，再检查慢客户端只可能收到连续的严格前缀并明确断开。最后由快客户端和后加入者核对同一条新事件，排除历史重放。该测试验证本机输送，不使用 UDP。
+- Ubuntu 在 §57 原专项追加独立场景。仅向已激活的唯一测试客户端发送 SIGKILL。两个独立观察进程分别在对端重新 ENTRY 与发送文本之前和之后检查 Closed、UDP 可重绑、候选及旧会话操作拒绝。两条链路均须静默，服务保持运行直至显式本机停止。检查只报告一次撤销，并沿用实例和 journal 恢复断言。
+- 未本地执行 Cargo，待 PR 和独立 Main 双平台产品及 Desktop CI。普通启动和仅发现模式保持关闭。P03.04C 先做 GUI 最小切片，正式前台入口仍属 P03.04D。保留 Windows 私有正例、P02 固定 #249 和实机遗留，不扩大自动化结论。
