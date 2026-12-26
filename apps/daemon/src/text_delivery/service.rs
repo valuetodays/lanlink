@@ -45,7 +45,9 @@ impl TextService {
             if !matches!(stage, Stage::Revoked) {
                 let valid = match owner.poll(start.elapsed()) {
                     Ok(changes) if owner.peers().is_some() => owner.with_hub(|hub| {
-                        changes.iter().all(|change| hub.publish_peer(change).is_ok())
+                        changes
+                            .iter()
+                            .all(|change| hub.publish_peer(change).is_ok())
                     })?,
                     _ => false,
                 };
