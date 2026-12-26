@@ -1,4 +1,4 @@
-//! A single in-memory draft. No logging, persistence or send path.
+//! A single in-memory draft. No logging or persistence.
 use eframe::egui::{self, TextBuffer};
 use lanlink_core::ipmsg_discovery::MAX_DATAGRAM_BYTES;
 use lanlink_core::ipmsg_text::{TextEncoding, message};
@@ -95,11 +95,18 @@ impl Draft {
         true
     }
 
+    pub fn text_for(&self, peer: &PeerKey) -> Option<&str> {
+        if self.peer.as_ref() != Some(peer) || self.warning.is_some() {
+            return None;
+        }
+        Some(&self.body.text)
+    }
+
     pub fn draw(&mut self, ui: &mut egui::Ui) {
         if self.peer.is_none() {
             return;
         }
-        ui.label("Local draft only. Sending is unavailable.");
+        ui.label("Draft · Enter inserts a new line");
         ui.small("Closing, switching devices or losing the connection clears this draft.");
         let before = self.body.text.clone();
         egui::ScrollArea::vertical()
