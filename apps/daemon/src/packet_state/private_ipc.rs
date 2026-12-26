@@ -134,6 +134,12 @@ pub(super) fn client(scope: u32, revoke: bool) {
     }
 
     // Hold the live stream through STOP so the normal path must emit EXIT.
+    stop_server();
+    drop(stream);
+    println!("[PASS] B2c2 typed IPC client verified");
+}
+
+fn stop_server() {
     let mut control = Connection::connect(NAMESPACE).unwrap();
     control.send("finish", "stop").unwrap();
     let reply = control.receive().unwrap();
@@ -141,6 +147,27 @@ pub(super) fn client(scope: u32, revoke: bool) {
         ipc::decode_response(&reply, "finish").unwrap(),
         Outcome::Success(State::Stopping)
     );
-    drop(stream);
-    println!("[PASS] B2c2 typed IPC client verified");
+}
+
+// Fresh client after the only subscriber was killed. The server must release
+// UDP before STOP, continue serving local control and never reauthorize.
+pub(super) fn after_client_loss(scope: u32, finish: bool) {
+    await_state(TextAvailability::Closed);
+    drop(std::net::UdpSocket::bind("0.0.0.0:2425").unwrap());
+    assert_eq!(
+        text_candidate(NAMESPACE, "again"),
+        Err(ErrorCode::AccessDenied)
+    );
+    assert_eq!(
+        text_send(NAMESPACE, "old", send_request(scope, 1)),
+        Err(ErrorCode::AccessDenied)
+    );
+    assert!(matches!(
+        text_subscribe(NAMESPACE, "replay", 1, &STOP),
+        Err(ReceiveError::Protocol(ErrorCode::AccessDenied))
+    ));
+    if finish {
+        stop_server();
+    }
+    println!("[PASS] B2c3 closed, UDP released and old epoch denied, finish={finish}");
 }
