@@ -335,7 +335,10 @@ mod tests {
         let event = decode_text_event(&frame[4..], accepted.subscription_id(), 7).unwrap();
         assert!(matches!(event.data, TextEventData::SendStatus(_)));
         drop(session);
-        assert_eq!(lock(&shared).unwrap().availability, TextAvailability::Closed);
+        assert_eq!(
+            lock(&shared).unwrap().availability,
+            TextAvailability::Closed
+        );
     }
 
     #[test]
