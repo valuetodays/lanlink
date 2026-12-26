@@ -82,7 +82,7 @@ pub(super) struct CandidateOwner<S> {
 }
 
 #[cfg(test)]
-fn recover_candidate_at<S>(
+pub(super) fn recover_candidate_at<S>(
     mut instance: Instance,
     directory: &Path,
     bind: impl FnOnce(PersistentPacketNumbers) -> io::Result<S>,
@@ -400,6 +400,124 @@ mod tests {
             let mut recovered = PacketOwner::recover(&mut instance, &fixture.directory).unwrap();
             assert_eq!(recovered.allocate().unwrap(), RESERVATION_SIZE + 1);
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "requires private E3c2 Linux network and mount namespace fixture"]
+    fn native_candidate_process_in_private_namespace() {
+        use std::net::{Ipv4Addr, UdpSocket};
+        use std::os::unix::fs::MetadataExt;
+
+        // Refuse before provisioning or binding, even when an exact ignored
+        // test is invoked directly on an ordinary machine.
+        for (kind, expected, host) in [
+            ("net", "LANLINK_E3C_NETNS", "LANLINK_E3C_HOST_NETNS"),
+            ("mnt", "LANLINK_E3C_MNTNS", "LANLINK_E3C_HOST_MNTNS"),
+        ] {
+            let expected = std::env::var(expected).expect("E3c private namespace required");
+            let host = std::env::var(host).expect("E3c private namespace required");
+            let current = fs::read_link(format!("/proc/self/ns/{kind}")).unwrap();
+            assert_ne!(expected, host);
+            assert_eq!(current.to_str(), Some(expected.as_str()));
+        }
+        let mounts = fs::read_to_string("/proc/self/mountinfo").unwrap();
+        assert!(!mounts.lines().any(|line| {
+            line.split(" - ")
+                .next()
+                .unwrap()
+                .split_whitespace()
+                .any(|field| field.starts_with("shared:"))
+        }));
+        assert!(mounts.lines().any(|line| {
+            line.split_once(" - ").is_some_and(|(left, right)| {
+                left.split_whitespace().nth(4) == Some("/tmp")
+                    && right.split_whitespace().next() == Some("tmpfs")
+            })
+        }));
+        assert_eq!(std::env::temp_dir(), Path::new("/tmp"));
+        let tmp = fs::symlink_metadata("/tmp").unwrap();
+        assert!(tmp.is_dir());
+        assert_eq!(tmp.uid(), 0);
+        assert_eq!(tmp.mode() & 0o7777, 0o1777);
+        let routes = fs::read_to_string("/proc/net/route").unwrap();
+        assert!(
+            !routes
+                .lines()
+                .skip(1)
+                .any(|row| row.split_whitespace().nth(1) == Some("00000000"))
+        );
+        let rows = lanlink_network::snapshot().unwrap();
+        let mut addresses: Vec<_> = rows
+            .iter()
+            .map(|row| row.interface.selection.address)
+            .collect();
+        addresses.sort();
+        assert_eq!(
+            addresses,
+            [
+                Ipv4Addr::LOCALHOST,
+                Ipv4Addr::new(192, 0, 2, 1),
+                Ipv4Addr::new(198, 51, 100, 1),
+            ]
+        );
+        let chosen = rows
+            .iter()
+            .find(|row| row.interface.selection.address == Ipv4Addr::new(192, 0, 2, 1))
+            .unwrap()
+            .interface
+            .selection;
+        let excluded = rows
+            .iter()
+            .find(|row| row.interface.selection.address == Ipv4Addr::new(198, 51, 100, 1))
+            .unwrap()
+            .interface
+            .selection;
+        assert_eq!((chosen.prefix, excluded.prefix), (24, 24));
+        assert_ne!(chosen.index, excluded.index);
+
+        let fixture = Fixture::new();
+        let mut instance = fixture.acquire();
+        // This is explicit first-use setup of a new isolated test fixture.
+        // run_private_fixture itself only recovers; it never initializes.
+        provision_at(&mut instance, &fixture.directory).unwrap();
+        let index = chosen.index.to_string();
+        let args: Vec<_> = [
+            "--foreground",
+            "--text-candidate",
+            &index,
+            "192.0.2.1/24",
+            "fixture",
+            "host",
+            "--ack-plaintext",
+            "--confirm-isolated-network",
+            "--confirm-no-legacy-identity",
+            "--peer",
+            "192.0.2.2:2425",
+            "allowed",
+            "host",
+        ]
+        .into_iter()
+        .map(OsString::from)
+        .collect();
+        assert!(!crate::STOP.load(Ordering::Relaxed));
+        crate::platform::prepare(false).unwrap();
+        crate::text_candidate::run_private_fixture(
+            instance,
+            &fixture.directory,
+            &args,
+            &crate::STOP,
+        )
+        .unwrap();
+        assert!(crate::STOP.load(Ordering::Relaxed));
+        // Real port and both owners must be released even though this process
+        // remains alive. Reopening the journal must burn the old reservation.
+        let port = UdpSocket::bind("0.0.0.0:2425").unwrap();
+        drop(port);
+        let mut instance = fixture.acquire();
+        let mut recovered = PacketOwner::recover(&mut instance, &fixture.directory).unwrap();
+        assert_eq!(recovered.allocate().unwrap(), RESERVATION_SIZE + 1);
+        println!("[PASS] E3c2a candidate stopped and owners recovered");
     }
 
     #[test]
