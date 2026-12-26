@@ -1,11 +1,7 @@
 //! Shared nonblocking connection state; at most one incomplete frame per direction.
 use crate::control;
+use crate::text_delivery::connection::{Endpoint, Lease};
 use lanlink_core::ipc::subscription::{SubscribeOutcome, encode_ack};
-use lanlink_core::ipc::text::subscription::encode_subscribe_response;
-use lanlink_core::ipc::text::{
-    TextAvailability, TextCommand, TextOutcome, TextRequest, encode_candidate_response,
-    encode_send_response, encode_status_response,
-};
 use lanlink_core::ipc::users::{UsersOutcome, encode_response as encode_users_response};
 use lanlink_core::ipc::users_snapshot::{encode_complete, encode_page};
 use lanlink_core::ipc::{self, ErrorCode, Outcome, State};
@@ -26,6 +22,7 @@ enum After {
     Close,
     Stop,
     Subscribe,
+    Text,
     UsersNext,
 }
 
@@ -43,6 +40,7 @@ enum Phase {
         after: After,
     },
     Subscribe,
+    Text,
     UsersNext,
     Drain {
         deadline: Instant,
@@ -62,6 +60,7 @@ pub struct Session<T> {
     stream: T,
     phase: Phase,
     subscription: Option<(SubscriptionId, String)>,
+    text: Option<Lease>,
     users: Option<SnapshotStream>,
 }
 
@@ -153,26 +152,6 @@ impl SnapshotStream {
     }
 }
 
-// Neither an ordinary connection nor a visible peer grants text access.
-// No Hub registration, network owner or packet reservation on this path.
-fn disabled_text(request: TextRequest) -> io::Result<Vec<u8>> {
-    let id = &request.request_id;
-    Ok(match request.command {
-        TextCommand::Status => {
-            encode_status_response(id, TextOutcome::Success(TextAvailability::Disabled))?
-        }
-        TextCommand::Candidate => {
-            encode_candidate_response(id, TextOutcome::Failure(ErrorCode::AccessDenied))?
-        }
-        TextCommand::Send(_) => {
-            encode_send_response(id, TextOutcome::Failure(ErrorCode::AccessDenied))?
-        }
-        TextCommand::Subscribe { .. } => {
-            encode_subscribe_response(id, TextOutcome::Failure(ErrorCode::AccessDenied))?
-        }
-    })
-}
-
 fn output(payload: Vec<u8>, deadline: Instant, after: After) -> Phase {
     let mut bytes = Vec::with_capacity(4 + payload.len());
     bytes.extend_from_slice(&(payload.len() as u32).to_be_bytes());
@@ -196,6 +175,7 @@ impl<T: Transport> Session<T> {
                 deadline: Instant::now() + ipc::FRAME_BUDGET,
             },
             subscription: None,
+            text: None,
             users: None,
         }
     }
@@ -268,20 +248,52 @@ impl<T: Transport> Session<T> {
         users: &mut UsersOwner,
         peers: Option<&PeerTable>,
     ) -> io::Result<Progress> {
+        self.poll_using(&mut Endpoint::Ordinary(hub, peers), users)
+    }
+
+    pub(crate) fn release_text(&mut self) {
+        self.text = None;
+    }
+
+    pub(crate) fn poll_using(
+        &mut self,
+        endpoint: &mut Endpoint<'_>,
+        users: &mut UsersOwner,
+    ) -> io::Result<Progress> {
+        let result = self.poll_inner(endpoint, users);
+        if !matches!(result, Ok(Progress::Pending)) {
+            self.release_text();
+        }
+        result
+    }
+
+    fn poll_inner(
+        &mut self,
+        endpoint: &mut Endpoint<'_>,
+        users: &mut UsersOwner,
+    ) -> io::Result<Progress> {
+        if let Some(lease) = &self.text
+            && !lease.valid(endpoint)?
+        {
+            return Ok(Progress::Close);
+        }
         // A revoked subscriber must not flush a previously popped frame.
         if let Some((id, _)) = &self.subscription
-            && !hub.is_subscribed(*id)
+            && !endpoint.with_hub(|hub, _| hub.is_subscribed(*id))?
         {
             return Ok(Progress::Close);
         }
         // Revocation invalidates an unfinished snapshot. A completed reply
         // already handed to the transport may still be draining.
-        if self.users.is_some() && peers.is_none() && !matches!(self.phase, Phase::Drain { .. }) {
+        if self.users.is_some()
+            && endpoint.peers().is_none()
+            && !matches!(self.phase, Phase::Drain { .. })
+        {
             return Ok(Progress::Close);
         }
         // Streaming sessions are receive-only after their one request. EOF (including
         // half-close), extra bytes and I/O failure terminate only this client.
-        if (self.subscription.is_some() || self.users.is_some())
+        if (self.subscription.is_some() || self.text.is_some() || self.users.is_some())
             && !matches!(self.phase, Phase::Drain { .. })
         {
             let mut extra = [0; 1];
@@ -327,11 +339,22 @@ impl<T: Transport> Session<T> {
                         let deadline = *deadline;
                         match ipc::decode_daemon_request(bytes)? {
                             ipc::DaemonRequest::Control(request) => {
-                                self.handle_request(request, deadline, hub, users, peers)?;
+                                endpoint.with_hub(|hub, peers| {
+                                    self.handle_request(request, deadline, hub, users, peers)
+                                })??;
                             }
                             ipc::DaemonRequest::Text(request) => {
-                                let response = disabled_text(request)?;
-                                self.phase = output(response, deadline, After::Close);
+                                if Instant::now() >= deadline {
+                                    return Ok(Progress::Close);
+                                }
+                                let (response, lease) = endpoint.dispatch(request)?;
+                                let after = if lease.is_some() {
+                                    After::Text
+                                } else {
+                                    After::Close
+                                };
+                                self.text = lease;
+                                self.phase = output(response, deadline, after);
                             }
                         }
                     }
@@ -366,6 +389,18 @@ impl<T: Transport> Session<T> {
                         After::Close => return Ok(Progress::Close),
                         After::Stop => return Ok(Progress::Stop),
                         After::Subscribe => self.phase = Phase::Subscribe,
+                        After::Text => {
+                            if self.stream.poll_read(&mut [0; 1])?.is_some()
+                                || Instant::now() >= *deadline
+                            {
+                                return Ok(Progress::Close);
+                            }
+                            self.text
+                                .as_ref()
+                                .ok_or_else(|| io::Error::other("missing text lease"))?
+                                .confirm()?;
+                            self.phase = Phase::Text;
+                        }
                         After::UsersNext => self.phase = Phase::UsersNext,
                     }
                     return Ok(Progress::Pending);
@@ -383,6 +418,13 @@ impl<T: Transport> Session<T> {
                     }
                     return Ok(Progress::Pending);
                 }
+                Phase::Text => {
+                    self.text
+                        .as_mut()
+                        .ok_or_else(|| io::Error::other("missing text stream"))?
+                        .write(&mut self.stream)?;
+                    return Ok(Progress::Pending);
+                }
                 Phase::UsersNext => {
                     let Some(stream) = &mut self.users else {
                         return Err(io::Error::other("missing snapshot stream"));
@@ -398,7 +440,7 @@ impl<T: Transport> Session<T> {
                         return Err(io::Error::other("missing subscription"));
                     };
                     let deadline = Instant::now() + ipc::FRAME_BUDGET;
-                    self.phase = match hub.pop(*id) {
+                    self.phase = match endpoint.with_hub(|hub, _| hub.pop(*id))? {
                         Ok(Some(payload)) => output(payload, deadline, After::Subscribe),
                         Ok(None) => return Ok(Progress::Pending),
                         Err(ErrorCode::SubscriptionOverflow) => output(
@@ -421,6 +463,7 @@ impl<T: Transport> Session<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use lanlink_core::ipc::text::{TextAvailability, TextCommand, TextOutcome};
     use lanlink_core::ipc::users_snapshot::{UsersRead, UsersReader};
     use lanlink_core::peer_table::{MAX_PEERS, PeerPolicy};
     use std::collections::VecDeque;
