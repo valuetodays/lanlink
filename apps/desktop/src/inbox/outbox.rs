@@ -202,7 +202,7 @@ impl Inbox {
 
     pub fn compose(&mut self, ui: &mut egui::Ui, peer: &PeerKey, online: bool, draft: &mut Draft) {
         self.outbox.draw(ui, peer);
-        draft.draw(ui);
+        let enter = draft.draw(ui);
         let Some(session) = self.send_session(online) else {
             ui.small("Send requires an online device and active subscription. Check messaging.");
             return;
@@ -210,7 +210,9 @@ impl Inbox {
         ui.small("Plaintext UTF-8 with ACK. The daemon checks permission for this device.");
         let body = draft.text_for(peer).unwrap_or_default();
         let enabled = !self.outbox.busy() && !body.trim().is_empty();
-        if ui.add_enabled(enabled, egui::Button::new("Send")).clicked()
+        let clicked = ui.add_enabled(enabled, egui::Button::new("Send")).clicked();
+        if enabled
+            && (clicked || enter)
             && let Some(worker) = &self.worker
         {
             let cancel = worker.cancel.clone();
