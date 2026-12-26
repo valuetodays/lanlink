@@ -108,16 +108,33 @@ fn bind_candidate(
     numbers: lanlink_core::packet_journal::PersistentPacketNumbers,
     on_active: Option<fn() -> io::Result<()>>,
 ) -> io::Result<DiscoveryOwner<CandidateSource<DiscoverySession>>> {
-    let source = DiscoverySession::bind_persistent_text(
+    let source = bind_source(config, numbers)?;
+    let mut candidate = CandidateSource::new(source, Some(consumer));
+    candidate.on_active = on_active;
+    Ok(DiscoveryOwner::new(Some(candidate)))
+}
+
+fn bind_source(
+    config: TextCandidateConfig,
+    numbers: lanlink_core::packet_journal::PersistentPacketNumbers,
+) -> io::Result<DiscoverySession> {
+    DiscoverySession::bind_persistent_text(
         config.selection,
         config.name.as_bytes(),
         config.host.as_bytes(),
         numbers,
         &config.allowlist,
-    )?;
-    let mut candidate = CandidateSource::new(source, Some(consumer));
-    candidate.on_active = on_active;
-    Ok(DiscoveryOwner::new(Some(candidate)))
+    )
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn bind_private_ipc(
+    args: &[OsString],
+    numbers: lanlink_core::packet_journal::PersistentPacketNumbers,
+) -> io::Result<DiscoverySession> {
+    let config = TextCandidateConfig::parse(args)
+        .ok_or_else(|| io::Error::other("invalid private text candidate"))?;
+    bind_source(config, numbers)
 }
 
 // The Linux test process uses an explicitly provisioned, isolated fixture
