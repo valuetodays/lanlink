@@ -104,3 +104,15 @@ pub(crate) fn run_fixture(mut instance: Instance) -> io::Result<()> {
         })
     })
 }
+
+#[cfg(test)]
+#[test]
+fn service_excludes_duplicate_before_prepare_and_releases_on_failure() {
+    let namespace = format!("test-users-{}-text-bind", std::process::id());
+    let held = Instance::acquire(&namespace).unwrap();
+    assert!(TextService::acquire(&namespace, || panic!("duplicate prepared")).is_err());
+    drop(held);
+    let failed = TextService::acquire(&namespace, || Err(io::ErrorKind::InvalidInput.into()));
+    assert_eq!(failed.err().unwrap().kind(), io::ErrorKind::InvalidInput);
+    let _again = Instance::acquire(&namespace).unwrap();
+}
