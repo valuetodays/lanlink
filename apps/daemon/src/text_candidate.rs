@@ -1,13 +1,18 @@
 //! Internal foreground text candidate configuration (test build only).
 //! Parsing is not native scope verification, authorization, or a grant.
 //! Do not expose this entry until E3 state consumption is ready.
+use crate::discovery::{DiscoveryOwner, Source};
 use crate::discovery_config::{alias, selection};
+use crate::packet_state::{CandidateOwner, recover_candidate};
 use lanlink_core::discovery_policy::{InterfaceSelection, Subnet};
-use lanlink_core::peer_table::PeerKey;
+use lanlink_core::peer_table::{PeerChange, PeerKey, PeerTable};
 use lanlink_core::text_policy::MAX_AUTHORIZED_PEERS;
+use lanlink_network::discovery_session::DiscoverySession;
 use std::collections::BTreeSet;
 use std::ffi::OsString;
+use std::io;
 use std::net::SocketAddrV4;
+use std::time::Duration;
 
 struct TextCandidateConfig {
     selection: InterfaceSelection,
@@ -85,11 +90,253 @@ impl TextCandidateConfig {
     }
 }
 
+// The actual native candidate remains pending: E3 must arrange state
+// consumption before permitting activation. No public dispatch in E2b2b.
+type NativeCandidate = CandidateOwner<DiscoveryOwner<CandidateSource<DiscoverySession>>>;
+
+fn prepare_native(config: TextCandidateConfig) -> io::Result<NativeCandidate> {
+    recover_candidate(|numbers| {
+        let source = DiscoverySession::bind_persistent_text(
+            config.selection,
+            config.name.as_bytes(),
+            config.host.as_bytes(),
+            numbers,
+            &config.allowlist,
+        )?;
+        Ok(DiscoveryOwner::new(Some(CandidateSource::new(
+            source, false,
+        ))))
+    })
+}
+
+trait PendingSource: Source {
+    fn pending_ready(&mut self) -> io::Result<bool>;
+    fn activate(&mut self) -> io::Result<()>;
+}
+
+impl PendingSource for DiscoverySession {
+    fn pending_ready(&mut self) -> io::Result<bool> {
+        self.pending_text_ready()
+    }
+
+    fn activate(&mut self) -> io::Result<()> {
+        self.activate_text()
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Stage {
+    Waiting,
+    Active,
+    Closed,
+}
+
+struct CandidateSource<S> {
+    source: S,
+    stage: Stage,
+    activation_prepared: bool,
+}
+
+impl<S: PendingSource> CandidateSource<S> {
+    fn new(source: S, activation_prepared: bool) -> Self {
+        Self {
+            source,
+            stage: Stage::Waiting,
+            activation_prepared,
+        }
+    }
+
+    fn poll_inner(&mut self, now: Duration) -> io::Result<Vec<PeerChange>> {
+        if self.stage == Stage::Closed {
+            return Err(io::Error::other("text candidate closed"));
+        }
+        let changes = self.source.poll(now)?;
+        if self.source.peers().is_none() {
+            return Err(io::Error::other("text candidate lost peer table"));
+        }
+        // Recheck readiness immediately after a successful poll; never
+        // activate on an old observation or if consumption is not prepared.
+        let ready = self.stage == Stage::Waiting && self.source.pending_ready()?;
+        if ready && self.activation_prepared {
+            self.source.activate()?;
+            self.stage = Stage::Active;
+        }
+        Ok(changes)
+    }
+}
+
+impl<S: PendingSource> Source for CandidateSource<S> {
+    fn poll(&mut self, now: Duration) -> io::Result<Vec<PeerChange>> {
+        let result = self.poll_inner(now);
+        if result.is_err() {
+            self.abort();
+        }
+        result
+    }
+
+    fn peers(&self) -> Option<&PeerTable> {
+        if self.stage == Stage::Closed {
+            return None;
+        }
+        self.source.peers()
+    }
+
+    fn stop(&mut self, now: Duration) -> io::Result<()> {
+        if self.stage == Stage::Closed {
+            return Ok(());
+        }
+        self.stage = Stage::Closed;
+        self.source.stop(now)
+    }
+
+    fn abort(&mut self) {
+        if self.stage != Stage::Closed {
+            self.stage = Stage::Closed;
+            self.source.abort();
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{discovery_config::Startup, packet_state::Action};
+    use lanlink_core::peer_table::PeerPolicy;
     use std::net::Ipv4Addr;
+    use std::sync::atomic::AtomicBool;
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Failure {
+        None,
+        Poll,
+        Readiness,
+        Activation,
+    }
+
+    struct Fake {
+        table: PeerTable,
+        ready: bool,
+        failure: Failure,
+        polls: usize,
+        readiness: usize,
+        activations: usize,
+        stops: usize,
+        aborts: usize,
+    }
+
+    impl Fake {
+        fn new(ready: bool, failure: Failure) -> Self {
+            Self {
+                table: PeerTable::new(PeerPolicy::default()).unwrap(),
+                ready,
+                failure,
+                polls: 0,
+                readiness: 0,
+                activations: 0,
+                stops: 0,
+                aborts: 0,
+            }
+        }
+    }
+
+    impl Source for Fake {
+        fn poll(&mut self, _: Duration) -> io::Result<Vec<PeerChange>> {
+            self.polls += 1;
+            if self.failure == Failure::Poll {
+                return Err(io::Error::other("synthetic poll failure"));
+            }
+            Ok(Vec::new())
+        }
+
+        fn peers(&self) -> Option<&PeerTable> {
+            Some(&self.table)
+        }
+
+        fn stop(&mut self, _: Duration) -> io::Result<()> {
+            self.stops += 1;
+            Ok(())
+        }
+
+        fn abort(&mut self) {
+            self.aborts += 1;
+        }
+    }
+
+    impl PendingSource for Fake {
+        fn pending_ready(&mut self) -> io::Result<bool> {
+            self.readiness += 1;
+            if self.failure == Failure::Readiness {
+                return Err(io::Error::other("synthetic readiness failure"));
+            }
+            Ok(self.ready)
+        }
+
+        fn activate(&mut self) -> io::Result<()> {
+            self.activations += 1;
+            if self.failure == Failure::Activation {
+                return Err(io::Error::other("synthetic activation failure"));
+            }
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn native_candidate_path_is_type_checked_without_binding_or_public_dispatch() {
+        let _prepare: fn(TextCandidateConfig) -> io::Result<NativeCandidate> = prepare_native;
+        let _run: fn(NativeCandidate, &AtomicBool) -> io::Result<()> =
+            crate::packet_state::run_candidate_until;
+        assert!(Startup::parse(&explicit()).is_none());
+    }
+
+    #[test]
+    fn readiness_without_prepared_consumption_never_activates() {
+        let mut candidate = CandidateSource::new(Fake::new(true, Failure::None), false);
+        for tick in 0..3 {
+            candidate.poll(Duration::from_secs(tick)).unwrap();
+        }
+        assert_eq!(candidate.source.readiness, 3);
+        assert_eq!(candidate.source.activations, 0);
+        candidate.stop(Duration::from_secs(3)).unwrap();
+        assert!(candidate.peers().is_none());
+        assert_eq!(candidate.source.stops, 1);
+    }
+
+    #[test]
+    fn prepared_candidate_activates_only_once_after_successful_ready_poll() {
+        let mut candidate = CandidateSource::new(Fake::new(false, Failure::None), true);
+        candidate.poll(Duration::ZERO).unwrap();
+        assert_eq!(candidate.source.activations, 0);
+        candidate.source.ready = true;
+        candidate.poll(Duration::from_secs(1)).unwrap();
+        candidate.poll(Duration::from_secs(2)).unwrap();
+        assert_eq!(candidate.source.polls, 3);
+        assert_eq!(candidate.source.readiness, 2);
+        assert_eq!(candidate.source.activations, 1);
+        candidate.stop(Duration::from_secs(3)).unwrap();
+        candidate.stop(Duration::from_secs(3)).unwrap();
+        assert_eq!(candidate.source.stops, 1);
+    }
+
+    #[test]
+    fn candidate_failures_are_terminal_without_retry_or_fallback() {
+        for (failure, readiness, activations) in [
+            (Failure::Poll, 0, 0),
+            (Failure::Readiness, 1, 0),
+            (Failure::Activation, 1, 1),
+        ] {
+            let mut candidate = CandidateSource::new(Fake::new(true, failure), true);
+            assert!(candidate.poll(Duration::ZERO).is_err());
+            assert!(candidate.peers().is_none());
+            assert!(candidate.poll(Duration::from_secs(1)).is_err());
+            candidate.stop(Duration::from_secs(1)).unwrap();
+            candidate.abort();
+            assert_eq!(candidate.source.polls, 1);
+            assert_eq!(candidate.source.readiness, readiness);
+            assert_eq!(candidate.source.activations, activations);
+            assert_eq!(candidate.source.aborts, 1);
+            assert_eq!(candidate.source.stops, 0);
+        }
+    }
 
     fn args(values: &[&str]) -> Vec<OsString> {
         values.iter().map(|value| OsString::from(*value)).collect()

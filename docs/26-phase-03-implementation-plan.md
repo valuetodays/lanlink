@@ -481,3 +481,22 @@ Core/Desktop 零失败、零忽略；Ubuntu 新增重复 descriptor 回归通过
 - 复用已有选择和 ASCII alias（1..64字节）约束；规范 IPv4:port（非零端口），peer 地址在唯一所选子网内且非网络/广播/本机地址；1..64 个明确完整 PeerKey，不接受空表、重复、通配、隐式候选、环境变量或后台模式。两个确认只是操作者承诺授权隔离网络、使用与旧时间种子身份不相交且同一持久历史的专用身份命名空间，不证明物理拓扑/历史真实性，也不意味着每次重启初始化新命名空间。后续真正 native bind 仍必须核验 snapshot 和全局本地地址、epoch/完整身份，不以纯解析替代该检查。
 - real isolated Instance + verified journal 的移交 seam：同一 Instance 持有期间恢复 PacketOwner，移交独占 numbers 给 binder，成功时 CandidateOwner 按字段声明顺序先析构 source 再析构 Instance；不打开真实 socket，本批 binder 使用合成 source。恢复失败不调用 binder 或 provision；bind 失败烧掉已预留区间、释放 owner，不回退其他号源。三项测试实际竞争、source drop 时 Instance 仍独占、journal lock、重开跳号；bind 失败及缺失历史不回建。候选解析四项测试覆盖精确映射、现有公开 parser 拒绝、各缺失/错误确认、边界及上限。预计每平台新增 Daemon 7（Windows 32、Ubuntu 41 passed，原3项 ignored），Core/Network/Desktop 数量不变，未本地执行 cargo，以 CI 为准。
 - E2b2b：将上述 seam 晋升至内部前台 owner 循环，与真实 DiscoverySession::bind_persistent_text 及 E2b1 readiness/截止接合；用有限、可测试 source 状态机准备显式 activate，生产 binary 在 E3 前仍不接受新参数。E3 再处理状态消费、撤销、退出及实际进程门禁，然后才公开开发 opt-in；不提前实现 P03.04 IPC/GUI/CLI。禁止使用实际家庭/公司网络自动执行实验。
+
+
+## 32. P03.03E2b2a 实证及 E2b2b 前台候选 owner 循环（2026-12-26）
+
+[PR #129](https://github.com/valuetodays/lanlink/pull/129) 产品 #376 在 fmt（九元素 slice pattern）失败，#377 双平台严格 Clippy 对固定四项分组 `chunks_exact_to_as_chunks` 失败；按实际诊断改为 `as_chunks::<4>()` 并显式拒绝 remainder，不绕过门禁。最终 head `088a07aa1691cc614802991470a9cebcbed92e39` 的 [PR 产品 #378](https://github.com/valuetodays/lanlink/actions/runs/51889110962) / [Desktop #92](https://github.com/valuetodays/lanlink/actions/runs/51889110936) 四 jobs success。实际 main `414101e7211b432dd38b76be2457b038734b06b1` 独立 [Main 产品 #379](https://github.com/valuetodays/lanlink/actions/runs/51889560746) / [Desktop #93](https://github.com/valuetodays/lanlink/actions/runs/51889560547) 四 jobs success。实际日志：
+
+| 平台 | Core | Daemon 常规 | Network 常规 | E2b2a Daemon 新增 | Desktop |
+| --- | --- | --- | --- | --- | --- |
+| Windows Server 2022 | 145/145 | 32 passed / 0 failed / 3 ignored | 53 passed / 0 failed / 2 ignored | 7/7 | 46/46 |
+| Ubuntu 22.04 | 146/146 | 41 passed / 0 failed / 3 ignored | 47 passed / 0 failed / 2 ignored | 7/7 | 46/46 |
+
+Core/Desktop 零失败、零忽略；Ubuntu D2a/D2b native exact marker PASS，Windows D2c 两 refusal PASS，私有拓扑正例 BLOCKED。E2b2a 独立门禁完成。P02 固定 #249 与实机遗留不变。
+
+### E2b2b 实施边界（本批）
+
+- 仍仅 test build 编译内部构造与候选循环，公开 Startup 不接受新参数。内部 native 构造使用 canonical Instance v1，再验证原私有 journal 目录、恢复并移交同一锁给实际 DiscoverySession::bind_persistent_text；不自动 provision、不接受另一个目录或环境默认值、不回退 legacy。函数签名类型检查但不运行真实 native bind；尚非实际进程验证。
+- CandidateSource 复用 DiscoveryOwner / Source / Instance::poll_discovery 与现有 run_until，不添加线程或监听端口。成功 poll 后立即检查 peer table、pending readiness；未准备消费（真实 native 构造固定 false）绝不 activate，仍受 Network E2b1 10 秒单调截止门禁。合成 source 测试显式预备路径：仅当本轮成功 poll 且 readiness true 才调用一次 activate；已 active 不再查询 pending 或重复激活；poll/readiness/activation 失败终止并 abort，不接受再次 poll 或回退。布尔值只用于内部门禁测试，不是产品授权/消费证明。E3 须建立真实有限消费并显式准备后才能开放实际授权；不在 E2b2b 公开启动参数。
+- 循环消费 CandidateOwner，正常停止沿既有 DiscoveryOwner::stop；源或 publication 撤销以错误返回，不继续作为普通 disabled discovery 运行；IPC 错误 unwind 及取消保证先 drop DiscoveryOwner/source，再 drop Instance。真实本机 isolated fixture 测试预取消、poll 后停止及 poll 失败三分支，使用合成 source 与实际 verified journal，重开烧掉旧预留段。
+- 预计新增 Daemon 5 项（四 candidate tests 加一 owner loop）；Windows 37、Ubuntu 46 passed，仍各3 ignored；Core/Network/Desktop 数量不变。未本地执行 cargo，实际以精确 PR/Main CI 为准。后续 E3 有界状态消费、终止撤销及实际 binary 正负例；P03.04 正式文本 IPC/CLI/GUI 不提前。
