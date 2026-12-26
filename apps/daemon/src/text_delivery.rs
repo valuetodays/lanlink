@@ -22,7 +22,14 @@ struct Frame {
     used: usize,
 }
 
+struct FirstSubscription {
+    id: TextSubscriptionId,
+    replied: bool,
+}
+
 struct State {
+    ready: Option<u64>,
+    first: Option<FirstSubscription>,
     hub: Hub,
     availability: TextAvailability,
     // At most one extra frame per registered text connection.
@@ -30,6 +37,84 @@ struct State {
 }
 
 impl State {
+    fn pending(mut hub: Hub) -> Self {
+        hub.invalidate_text_subscriptions();
+        Self {
+            ready: None,
+            first: None,
+            hub,
+            availability: TextAvailability::Pending,
+            writing: Vec::new(),
+        }
+    }
+
+    fn candidate(&self) -> Result<u64, ErrorCode> {
+        if self.availability != TextAvailability::Pending || self.first.is_some() {
+            return Err(ErrorCode::AccessDenied);
+        }
+        self.ready.ok_or(ErrorCode::AccessDenied)
+    }
+
+    fn reserve(&mut self, requested: u64) -> Result<TextSubscriptionId, ErrorCode> {
+        let epoch = match self.availability {
+            TextAvailability::Pending => self.candidate()?,
+            TextAvailability::Active(epoch) if self.live(epoch) => epoch,
+            _ => return Err(ErrorCode::AccessDenied),
+        };
+        if requested != epoch {
+            return Err(ErrorCode::AccessDenied);
+        }
+        let id = self.hub.reserve_text(epoch)?;
+        if self.availability == TextAvailability::Pending {
+            self.first = Some(FirstSubscription { id, replied: false });
+        }
+        Ok(id)
+    }
+
+    fn confirm(&mut self, id: TextSubscriptionId) -> Result<(), ErrorCode> {
+        if !self.hub.is_text_reserved(id) {
+            return Err(ErrorCode::AccessDenied);
+        }
+        if let Some(first) = &mut self.first {
+            if first.id != id || first.replied {
+                return Err(ErrorCode::AccessDenied);
+            }
+            first.replied = true;
+            return Ok(());
+        }
+        if !self.live(id.session()) {
+            return Err(ErrorCode::AccessDenied);
+        }
+        self.hub.confirm_text(id)
+    }
+
+    // A completed local reply alone cannot activate a candidate. Recheck on
+    // the next successful Network poll, including its original deadline.
+    fn observe_ready(&mut self, ready: Option<u64>) -> io::Result<bool> {
+        if self.availability != TextAvailability::Pending {
+            return Err(io::Error::other("not a pending candidate"));
+        }
+        self.ready = ready;
+        let Some(first) = &self.first else {
+            return Ok(false);
+        };
+        if ready != Some(first.id.session()) || !self.hub.is_text_reserved(first.id) {
+            self.close();
+            return Err(io::Error::other("text reservation lost"));
+        }
+        if !first.replied {
+            return Ok(false);
+        }
+        let id = first.id;
+        self.hub
+            .confirm_text(id)
+            .map_err(|_| io::Error::other("text confirmation failed"))?;
+        self.first = None;
+        self.ready = None;
+        self.availability = TextAvailability::Active(id.session());
+        Ok(true)
+    }
+
     fn live(&self, epoch: u64) -> bool {
         self.availability == TextAvailability::Active(epoch)
             && self.hub.has_live_text_subscriber(self.availability)
@@ -40,6 +125,8 @@ impl State {
     }
 
     fn close(&mut self) {
+        self.ready = None;
+        self.first = None;
         self.availability = TextAvailability::Closed;
         self.hub.invalidate_text_subscriptions();
         self.writing.clear();
@@ -47,8 +134,7 @@ impl State {
 
     fn disconnect(&mut self, id: TextSubscriptionId) {
         self.writing.retain(|frame| frame.id != id);
-        self.hub.unsubscribe_text(id);
-        if !self.live_current() {
+        if self.hub.unsubscribe_text(id) && !self.live_current() {
             self.close();
         }
     }
@@ -160,23 +246,23 @@ impl TextConsumer for Consumer {
     }
 }
 
-/// A single prepared candidate, with one existing daemon Hub. The caller
-/// authenticates connections and provisions the first explicit subscription
-/// before activation. No client request may create an owner or choose its epoch.
+/// A single explicitly prepared candidate with the daemon's existing Hub.
+/// Only the local owner may supply the pending Network source. IPC callers
+/// cannot create candidates or pick the persistent epoch.
 pub struct TextOwner {
     source: DiscoverySession,
     state: Arc<Mutex<State>>,
 }
 
 impl TextOwner {
-    pub fn activate(mut source: DiscoverySession, hub: Hub, epoch: u64) -> io::Result<Self> {
-        let state = Arc::new(Mutex::new(State {
-            hub,
-            availability: TextAvailability::Active(epoch),
-            writing: Vec::new(),
-        }));
-        source.activate_text_direct(Box::new(Consumer(Arc::clone(&state))))?;
-        Ok(Self { source, state })
+    pub fn pending(source: DiscoverySession, hub: Hub) -> io::Result<Self> {
+        if !source.has_pending_text() {
+            return Err(io::Error::other("expected pending text source"));
+        }
+        Ok(Self {
+            source,
+            state: Arc::new(Mutex::new(State::pending(hub))),
+        })
     }
 
     /// Give the daemon's ordinary control path a scoped borrow of the same
@@ -201,10 +287,20 @@ impl TextOwner {
             .map_or(TextAvailability::Closed, |state| state.availability)
     }
 
-    pub fn subscribe(&mut self, epoch: u64) -> Result<TextSubscriptionId, ErrorCode> {
-        let mut state = self.state().map_err(|_| ErrorCode::Internal)?;
-        let availability = state.availability;
-        state.hub.subscribe_text(epoch, availability)
+    /// Read cached readiness only. No poll, authorization or clock extension.
+    pub fn candidate(&self) -> Result<u64, ErrorCode> {
+        self.state().map_err(|_| ErrorCode::Internal)?.candidate()
+    }
+
+    /// Only for an authenticated connection requesting an explicit text stream.
+    pub fn reserve(&mut self, epoch: u64) -> Result<TextSubscriptionId, ErrorCode> {
+        self.state().map_err(|_| ErrorCode::Internal)?.reserve(epoch)
+    }
+
+    /// Call exactly once after the complete subscription response was written
+    /// within the frame deadline. On disconnect or write failure cancel instead.
+    pub fn confirm(&mut self, id: TextSubscriptionId) -> Result<(), ErrorCode> {
+        self.state().map_err(|_| ErrorCode::Internal)?.confirm(id)
     }
 
     pub fn disconnect(&mut self, id: TextSubscriptionId) -> io::Result<()> {
@@ -254,12 +350,22 @@ impl TextOwner {
     pub fn poll(&mut self, now: Duration) -> io::Result<Vec<PeerChange>> {
         let result = self.poll_inner(now);
         if result.is_err() {
-            self.source.abort();
+            self.abort();
         }
         result
     }
 
     fn poll_inner(&mut self, now: Duration) -> io::Result<Vec<PeerChange>> {
+        if self.availability() == TextAvailability::Pending {
+            let changes = self.source.poll(now)?;
+            let ready = self.source.ready_text_epoch()?;
+            let activate = self.state()?.observe_ready(ready)?;
+            if activate {
+                let consumer = Consumer(Arc::clone(&self.state));
+                self.source.activate_text_direct(Box::new(consumer))?;
+            }
+            return Ok(changes);
+        }
         if !self.state()?.live_current() {
             return Err(io::Error::other("no active text consumer"));
         }
@@ -277,11 +383,16 @@ impl TextOwner {
     }
 
     pub fn stop(&mut self, now: Duration) -> io::Result<()> {
-        self.source.stop(now).map(|_| ())
+        let result = self.source.stop(now).map(|_| ());
+        self.state()?.close();
+        result
     }
 
     pub fn abort(&mut self) {
         self.source.abort();
+        if let Ok(mut state) = self.state() {
+            state.close();
+        }
     }
 }
 
@@ -320,6 +431,8 @@ mod tests {
         let availability = TextAvailability::Active(7);
         let id = hub.subscribe_text(7, availability).unwrap();
         let state = State {
+            ready: None,
+            first: None,
             hub,
             availability,
             writing: Vec::new(),
