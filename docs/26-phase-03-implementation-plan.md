@@ -1174,3 +1174,21 @@ C2b 新增五项单测覆盖强制显式订阅与 stdin、8192 字节与非法�
 - 复用严格配置解析和持久绑定。三个显式确认、精确网卡与 IPv4/前缀、专用本机别名和至少一个完整对端缺一不可。有效命令才获取 v1 本机所有权，验证当前系统账户固定历史目录，恢复持久号段后绑定。禁止自动创建、修复、迁移或回退。日志只记固定生命周期标签。
 - READY 仅表示本机入口就绪。复用 TextService 的 Pending、首次订阅确认、新鲜授权复核及 Active。最后消费者丢失、撤销或故障后不重新激活，Closed 仍可本机查询和 stop。客户端没有独立 UDP 所有权。
 - 双平台产品新增实际 binary 拒绝测试。Ubuntu Desktop CI 将以 Release Daemon 与 CLI 在全新私有 user/net/mount 及 tmpfs 内测试，进程在临时根目录内按账号解析专用 home，不能触及用户编号。覆盖无历史拒绝、人工初始化、独占、收发、撤销、重启与单次接收。真实网络、系统输入法、飞秋及 P02 #249 验收不在本批。
+
+## 68. P03.04D Linux 前台入口实际证据与本轮交接（2026-12-27）
+
+[PR #165](https://github.com/valuetodays/lanlink/pull/165) 精确头 `9e00978a6151891fce717f3348f4683a2e34f177` 的 [产品 #470](https://github.com/valuetodays/lanlink/actions/runs/51981076758)、[Desktop #182](https://github.com/valuetodays/lanlink/actions/runs/51981076772) 均通过。合并提交 `5be0495575ff232dc969f3106d5e214e2ab2f19b` 的独立 Main [产品 #471](https://github.com/valuetodays/lanlink/actions/runs/51981631593)、[Desktop #183](https://github.com/valuetodays/lanlink/actions/runs/51981631575) 均通过。两轮各四项作业成功。Main 日志中 Windows Server 2022 / Ubuntu 22.04 的 CLI 单测各 23/23，Core 186/186、187/187，IPC client 36/36、32/32。Daemon 常规 68、77 通过，分别 3、4 项 ignored。Network 常规 76、70 通过，各 2 项 ignored。Desktop 常规各 70/70，Ubuntu 另有 1 项 ignored 隔离专项独立通过。
+
+| 额外门禁 | PR | 独立 Main |
+| --- | --- | --- |
+| 实际 Daemon 参数拒绝测试，Windows / Ubuntu | 各 5/5 | 各 5/5 |
+| Ubuntu Desktop 原有隔离控制器 | 2.620 秒 | 2.622 秒 |
+| Ubuntu Release CLI 与 Daemon 测试进程 | 4.073 秒 | 4.023 秒 |
+| Ubuntu 正式 Release CLI 与正式 Release Daemon | 6.229 秒 | 6.181 秒 |
+
+实际日志见 [Main Ubuntu 产品](https://github.com/valuetodays/lanlink/actions/runs/51981631593/job/160719225008)、[Windows 产品](https://github.com/valuetodays/lanlink/actions/runs/51981631593/job/160719225253)、[Ubuntu Desktop](https://github.com/valuetodays/lanlink/actions/runs/51981631575/job/160719224991)、[Windows Desktop](https://github.com/valuetodays/lanlink/actions/runs/51981631575/job/160719224714)。表中耗时来自各自隔离控制器，均 exit=0，不能用来推算 LAN 延迟。
+
+- 两平台均验证普通启动 disabled、文本订阅拒绝、旧测试候选拒绝、缺少确认、重复目标、后台模式拒绝。Windows 进一步验证完整 --text 也在参数层拒绝，D2c 私网正例继续 BLOCKED。
+- 在 Ubuntu CI 专用运行器，工作流完成 workspace 与 Desktop 的 locked 构建后执行 `python tools/desktop/verify_status.py`。D 专项仅在隔离命名空间的私有 tmpfs 内构造临时系统账户目录。无历史启动拒绝且不隐式建档或发包，显式初始化成功、再次初始化拒绝，运行期间其他维护进程不能抢占编号。
+- 正式二进制经原生 IPC 和双 veth 实测发现、订阅、入站、线 ACK 3、错误目标拒绝、UTF-8 4、匹配 ACK、撤销后断流、stop、日志隐私及端口释放。使用同一临时账户重启，首号 4097，仍为 Pending。单次接收显式激活后核对 ACK 4099、正文、最后订阅退出后 Closed、本机 stop、编号检查及端口释放。排除链路保持静默。没有使用用户真实编号或网络。
+- 当前范围为 C2 自动化与 D 的 Linux 受控入口。Windows D2c、系统输入法/字体/候选窗口、GUI/CLI 跨设备真实收发和飞秋待验收。ACK 匹配不提供认证、送达或已读保证。P02.07B3、普通账户与真实断链待集中验收，固定 #249 不变。届时先确认授权拓扑，重新枚举 IP 与接口，提供 Git Bash 单行命令和预计耗时。本轮未开展 P03.05 或后续阶段，P02、P03 均保持开放。

@@ -9,7 +9,7 @@
 | C02 | UDP 数据报与广播 | 单播/广播、边界与范围 | EXP-02/03 | in-progress（P02.03 双平台 loopback；P02.05D3b/P02.06A Linux 隔离实际 UDP，Windows 正向发现与真实 LAN 待 P02.07） |
 | C03 | 正确分帧及拒绝坏帧 | 拆分、合并、截断、超长测试 | EXP-04 | planned |
 | C04 | 发现 ≤3 s（同网段候选目标） | ≥30 次启动样本、p50/p95、失败率 | EXP-06/09 | planned |
-| C05 | 消息确认与去重 | ACK 丢失、重复与超时 | EXP-10 | in-progress（P03.02A/B/C Core 状态机、P03.03 Linux D2a/D2b 原生隔离 ACK/重试/去重/超时及 E3 实际候选进程正常/撤销/SIGKILL journal 恢复已通过 Main #401、Desktop #115；Windows D2c 私有正例 BLOCKED，正式文本 IPC/GUI/CLI 与真实 LAN 未验收；见 docs/26 §42） |
+| C05 | 消息确认与去重 | ACK 丢失、重复与超时 | EXP-10 | in-progress（P03.02A/B/C Core 状态机、P03.03 Linux D2a/D2b 原生隔离 ACK/重试/去重/超时及 E3 实际候选进程正常/撤销/SIGKILL journal 恢复已通过 Main #401、Desktop #115；P03.04 typed IPC、GUI 与 CLI 自动化及 Linux 正式前台隔离验证通过 Main #471、Desktop #183；Windows D2c 私有正例 BLOCKED，真实 LAN 未验收；见 docs/26 §42、§64～68） |
 | C06 | 10 GB+ 文件支持（候选） | 字节数、SHA-256、吞吐量、内存峰值 | EXP-08/11 | planned |
 | C07 | 连接异常可恢复 | RST、超时、断网、重连证据 | EXP-05/07 | planned |
 | C08 | 并发可控 | 连接数、延迟、RSS、错误率、背压 | EXP-12 | planned |
@@ -29,7 +29,7 @@
 | --- | --- | --- | --- | --- |
 | C19 | 跨平台工程基线 | Windows/Linux CI、版本、格式/Clippy/测试/构建与产物检查 | P00 | verified（CI + Windows 10/11、Ubuntu 实机） |
 | C20 | Daemon 与本机 IPC 生命周期 | 启停、重复启动、权限边界、异常、退出与资源释放 | P01 | verified（P01 本机范围：P01.03/.05B 双平台 CI，P01.06 Windows 11 / Ubuntu 实机 PASS；Win10 deferred；跨机器权限未实测；见 docs/22-phase-01-target-acceptance.md） |
-| C21 | CLI 正式接口 | help/version/status、文本及 JSON/JSONL 输出、退出码、事件订阅与超时；发送命令随 F01–F03 开发 | P01–P05 | in-progress（P01.03C1/C2 启动/状态/停止、P01.04A Core 订阅机制、P01.04B1/B2 Linux/Windows 实际 IPC 订阅输送 CI verified；P01.04C 正式 CLI 接收/取消/超时/格式双平台 CI verified（docs/20-event-subscriptions.md）；P01.05B 混合并发及本机权限负例 CI verified；P01.06 Windows 11 / Ubuntu 实机 PASS，Win10 deferred；网络待后续） |
+| C21 | CLI 正式接口 | help/version/status、文本及 JSON/JSONL 输出、退出码、事件订阅与超时；发送命令随 F01–F03 开发 | P01–P05 | in-progress（P01.03C1/C2 启动/状态/停止、P01.04A Core 订阅机制、P01.04B1/B2 Linux/Windows 实际 IPC 订阅输送 CI verified；P01.04C 正式 CLI 接收/取消/超时/格式双平台 CI verified（docs/20-event-subscriptions.md）；P01.05B 混合并发及本机权限负例 CI verified；P01.06 Windows 11 / Ubuntu 实机 PASS，Win10 deferred；P03.04C2 文本状态、显式收件、指定完整键发送与终态自动化及 D Linux Release 进程隔离通过，Windows 文本正例及跨机待验收，见 docs/26 §65～68） |
 | C22 | Windows ↔ Linux 文本/图片/文件 | 两端版本、双向正常/失败用例、实际内容和完整性证据 | P03–P05 | planned |
 | C23 | CLI ↔ GUI 共用常驻服务 | GUI 与 CLI 同时接入、不抢占端口、关闭客户端不停止服务 | P06 | in-progress（Desktop 与 CLI 复用同用户 IPC；PR #93/Main Desktop #12 真实本机状态、快照、订阅重连及独立退出双平台 CI verified；完整混合消息场景及真实 LAN 待验收，docs/25） |
 | C24 | 统一文件日志 | 实际日志、等级过滤、滚动/保留上限、异常、隐私、CLI stdout 隔离 | P00.03/P01/P06 | in-progress（CLI 与核心 CI 及 P00 实机 smoke 通过；Daemon 文件日志及隐私 CI verified（docs/21-phase-01-integration-verification.md）；P01.06 Windows 11 / Ubuntu 文件日志与隐私实机 PASS，Win10 deferred；Desktop 只读状态、快照和订阅固定事件日志双平台 CI verified（PR #93/Main Desktop #12，docs/25），完整 GUI 实机及消息阶段待验收） |
