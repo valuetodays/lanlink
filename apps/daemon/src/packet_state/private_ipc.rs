@@ -9,7 +9,9 @@ use lanlink_core::ipmsg_text::TextEncoding;
 use lanlink_core::peer_table::PeerKey;
 use lanlink_core::text_send::SendStatus;
 use lanlink_ipc::subscription::ReceiveError;
-use lanlink_ipc::test_fixture::{Connection, text_candidate, text_send, text_status, text_subscribe};
+use lanlink_ipc::test_fixture::{
+    Connection, text_candidate, text_send, text_status, text_subscribe,
+};
 use std::ffi::OsString;
 use std::io::{self, Write};
 use std::path::Path;
