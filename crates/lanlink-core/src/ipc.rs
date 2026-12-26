@@ -227,7 +227,7 @@ pub enum DaemonRequest {
 pub fn decode_daemon_request(payload: &[u8]) -> Result<DaemonRequest, ProtocolError> {
     let request = request_envelope(payload)?;
     match request.method.as_str() {
-        "text_status" | "text_send" | "text_subscribe" => {
+        "text_status" | "text_candidate" | "text_send" | "text_subscribe" => {
             text::decode_envelope(request).map(DaemonRequest::Text)
         }
         _ => empty_request(request).map(DaemonRequest::Control),
