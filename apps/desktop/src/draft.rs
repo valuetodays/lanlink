@@ -12,6 +12,10 @@ struct Body {
 }
 
 impl TextBuffer for Body {
+    fn type_id(&self) -> std::any::TypeId {
+        std::any::TypeId::of::<Self>()
+    }
+
     fn is_mutable(&self) -> bool {
         true
     }
@@ -169,6 +173,40 @@ mod tests {
             assert!(!draft.finish_edit(before));
             assert!(draft.body.text == "keep");
         }
+    }
+
+    #[test]
+    fn egui_paste_replaces_selection_atomically() {
+        let ctx = egui::Context::default();
+        let mut draft = Draft::default();
+        draft.bind(&ctx, Some(&peer(b"host")));
+        let frame = |draft: &mut Draft, events| {
+            let input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| draft.draw(ui));
+            });
+        };
+        let select_all = egui::Event::Key {
+            key: egui::Key::A,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::COMMAND,
+        };
+        frame(&mut draft, vec![]);
+        ctx.memory_mut(|memory| memory.request_focus(editor_id()));
+        frame(&mut draft, vec![egui::Event::Paste("first".into())]);
+        assert!(draft.body.text == "first");
+        let valid = egui::Event::Paste("second\nline".into());
+        frame(&mut draft, vec![select_all.clone(), valid]);
+        assert!(draft.body.text == "second\nline");
+        let excess = egui::Event::Paste("x".repeat(MAX_DATAGRAM_BYTES + 1));
+        frame(&mut draft, vec![select_all, excess]);
+        assert!(draft.body.text == "second\nline");
+        assert!(draft.warning.is_some());
     }
 
     #[test]
