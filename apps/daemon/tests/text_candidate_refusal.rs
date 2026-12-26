@@ -152,6 +152,29 @@ fn public_help_does_not_advertise_unverified_candidate() {
     assert!(stdout.contains("--foreground"));
     assert!(stdout.contains("--discover"));
     assert!(!stdout.contains("--text-candidate"));
-    assert!(!stdout.contains("--confirm-isolated-network"));
-    assert!(!stdout.contains("--confirm-no-legacy-identity"));
+    assert_eq!(
+        stdout.contains("--foreground --text "),
+        cfg!(target_os = "linux")
+    );
+    for flag in ["--confirm-isolated-network", "--confirm-no-legacy-identity"] {
+        assert_eq!(stdout.contains(flag), cfg!(target_os = "linux"));
+    }
+}
+
+#[test]
+fn foreground_text_rejects_partial_authority_before_startup() {
+    let mut full = EXPLICIT.to_vec();
+    full[1] = "--text";
+    #[cfg(target_os = "windows")]
+    refused(&full);
+    for position in [6, 7, 8, 9, 10, 11, 12] {
+        let mut incomplete = full.clone();
+        incomplete.remove(position);
+        refused(&incomplete);
+    }
+    let mut duplicate = full.clone();
+    duplicate.extend_from_slice(&full[9..]);
+    refused(&duplicate);
+    full[0] = "--background";
+    refused(&full);
 }

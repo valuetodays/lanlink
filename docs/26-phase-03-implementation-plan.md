@@ -1161,3 +1161,16 @@ C2b 新增五项单测覆盖强制显式订阅与 stdin、8192 字节与非法�
 - Ubuntu Desktop 工作流在 locked Release 构建后由 python tools/desktop/verify_status.py 启动独立 CLI 专项。使用同一轮实际 Release CLI 和 Daemon 测试程序，先要求私有 user/net/mount namespace、新建 tmpfs、无默认路由与双 veth，再开放隔离 v1 端点和临时 journal。独立于原 Desktop 专项。
 - 检查 Pending 发送拒绝、显式订阅、授权入站与线 ACK、无重放超时、错误目标拒绝、多行 UTF-8 报文及 ACK、撤销断流、本机 stop、排除链路、日志隐私、端口释放和持久编号。只使用合成数据。Windows 不用 Linux 结果代替正例。
 - 本批不开放产品前台。等待双平台 PR 和独立 Main 的实际结果。P02 #249 与所有实机遗留不变。
+
+## 67. P03.04C2c 实际门禁与 D 前台入口评审（2026-12-27）
+
+[PR #164](https://github.com/valuetodays/lanlink/pull/164) 精确头 `199a807a692065117afe9fb1b7c2026ad12cbaef` 的 [产品 #468](https://github.com/valuetodays/lanlink/actions/runs/51979608198)、[Desktop #180](https://github.com/valuetodays/lanlink/actions/runs/51979608215) 均通过。合并提交 `c8e041050ad34503bed8960d04b999a8aef82dd8` 的独立 Main [产品 #469](https://github.com/valuetodays/lanlink/actions/runs/51980149892)、[Desktop #181](https://github.com/valuetodays/lanlink/actions/runs/51980149941) 均通过。两轮各四项作业成功。Main 日志中 Windows Server 2022 / Ubuntu 22.04 的 CLI 单测各 23/23，Core 186/186、187/187，IPC client 36/36、32/32。Daemon 常规 68、77 通过，分别 3、4 项 ignored。Network 常规 76、70 通过，各 2 项 ignored。Desktop 常规各 70/70，Ubuntu 另有 1 项 ignored 隔离专项独立通过。
+
+两平台实际 CLI 均验证 Daemon 未启动、默认 disabled、单次和持续订阅拒绝、状态不变。Ubuntu 私有 CLI 控制器 PR 3.973 秒、Main 4.024 秒，均验证 Pending 发送拒绝、显式订阅激活、入站 201 与 ACK 3、仅新消息及超时、完整目标与错键拒绝、多行 UTF-8 4 与 ACK 匹配、对端退出后断流、日志隐私、端口释放及编号 4097。该项使用 Release CLI 与独立 Daemon 测试进程。C2 的自动化范围通过。
+
+### D 决策与边界
+
+- 仅 Linux 正式前台使用 --text。Windows D2c 私有网络正例仍受阻，保持参数层拒绝，不提供绕过开关。保留两平台 --text-candidate 拒绝及原诊断测试，不能以测试消费者接入产品。未启用时、后台、仅发现及维护模式无变化。
+- 复用严格配置解析和持久绑定。三个显式确认、精确网卡与 IPv4/前缀、专用本机别名和至少一个完整对端缺一不可。有效命令才获取 v1 本机所有权，验证当前系统账户固定历史目录，恢复持久号段后绑定。禁止自动创建、修复、迁移或回退。日志只记固定生命周期标签。
+- READY 仅表示本机入口就绪。复用 TextService 的 Pending、首次订阅确认、新鲜授权复核及 Active。最后消费者丢失、撤销或故障后不重新激活，Closed 仍可本机查询和 stop。客户端没有独立 UDP 所有权。
+- 双平台产品新增实际 binary 拒绝测试。Ubuntu Desktop CI 将以 Release Daemon 与 CLI 在全新私有 user/net/mount 及 tmpfs 内测试，进程在临时根目录内按账号解析专用 home，不能触及用户编号。覆盖无历史拒绝、人工初始化、独占、收发、撤销、重启与单次接收。真实网络、系统输入法、飞秋及 P02 #249 验收不在本批。

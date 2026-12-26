@@ -75,16 +75,15 @@ impl<'a> PacketOwner<'a> {
     }
 }
 
-// Internal test seam for transferring the recovered journal to a candidate
-// source without releasing the very same Instance. No binary dispatch yet.
+// Transfer the recovered journal without releasing the same Instance.
 // Rust drops fields in declaration order: source (journal) before Instance.
-#[cfg(test)]
+#[cfg(any(test, target_os = "linux"))]
 pub(super) struct CandidateOwner<S> {
     source: S,
     instance: Instance,
 }
 
-#[cfg(test)]
+#[cfg(any(test, target_os = "linux"))]
 pub(super) fn recover_candidate_at<S>(
     mut instance: Instance,
     directory: &Path,
@@ -100,13 +99,21 @@ pub(super) fn recover_candidate_at<S>(
 
 // The internal native path always uses the canonical owner and verified
 // directory, never an externally supplied path or automatic initialization.
-#[cfg(test)]
+#[cfg(any(test, target_os = "linux"))]
 pub(super) fn recover_candidate<S>(
     bind: impl FnOnce(PersistentPacketNumbers) -> io::Result<S>,
 ) -> io::Result<CandidateOwner<S>> {
     let instance = Instance::acquire("v1")?;
     let directory = native::verify_packet_state_directory()?;
     recover_candidate_at(instance, &directory, bind)
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn open_text(
+    config: crate::text_config::TextCandidateConfig,
+) -> io::Result<crate::text_delivery::TextService> {
+    let bound = recover_candidate(|numbers| crate::text_config::bind_source(config, numbers))?;
+    crate::text_delivery::TextService::from_pending(bound.instance, bound.source)
 }
 
 // Consume the owner so every return (including IPC failure) drops the source

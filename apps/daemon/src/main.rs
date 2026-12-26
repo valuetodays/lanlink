@@ -17,6 +17,8 @@ mod session;
 mod snapshot_tests;
 #[cfg(test)]
 mod text_candidate;
+#[cfg(any(test, target_os = "linux"))]
+mod text_config;
 pub mod text_delivery;
 
 static STOP: AtomicBool = AtomicBool::new(false);
@@ -112,6 +114,36 @@ fn run_daemon(startup: discovery_config::Startup) -> Result<(), RunFailure> {
     Ok(())
 }
 
+#[cfg(target_os = "linux")]
+fn run_text(config: text_config::TextCandidateConfig) -> io::Result<()> {
+    let start = Instant::now();
+    let logger = Logger::new(LogConfig::from_env()?, Role::Daemon)?;
+    platform::prepare(false)?;
+    let mut service = match packet_state::open_text(config) {
+        Ok(service) => service,
+        Err(error) => {
+            record(&logger, "text_start_rejected", 1, start.elapsed())?;
+            return Err(error);
+        }
+    };
+    record(&logger, "started", 0, start.elapsed())?;
+    {
+        let mut stdout = io::stdout().lock();
+        writeln!(stdout, "READY")?;
+        stdout.flush()?;
+    }
+    // READY only marks local readiness. Activation requires a confirmed
+    // subscriber and a fresh owner poll. Revocation keeps local stop usable.
+    run_until(&STOP, || {
+        if service.poll()? {
+            record(&logger, "text_revoked", 1, start.elapsed())?;
+        }
+        Ok(())
+    })?;
+    service.stop()?;
+    record(&logger, "stopped", 0, start.elapsed())
+}
+
 fn main() -> ExitCode {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     if args.len() == 1 && args[0] == "--help" {
@@ -125,6 +157,15 @@ fn main() -> ExitCode {
              lanlink-daemon --foreground --discover INDEX IPV4/PREFIX NAME HOST --ack-plaintext\n\
              NAME and HOST must be nonsecret aliases; discovery is unauthenticated plaintext.\n\
              Only enable on a network you are authorized to use. Default: disabled."
+        );
+        #[cfg(target_os = "linux")]
+        println!(
+            "Isolated plaintext text session (Linux foreground only):\n\
+             --foreground --text INDEX IPV4/PREFIX NAME HOST --ack-plaintext\n\
+             --confirm-isolated-network --confirm-no-legacy-identity\n\
+             --peer IPV4:PORT NAME HOST [--peer IPV4:PORT NAME HOST ...]\n\
+             Requires existing packet state, dedicated aliases and an explicit subscriber.\n\
+             No authentication, delivery guarantee or automatic fallback."
         );
         return ExitCode::SUCCESS;
     }
@@ -140,6 +181,16 @@ fn main() -> ExitCode {
             }
             Err(_) => {
                 eprintln!("Error: packet state maintenance rejected.");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    #[cfg(target_os = "linux")]
+    if let Some(config) = text_config::TextCandidateConfig::foreground(&args) {
+        return match run_text(config) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(_) => {
+                eprintln!("Error: foreground text startup or lifecycle failed.");
                 ExitCode::FAILURE
             }
         };
