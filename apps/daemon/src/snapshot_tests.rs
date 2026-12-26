@@ -690,3 +690,44 @@ fn native_peer_pressure() {
         start.elapsed()
     );
 }
+
+#[test]
+fn native_disabled_text_process_denies_even_a_visible_peer() {
+    use lanlink_core::ipc::text::{TextAvailability, TextSendRequest};
+    use lanlink_core::ipmsg_text::TextEncoding;
+    use lanlink_ipc::test_fixture::{text_send, text_status, text_subscribe};
+
+    let namespace = format!("test-users-{}-text", std::process::id());
+    let (mut child, _signals) = fixture(&namespace, 1);
+    assert_eq!(
+        text_status(&namespace, "before"),
+        Ok(TextAvailability::Disabled)
+    );
+    let QueryResult::Snapshot(snapshot) = query(&namespace, "visible").unwrap() else {
+        panic!("expected a visible peer");
+    };
+    assert_eq!(snapshot.total(), 1);
+    let send = TextSendRequest {
+        session: 7,
+        peer: snapshot.rows()[0].key.clone(),
+        encoding: TextEncoding::Utf8,
+        body: "synthetic".into(),
+        request_ack: true,
+    };
+    assert_eq!(
+        text_send(&namespace, "attempt", send),
+        Err(ErrorCode::AccessDenied)
+    );
+    let stop = AtomicBool::new(false);
+    assert!(matches!(
+        text_subscribe(&namespace, "subscribe", 7, &stop),
+        Err(ReceiveError::Protocol(ErrorCode::AccessDenied))
+    ));
+    assert_eq!(
+        text_status(&namespace, "after"),
+        Ok(TextAvailability::Disabled)
+    );
+    control(&namespace, "status", State::Running);
+    control(&namespace, "stop", State::Stopping);
+    child.wait();
+}
