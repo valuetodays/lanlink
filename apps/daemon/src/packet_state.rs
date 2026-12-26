@@ -477,13 +477,33 @@ mod tests {
         assert_ne!(chosen.index, excluded.index);
 
         let scenario = std::env::var("LANLINK_E3C_SCENARIO").unwrap();
-        assert!(matches!(scenario.as_str(), "normal" | "revoke"));
+        assert!(matches!(
+            scenario.as_str(),
+            "normal" | "revoke" | "crash" | "recover"
+        ));
 
-        let fixture = Fixture::new();
+        // Only the two crash/recovery processes share this fixed fixture,
+        // after the private network and tmpfs guards above have passed.
+        let fixture = if matches!(scenario.as_str(), "crash" | "recover") {
+            let namespace = "packet-e3c-crash".to_owned();
+            let directory = std::env::temp_dir().join(format!("lanlink-{namespace}"));
+            if scenario == "crash" {
+                native::create_fixture_directory(&directory).unwrap();
+            }
+            Fixture {
+                directory,
+                namespace,
+            }
+        } else {
+            Fixture::new()
+        };
         let mut instance = fixture.acquire();
-        // This is explicit first-use setup of a new isolated test fixture.
-        // run_private_fixture itself only recovers; it never initializes.
-        provision_at(&mut instance, &fixture.directory).unwrap();
+        // The second process is recovery-only; never recreate missing history.
+        if scenario == "recover" {
+            inspect_at(&mut instance, &fixture.directory).unwrap();
+        } else {
+            provision_at(&mut instance, &fixture.directory).unwrap();
+        }
         let index = chosen.index.to_string();
         let args: Vec<_> = [
             "--foreground",
@@ -511,6 +531,7 @@ mod tests {
             &args,
             &crate::STOP,
         );
+        assert_ne!(scenario, "crash", "crash fixture returned before SIGKILL");
         if scenario == "revoke" {
             assert_eq!(result.unwrap_err().to_string(), "text candidate revoked");
             assert!(!crate::STOP.load(Ordering::Relaxed));
@@ -524,9 +545,16 @@ mod tests {
         drop(port);
         let mut instance = fixture.acquire();
         let mut recovered = PacketOwner::recover(&mut instance, &fixture.directory).unwrap();
-        assert_eq!(recovered.allocate().unwrap(), RESERVATION_SIZE + 1);
+        let expected = if scenario == "recover" {
+            RESERVATION_SIZE * 2 + 1
+        } else {
+            RESERVATION_SIZE + 1
+        };
+        assert_eq!(recovered.allocate().unwrap(), expected);
         if scenario == "revoke" {
             println!("[PASS] E3c2b1 candidate revoked and owners recovered");
+        } else if scenario == "recover" {
+            println!("[PASS] E3c2b2 recovered candidate stopped and owners recovered");
         } else {
             println!("[PASS] E3c2a candidate stopped and owners recovered");
         }

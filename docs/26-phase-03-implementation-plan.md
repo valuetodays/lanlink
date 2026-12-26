@@ -655,3 +655,22 @@ Core/Desktop 零失败、零忽略；Ubuntu D2a/D2b exact PASS，Windows D2c 两
 - 在既有严格 private user/net/mount namespace、tmpfs 与 native topology 门禁之后，同一 exact ignored test-build 入口要求明确 `LANLINK_E3C_SCENARIO=normal|revoke`。controller 分别启动两个实际进程，各自显式初始化新 fixture journal（非 canonical account），不共用编号、peer 状态或 Instance。无 opt-in 拒绝依旧先于任何 provision/bind。
 - 两种场景都保留 pending 无 ACK、ANSENTRY、显式 activation marker、单次文本 ACK、排除网卡静默断言。normal 保留 SIGTERM + EXIT；revoke 不发送外部 STOP 或 signal，允许 peer 发送匹配身份与 endpoint 的实际 EXIT，要求 `run_private_fixture` 返回 terminal “text candidate revoked” 且 STOP flag 仍 false。进程内正常释放后重新 bind UDP 2425、获得同一 Instance、从下一 reservation 分配编号，才输出独立 E3c2b1 marker。终态错误是既有 owner 的通用撤销错误；本批通过 wire 刺激、active 前置条件及终态合证，不单独依据其错误字符串区分所有内部失败原因。
 - controller 必须观测实际子进程自行结束、exact 1 pass、专属恢复 marker，允许链路无多余报文；再发送 ENTRY 与文本，仍需 quiet，排除链路同样 quiet。无重试、不扩大 ACK 时间、不改变授权/生产入口。正常和撤销两个 exact run 均必须通过现有 CI 专项，常规统计不变。本批未本地执行 cargo 或网络，实际以 PR/Main 日志为准。
+
+## 41. E3c2b1 独立 Main 实证及 E3c2b2 实际强制终止/跨进程恢复（2026-12-26）
+
+[PR #138](https://github.com/valuetodays/lanlink/pull/138) head `fe38b69526cbe6599c96711f2d4f70190f94a73c` 的 [PR 产品 #398](https://github.com/valuetodays/lanlink/actions/runs/51914539156) / [Desktop #112](https://github.com/valuetodays/lanlink/actions/runs/51914539146) 四 jobs success。实际 main `58eb22e2733c980b5767413329b9f9f267555bb2` 独立 [Main 产品 #399](https://github.com/valuetodays/lanlink/actions/runs/51917023516) / [Desktop #113](https://github.com/valuetodays/lanlink/actions/runs/51917023505) 四 jobs success。两轮 Ubuntu 实际日志均含 E3c2a normal PASS、E3c2b1 candidate revoked and owners recovered PASS、active peer EXIT / terminal revocation / no fallback PASS；实际 Main：
+
+| 平台 | Core | Daemon 常规 unit | Network 常规 | E3c1 实际进程 integration | Desktop |
+| --- | --- | --- | --- | --- | --- |
+| Windows Server 2022 | 146/146 | 45 passed / 0 failed / 3 ignored | 61 passed / 0 failed / 2 ignored | 4/4 | 46/46 |
+| Ubuntu 22.04 | 147/147 | 54 passed / 0 failed / 4 ignored | 55 passed / 0 failed / 2 ignored | 4/4 | 46/46 |
+
+Core/Desktop 零失败、零忽略；Ubuntu D2a/D2b exact PASS；Windows D2c 两 refusal PASS、私有拓扑正例 BLOCKED。E3c2b1 自动化研发门禁完成，不替代异终止跨进程、canonical account 或真实 Windows/LAN 验收。
+
+### E3c2b2（本批）
+
+- 复用 E3c2a/b1 的严格私有 user/net/mount namespace、private propagation、tmpfs、无默认路由和精确合成拓扑。普通 binary 不变；新增场景仅在现有 exact ignored test-build 入口通过隔离检查后生效。原 normal/revoke 两个独立场景及无 opt-in 拒绝仍为必需。
+- `crash` 场景显式新建固定私有 fixture namespace `packet-e3c-crash` 和独立 tmpfs journal；`recover` 场景使用同一个 Instance namespace 及路径，先验证既存 journal，绝不调用 provision。原普通账户 canonical journal 与 IPC endpoint 不接触；固定路径只在 private tmpfs 内有效。
+- 实际 peer 首轮验证 ENTRY=1、pending 无 ACK、ANSENTRY=2、同步 active 后 ACK=3、排除链路 quiet。确认 child 仍活跃后只对该子进程发 SIGKILL；要求精确负退出码、无正常测试通过，且 journal 设备/inode/大小未在终止时变化，双链路 quiet，无正常 EXIT。该预期信号终止单独判定，不冒充成功退出。
+- 启动全新 recover candidate，无重试地真正取得同一 Instance、journal、UDP 2425；peer 检查下一预留区间（现行 RESERVATION_SIZE=4096）的独立实际 wire 编号 ENTRY=4097、ANSENTRY=4098、ACK=4099、EXIT=4100。复用相同远端身份/消息编号，在新发现前仍无 ACK，必须重新发现并等待显式 active marker。新进程 active 后核对原 journal 的设备/inode 不变且文件追加增长，非重建；走 SIGTERM 正常结束，进程内部验证真实 UDP/Instance 可再占有且下一编号为 8193，exact 1 pass 及专用恢复 marker 同时满足，双链路无额外报文。固定 wire 断言是当前预留区间的独立回归证据，若未来批准调整区间须同步更新该实验。
+- 不改产品运行时、授权规则、协议、默认行为及 workflow 超时；保留原 ACK 截止、不重试。常规统计不变；现有 Linux 专项中四次实际进程启动（其中一次预期 SIGKILL，不计四次成功退出）。这是 tmpfs 上进程终止实验，不代表断电持久性、实际磁盘崩溃恢复或 Windows 私有正例。未本地运行 cargo/网络，实际以 PR/Main 为准。E3 收尾和 P03.04 正式 IPC/GUI/CLI 不提前；P02 固定 #249 及全部实机遗留不变。

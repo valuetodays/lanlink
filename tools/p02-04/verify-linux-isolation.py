@@ -199,13 +199,15 @@ def peer(network, name, host_ns):
                     print("SESSION-FAULTS-PASS", flush=True)
                 else:
                     raise RuntimeError("D2b unexpected traffic after revocation")
-            elif command == "candidate-discover":
+            elif command in ("candidate-discover", "candidate-recovered-discover"):
+                first = 4097 if command == "candidate-recovered-discover" else 1
+
                 def expect(expected):
                     data, source = receive_peer(sock, network, name, 3)
                     require(source == (network + ".1", PORT) and data == expected,
                             "E3c2a unexpected candidate wire sequence")
 
-                expect(b"1:1:fixture:host:1:")
+                expect(f"1:{first}:fixture:host:1:".encode())
                 text = b"1:201:allowed:host:288:peer-fixture\0"
                 sock.sendto(text, (network + ".1", PORT))
                 try:
@@ -215,15 +217,16 @@ def peer(network, name, host_ns):
                 else:
                     raise RuntimeError("E3c2a pending candidate acknowledged text")
                 sock.sendto(b"1:1:allowed:host:1:", (network + ".255", PORT))
-                expect(b"1:2:fixture:host:3:")
+                expect(f"1:{first + 1}:fixture:host:3:".encode())
                 print("CANDIDATE-DISCOVERED", flush=True)
-            elif command == "candidate-text":
+            elif command in ("candidate-text", "candidate-recovered-text"):
+                number = 4099 if command == "candidate-recovered-text" else 3
                 # The controller waits for explicit activation before this
                 # one transmission, not merely the discovery response.
                 sock.sendto(b"1:201:allowed:host:288:peer-fixture\0", (network + ".1", PORT))
                 data, source = receive_peer(sock, network, name, 3)
                 require(source == (network + ".1", PORT)
-                        and data == b"1:3:fixture:host:33:201\0",
+                        and data == f"1:{number}:fixture:host:33:201\0".encode(),
                         "E3c2a unexpected candidate ACK")
                 print("CANDIDATE-ACK-PASS", flush=True)
             elif command == "candidate-revoke":
@@ -235,10 +238,11 @@ def peer(network, name, host_ns):
                     (network + ".1", PORT),
                 )
                 print("SENT", flush=True)
-            elif command == "candidate-exit":
+            elif command in ("candidate-exit", "candidate-recovered-exit"):
+                number = 4100 if command == "candidate-recovered-exit" else 4
                 data, source = receive_peer(sock, network, name, 3)
                 require(source == (network + ".1", PORT)
-                        and data == b"1:4:fixture:host:2:", "candidate EXIT mismatch")
+                        and data == f"1:{number}:fixture:host:2:".encode(), "candidate EXIT mismatch")
                 print("CANDIDATE-EXIT-PASS", flush=True)
             elif command == "text-negative":
                 sock.sendto(b"1:203:allowed:host:32:broadcast\0", (network + ".255", PORT))
@@ -663,9 +667,13 @@ def verify_candidate(binary, host_ns, host_mount):
         denied = add_peer(processes, "excluded", "198.51.100", "excluded", host_ns)
         require(not json.loads(ip("-j", "-4", "route", "show", "default")),
                 "default route refused")
-        for scenario in ("normal", "revoke"):
-            # Each scenario is a separate exact candidate process with a
-            # freshly provisioned fixture; the same topology stays isolated.
+        journal = Path("/tmp/lanlink-packet-e3c-crash/numbers.v1")
+        require(not journal.parent.exists(), "crash fixture must be fresh")
+        checkpoint = None
+        for scenario in ("normal", "revoke", "crash", "recover"):
+            # All are separate candidate processes. Only crash/recover share
+            # an explicitly provisioned journal and Instance in private tmpfs.
+            command = "candidate-recovered" if scenario == "recover" else "candidate"
             child = subprocess.Popen(
                 [str(binary), "--exact",
                  "packet_state::tests::native_candidate_process_in_private_namespace",
@@ -675,21 +683,50 @@ def verify_candidate(binary, host_ns, host_mount):
                 stderr=subprocess.PIPE, text=True,
             )
             processes.append(child)
-            require(command_line(allowed, "candidate-discover", timeout=8)
+            require(command_line(allowed, command + "-discover", timeout=8)
                     == "CANDIDATE-DISCOVERED", "candidate discovery failed")
             prefix = candidate_active_prefix(child)
-            require(command_line(allowed, "candidate-text", timeout=5)
+            require(command_line(allowed, command + "-text", timeout=5)
                     == "CANDIDATE-ACK-PASS", "candidate text exchange failed")
             require(command_line(denied, "entry") == "SENT", "excluded ENTRY stimulus failed")
             require(command_line(denied, "candidate-stimulus") == "SENT",
                     "excluded text stimulus failed")
             require(command_line(denied, "quiet") == "QUIET", "excluded candidate traffic leaked")
             require(child.poll() is None, "candidate exited before requested stop")
-            if scenario == "normal":
+            if scenario == "crash":
+                checkpoint = journal.stat()
+                require(checkpoint.st_size > 0, "empty crash journal")
+                child.kill()
+                stdout, stderr = child.communicate(timeout=8)
+                stdout = prefix + stdout
+                print(stdout, end="", flush=True)
+                if stderr:
+                    print(stderr, end="", file=sys.stderr, flush=True)
+                require(child.returncode == -signal.SIGKILL
+                        and "test result: ok." not in stdout,
+                        "candidate did not terminate via SIGKILL")
+                after = journal.stat()
+                require((after.st_dev, after.st_ino, after.st_size)
+                        == (checkpoint.st_dev, checkpoint.st_ino, checkpoint.st_size),
+                        "crash journal changed at termination")
+                require(command_line(allowed, "quiet") == "QUIET", "crash emitted EXIT")
+                require(command_line(denied, "quiet") == "QUIET", "crash leaked traffic")
+                print("[PASS] E3c2b2 active candidate killed, original journal retained",
+                      flush=True)
+                continue
+            if scenario == "recover":
+                after = journal.stat()
+                require(checkpoint is not None
+                        and (after.st_dev, after.st_ino) == (checkpoint.st_dev, checkpoint.st_ino)
+                        and after.st_size > checkpoint.st_size,
+                        "recovery did not append to original journal")
+            if scenario in ("normal", "recover"):
                 child.terminate()
-                require(command_line(allowed, "candidate-exit") == "CANDIDATE-EXIT-PASS",
+                require(command_line(allowed, command + "-exit") == "CANDIDATE-EXIT-PASS",
                         "candidate EXIT not observed")
-                marker = "[PASS] E3c2a candidate stopped and owners recovered"
+                marker = ("[PASS] E3c2b2 recovered candidate stopped and owners recovered"
+                          if scenario == "recover" else
+                          "[PASS] E3c2a candidate stopped and owners recovered")
             else:
                 # Revocation is a real peer EXIT. No external STOP or signal
                 # can satisfy this case; the candidate must return on its own.
@@ -707,7 +744,7 @@ def verify_candidate(binary, host_ns, host_mount):
             if scenario == "normal":
                 print("[PASS] E3c2a pending refusal, active ACK, EXIT and excluded link quiet",
                       flush=True)
-            else:
+            elif scenario == "revoke":
                 require(command_line(allowed, "quiet") == "QUIET", "revocation emitted EXIT")
                 require(command_line(allowed, "entry") == "SENT", "reentry stimulus failed")
                 require(command_line(allowed, "candidate-stimulus") == "SENT",
@@ -715,6 +752,10 @@ def verify_candidate(binary, host_ns, host_mount):
                 require(command_line(allowed, "quiet") == "QUIET",
                         "candidate responded after terminal revocation")
                 print("[PASS] E3c2b1 active peer EXIT, terminal revocation and no fallback",
+                      flush=True)
+            else:
+                require(command_line(allowed, "quiet") == "QUIET", "recovered EXIT repeated")
+                print("[PASS] E3c2b2 fresh authorization, native wire 4097-4100 and journal reuse",
                       flush=True)
     finally:
         for process in reversed(processes):
