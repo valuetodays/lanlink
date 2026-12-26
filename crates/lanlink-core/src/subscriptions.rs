@@ -1,6 +1,8 @@
 //! Single-owner, transport-neutral live fan-out for typed events.
 use crate::ipc::peer_events::encode_peer_event;
 use crate::ipc::subscription::{MAX_FIXTURE_TEXT_BYTES, encode_event};
+use crate::ipc::text::TextAvailability;
+use crate::ipc::text::events::{TextEventData, encode_text_event};
 use crate::ipc::{ErrorCode, ProtocolError};
 use crate::peer_snapshot::valid_key;
 use crate::peer_table::PeerChange;
@@ -21,8 +23,16 @@ impl SubscriptionId {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+enum QueueKind {
+    #[default]
+    Ordinary,
+    Text(u64),
+}
+
 #[derive(Default)]
 struct Queue {
+    kind: QueueKind,
     frames: VecDeque<Vec<u8>>,
     bytes: usize,
     overflow: bool,
@@ -57,6 +67,31 @@ impl Queue {
     }
 }
 
+/// An explicitly registered text-only subscription, never an ordinary token.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TextSubscriptionId {
+    id: SubscriptionId,
+    session: u64,
+}
+
+impl TextSubscriptionId {
+    pub fn wire_id(self) -> String {
+        self.id.wire_id()
+    }
+
+    pub fn session(self) -> u64 {
+        self.session
+    }
+}
+
+/// Fan-out accounting, not IPC delivery, remote ACK or message persistence.
+#[derive(Debug, Eq, PartialEq)]
+pub struct PublishOutcome {
+    pub event_id: String,
+    pub queued: usize,
+    pub overflowed: usize,
+}
+
 /// One daemon owns this state. No I/O, threads, timers or blocking queue sends.
 /// Each recipient gets its own FIFO. Caller must unsubscribe on connection exit.
 #[derive(Default)]
@@ -68,6 +103,10 @@ pub struct Hub {
 
 impl Hub {
     pub fn subscribe(&mut self) -> Result<SubscriptionId, ErrorCode> {
+        self.subscribe_kind(QueueKind::Ordinary)
+    }
+
+    fn subscribe_kind(&mut self, kind: QueueKind) -> Result<SubscriptionId, ErrorCode> {
         if self.subscriptions.len() >= MAX_SUBSCRIPTIONS {
             return Err(ErrorCode::ResourceLimit);
         }
@@ -76,12 +115,51 @@ impl Hub {
             .checked_add(1)
             .ok_or(ErrorCode::ResourceLimit)?;
         let id = SubscriptionId(self.last_subscription);
-        self.subscriptions.insert(id, Queue::default());
+        self.subscriptions.insert(
+            id,
+            Queue {
+                kind,
+                ..Queue::default()
+            },
+        );
         Ok(id)
     }
 
+    /// The owner must independently authorize the IPC connection and pass its
+    /// current availability, never treat a client-supplied epoch as authority.
+    /// No new epoch may reuse old text queues: invalidate them first.
+    pub fn subscribe_text(
+        &mut self,
+        requested_session: u64,
+        availability: TextAvailability,
+    ) -> Result<TextSubscriptionId, ErrorCode> {
+        if requested_session == 0 || availability != TextAvailability::Active(requested_session) {
+            return Err(ErrorCode::AccessDenied);
+        }
+        if self.subscriptions.values().any(
+            |queue| matches!(queue.kind, QueueKind::Text(session) if session != requested_session),
+        ) {
+            return Err(ErrorCode::AccessDenied);
+        }
+        let id = self.subscribe_kind(QueueKind::Text(requested_session))?;
+        Ok(TextSubscriptionId {
+            id,
+            session: requested_session,
+        })
+    }
+
     pub fn unsubscribe(&mut self, id: SubscriptionId) -> bool {
+        if !self.is_subscribed(id) {
+            return false;
+        }
         self.subscriptions.remove(&id).is_some()
+    }
+
+    pub fn unsubscribe_text(&mut self, id: TextSubscriptionId) -> bool {
+        if !self.is_text_subscribed(id) {
+            return false;
+        }
+        self.subscriptions.remove(&id.id).is_some()
     }
 
     /// Revoke continuity without resetting daemon-local subscription/event IDs.
@@ -90,17 +168,48 @@ impl Hub {
         self.subscriptions.clear();
     }
 
-    pub fn is_subscribed(&self, id: SubscriptionId) -> bool {
-        self.subscriptions.contains_key(&id)
+    /// Discard all text backlog (including overflowed queues); ordinary
+    /// subscribers remain unchanged. Caller must close their in-flight frames.
+    pub fn invalidate_text_subscriptions(&mut self) {
+        self.subscriptions
+            .retain(|_, queue| queue.kind == QueueKind::Ordinary);
     }
 
-    /// Publish to subscribers present at this call; no replay/history.
-    /// Returns the daemon-local event ID even with zero subscribers.
+    pub fn is_subscribed(&self, id: SubscriptionId) -> bool {
+        self.subscriptions
+            .get(&id)
+            .is_some_and(|queue| queue.kind == QueueKind::Ordinary)
+    }
+
+    pub fn is_text_subscribed(&self, id: TextSubscriptionId) -> bool {
+        self.subscriptions
+            .get(&id.id)
+            .is_some_and(|queue| queue.kind == QueueKind::Text(id.session))
+    }
+
+    /// Current non-overflowed consumers. This does not reserve capacity or
+    /// prove that a transport remains connected; owner rechecks on every use.
+    pub fn has_live_text_subscriber(&self, availability: TextAvailability) -> bool {
+        let TextAvailability::Active(session) = availability else {
+            return false;
+        };
+        session != 0
+            && self
+                .subscriptions
+                .values()
+                .any(|queue| queue.kind == QueueKind::Text(session) && !queue.overflow)
+    }
+
+    /// Publish to ordinary subscribers present at this call; no replay/history.
+    /// Returns the daemon-local event ID even with zero ordinary subscribers.
     pub fn publish_fixture(&mut self, text: &str) -> Result<String, ErrorCode> {
         if text.len() > MAX_FIXTURE_TEXT_BYTES {
             return Err(ErrorCode::InvalidFrame);
         }
-        self.publish(|id, event_id| encode_event(id, event_id, text))
+        self.publish(QueueKind::Ordinary, |id, event_id| {
+            encode_event(id, event_id, text)
+        })
+        .map(|outcome| outcome.event_id)
     }
 
     /// One ordered observation notification. Validate even without subscribers.
@@ -108,13 +217,41 @@ impl Hub {
         if !valid_key(&change.key) {
             return Err(ErrorCode::InvalidFrame);
         }
-        self.publish(|id, event_id| encode_peer_event(id, event_id, change))
+        self.publish(QueueKind::Ordinary, |id, event_id| {
+            encode_peer_event(id, event_id, change)
+        })
+        .map(|outcome| outcome.event_id)
+    }
+
+    /// Publish only to live text subscribers bound to the current active epoch.
+    /// No consumer means explicit refusal, not successful silent discard.
+    /// Even the final live consumer may overflow during this attempt: inspect
+    /// the outcome counts and decide how to stop admission in the owner.
+    pub fn publish_text(
+        &mut self,
+        availability: TextAvailability,
+        data: &TextEventData,
+    ) -> Result<PublishOutcome, ErrorCode> {
+        let session = match data {
+            TextEventData::Received(received) => received.session,
+            TextEventData::SendStatus(status) => status.id.session,
+        };
+        if session == 0
+            || availability != TextAvailability::Active(session)
+            || !self.has_live_text_subscriber(availability)
+        {
+            return Err(ErrorCode::AccessDenied);
+        }
+        self.publish(QueueKind::Text(session), |id, event_id| {
+            encode_text_event(id, event_id, data)
+        })
     }
 
     fn publish(
         &mut self,
+        kind: QueueKind,
         encode: impl Fn(&str, &str) -> Result<Vec<u8>, ProtocolError>,
-    ) -> Result<String, ErrorCode> {
+    ) -> Result<PublishOutcome, ErrorCode> {
         let next = self
             .last_event
             .checked_add(1)
@@ -126,7 +263,7 @@ impl Hub {
             .subscriptions
             .iter()
             .map(|(id, queue)| {
-                if queue.overflow {
+                if queue.kind != kind || queue.overflow {
                     Ok(None)
                 } else {
                     encode(&id.wire_id(), &event_id).map(Some)
@@ -135,20 +272,47 @@ impl Hub {
             .collect();
         let frames = frames.map_err(|_| ErrorCode::InvalidFrame)?;
         self.last_event = next;
+        let mut outcome = PublishOutcome {
+            event_id,
+            queued: 0,
+            overflowed: 0,
+        };
         for (queue, payload) in self.subscriptions.values_mut().zip(frames) {
             if let Some(payload) = payload {
                 queue.push(payload);
+                if queue.overflow {
+                    outcome.overflowed += 1;
+                } else {
+                    outcome.queued += 1;
+                }
             }
         }
-        Ok(event_id)
+        Ok(outcome)
     }
 
-    /// Pop one encoded payload. Transport must not accumulate popped frames:
-    /// at most one additional in-flight frame per connection.
+    /// Pop one ordinary encoded payload. Transport must not accumulate popped
+    /// frames: at most one additional in-flight frame per connection.
     pub fn pop(&mut self, id: SubscriptionId) -> Result<Option<Vec<u8>>, ErrorCode> {
+        let queue = self.subscriptions.get_mut(&id).ok_or(ErrorCode::Internal)?;
+        if queue.kind != QueueKind::Ordinary {
+            return Err(ErrorCode::AccessDenied);
+        }
+        queue.pop()
+    }
+
+    /// Recheck the live owner epoch on each pop; a stale connection cannot
+    /// read even already queued text. Caller closes on any error or revocation.
+    pub fn pop_text(
+        &mut self,
+        id: TextSubscriptionId,
+        availability: TextAvailability,
+    ) -> Result<Option<Vec<u8>>, ErrorCode> {
+        if availability != TextAvailability::Active(id.session) || !self.is_text_subscribed(id) {
+            return Err(ErrorCode::AccessDenied);
+        }
         self.subscriptions
-            .get_mut(&id)
-            .ok_or(ErrorCode::Internal)?
+            .get_mut(&id.id)
+            .ok_or(ErrorCode::AccessDenied)?
             .pop()
     }
 }
@@ -366,3 +530,6 @@ mod tests {
         assert!(hub.pop(new).unwrap().is_some());
     }
 }
+
+#[cfg(test)]
+mod text_tests;
