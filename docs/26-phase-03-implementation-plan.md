@@ -1025,3 +1025,21 @@ A1a 本批仅 Core typed 状态查询、发送请求及响应；A1b 再处理接
 - 慢客户端保持句柄且不读。先让快客户端和新增订阅占满全部 31 个名额，确认超额拒绝与控制通道可用，再检查慢客户端只可能收到连续的严格前缀并明确断开。最后由快客户端和后加入者核对同一条新事件，排除历史重放。该测试验证本机输送，不使用 UDP。
 - Ubuntu 在 §57 原专项追加独立场景。仅向已激活的唯一测试客户端发送 SIGKILL。两个独立观察进程分别在对端重新 ENTRY 与发送文本之前和之后检查 Closed、UDP 可重绑、候选及旧会话操作拒绝。两条链路均须静默，服务保持运行直至显式本机停止。检查只报告一次撤销，并沿用实例和 journal 恢复断言。
 - 未本地执行 Cargo，待 PR 和独立 Main 双平台产品及 Desktop CI。普通启动和仅发现模式保持关闭。P03.04C 先做 GUI 最小切片，正式前台入口仍属 P03.04D。保留 Windows 私有正例、P02 固定 #249 和实机遗留，不扩大自动化结论。
+
+## 59. P03.04B2c3 实际门禁与 C1a 桌面文本状态及本地草稿（2026-12-26）
+
+[PR #156](https://github.com/valuetodays/lanlink/pull/156) 的 head `4ac4e04ee6171bb42cfe12d61a36e24369140fd4` 通过 [产品 #448](https://github.com/valuetodays/lanlink/actions/runs/51961570296) 与 [Desktop #160](https://github.com/valuetodays/lanlink/actions/runs/51961570235)。合并提交 `edd5a3eebace868bab742260979f480bc573cce0` 的独立 [Main 产品 #449](https://github.com/valuetodays/lanlink/actions/runs/51962119737) 与 [Desktop #161](https://github.com/valuetodays/lanlink/actions/runs/51962119742) 均通过。两轮各四项作业成功，实际日志一致。
+
+| 平台 | Core | IPC client | Daemon 常规 unit | Network 常规 | E3c1 进程 | Desktop |
+| --- | --- | --- | --- | --- | --- | --- |
+| Windows Server 2022 | 186/186 | 36/36 | 68 passed / 3 ignored | 76 passed / 2 ignored | 4/4 | 46/46 |
+| Ubuntu 22.04 | 187/187 | 32/32 | 77 passed / 4 ignored | 70 passed / 2 ignored | 4/4 | 46/46 |
+
+常规零失败。两平台新增原生文本慢读压力测试均通过。Ubuntu B2c3 专项两次确认 Closed、释放 UDP、旧会话拒绝，最后客户端 SIGKILL 后未重新激活，正常本机停止并重开原 journal 首号 4097。D2a、D2b、E3c2a 拒绝与正常、E3c2b1 撤销、E3c2b2 强退与恢复、B2c2 正常及撤销均 PASS。Windows D2c 两项 refusal PASS，私有正例仍 BLOCKED。
+
+### C1a 实施边界
+
+- 复用 egui/eframe 和单会话窗口。设备更新连接建立或用户点击 Check messaging 时，后台线程仅调用同用户 typed IPC 的 text_status。显示上次检查的 Disabled、Pending、Active、Closed 或错误，断开后清空，重连丢弃旧结果并复查。一次最多一个请求。状态不代表所选设备已授权，查询不会发起候选、订阅或发送。真实窗口与连接探针在普通 Daemon 下还须读到 Disabled。
+- 双击设备或右键 Open conversation，展示名称、主机、端点、接口及观察状态。支持一个多行本地草稿，Enter 仅换行，暂不发送。普通快照刷新期间隐藏旧观察和编辑器，同一完整 PeerKey 保留草稿。切换目标、关闭、设备消失或断开时清除草稿并重置编辑器撤销记录。正文不写日志或磁盘。
+- 编辑按 UTF-8 字节计数，复用 Core 的正文校验，拒绝超限或非法控制字符，替换选区失败时恢复原内容。8192 字节是草稿上限，完整报文仍须计入发送身份和头部。实际发送编码与授权留待后续，禁止静默截断或降级。
+- 新增 Desktop 自动化覆盖连接切换、状态区分、多字节边界、控制字符、完整键及编辑器状态隔离。未本地执行 Cargo，待双平台 PR 与独立 Main 产品和 Desktop CI。后续 C1 分批接显式订阅、收件展示、发送及终态关联、IME 与快捷键，C2 为 CLI，D 再评审正式前台入口。普通启动仍关闭，Windows D2c 私网正例、P02 固定 #249 和实机遗留不变。
