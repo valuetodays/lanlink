@@ -456,3 +456,9 @@ Core/Desktop 零失败、零忽略。Ubuntu 独立 D2a/D2b exact 各1/1、零失
 - E3：有限状态消费、撤销、异常终止、实际 binary 正负例与 P02 回归；公开开发 opt-in 必须等该安全门禁完整通过。P03.04 正式 IPC/GUI/CLI 不提前。
 
 E2b1 新增 Network 3 项确定性测试：错误 peer 不满足 readiness、精确观察仅 ready 无 grant；重复 poll 不延长 deadline，截止前后及无进一步接收；snapshot 变化撤销。预计 Network Windows 53、Ubuntu 47 passed（各2专项 ignored），Core 145、Desktop 46 不变，以精确 PR/Main CI 实际日志为准。未本地运行 cargo，不宣称 E2b 整体已完成。本批不修改生产 Daemon 参数或打开文本通信，不启动真实 UDP。P02 固定 #249 及家庭实机所有遗留不变。
+
+### E2b1 首轮 CI 诊断（未通过）
+
+[PR #128](https://github.com/valuetodays/lanlink/pull/128) [产品 #372](https://github.com/valuetodays/lanlink/actions/runs/51887409237) Ubuntu 在既有 Daemon 单测中出现两项失败：`packet_state::tests::explicit_initialization_and_read_only_inspection`（179 行 inspect）、`rejected_persistent_bind_burns_range_but_keeps_instance_owned`（211 行 recover），均为释放旧 journal 后重新取得锁返回 WouldBlock。Core 145/145 通过，但该 job 未运行到 Network 套件，不能宣称新增测试通过。
+
+检查 Journal 原来仅依赖 File drop 关闭 descriptor，而 Unix 共享 open file description（例如并行测试 fork/exec 的短暂继承）可能仍持有 flock；这是与观察一致的待验证解释，未直接观察到该轮 fork 继承。针对所有成功取得 journal 锁的路径引入内部 RAII LockedFile，正常释放/失败 unwind 时显式 unlock，再由 File drop 关闭，未成功取得锁绝不 unlock。现有 close() 仍仅停止发号、不提前释放锁；不改变持久号段、同步、授权或单 owner 判据；未引入 retry、sleep、串行化或跳过失败。本次加 Unix duplicate descriptor 回归：带重复 descriptor 的 close 仍拒绝竞争，在 owner drop 后可恢复、epoch 递增并跳过尾部。预期 Ubuntu Core 146、Windows Core 145；实际以新精确 PR head 及独立 Main CI 为准。未在本地执行 cargo。
