@@ -14,6 +14,12 @@ A lightweight, decentralized LAN messenger and file transfer application built w
 
 核心原则：以产品交付为主线，技术研究按需推进，产品研发与技术知识沉淀并行，由实际功能引出网络问题，以实验和证据验证结论；不要求先学完整套网络课程。开发便利度优先，性能可测量，UI 与 Rust 核心解耦。
 
+## CLI 文本辅助入口
+
+`lanlink textstatus --json` 只查询，Active 的 session 为十进制字符串，其他状态为 null。普通 Daemon 返回 disabled。已准备授权会话时，`lanlink listentext --jsonl` 持续接收，`lanlink receivetext --timeout 30 --json` 接收一条。三条命令都支持斜杠别名。订阅可能激活 Pending，接收所有授权设备的明文，stdout 包含正文，请保护重定向文件。普通 listen / receive 不接收这些消息。
+
+单次接收从订阅确认后计时，默认 30 秒，可选 1 至 86400 秒。机器模式按行输出 Core 的 text.received 事件。失败写 stderr。退出码沿用 [订阅契约](docs/20-event-subscriptions.md)，包括 3 未启动、4 未开放或拒绝、5 超时、11 溢出、12 断流、130 中断。不会自动启动、重连或重放。
+
 ## 文档入口
 
 | 文档 | 内容 |

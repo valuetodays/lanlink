@@ -13,8 +13,8 @@ use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Options {
-    timeout: Option<Duration>,
-    json: bool,
+    pub(super) timeout: Option<Duration>,
+    pub(super) json: bool,
 }
 
 pub fn parse(args: &[OsString]) -> Option<Options> {
@@ -24,6 +24,10 @@ pub fn parse(args: &[OsString]) -> Option<Options> {
         "receive" | "/receive" => true,
         _ => return None,
     };
+    parse_options(rest, receive)
+}
+
+pub(super) fn parse_options(rest: &[OsString], receive: bool) -> Option<Options> {
     let mut timeout = None;
     let mut json = false;
     let mut iter = rest.iter();
@@ -100,7 +104,7 @@ fn emit(event: SubscriptionEvent, json: bool, out: &mut impl Write) -> io::Resul
     out.flush()
 }
 
-fn report(error: ReceiveError, json: bool, err: &mut impl Write) -> io::Result<u8> {
+pub(super) fn report(error: ReceiveError, json: bool, err: &mut impl Write) -> io::Result<u8> {
     let (code, name) = match error {
         ReceiveError::Protocol(error) => crate::lifecycle::error_details(error),
         ReceiveError::Disconnected => (12, "DISCONNECTED"),
