@@ -236,6 +236,13 @@ def peer(network, name, host_ns):
                         "C1c Desktop SENDMSG source, flags, number or UTF-8 mismatch")
                 sock.sendto(b"1:202:allowed:host:33:4\0", (network + ".1", PORT))
                 print("DESKTOP-WIRE-PASS", flush=True)
+            elif command == "desktop-keyboard":
+                data, source = receive_peer(sock, network, name, 3)
+                expected = "1:5:fixture:host:8388896:第二条\n中文\0".encode("utf-8")
+                require(source == (network + ".1", PORT) and data == expected,
+                        "C1d keyboard SENDMSG source, number or multiline UTF-8 mismatch")
+                sock.sendto(b"1:203:allowed:host:33:5\0", (network + ".1", PORT))
+                print("KEYBOARD-WIRE-PASS", flush=True)
             elif command == "ipc-outbound":
                 data, source = receive_peer(sock, network, name, 3)
                 require(source == (network + ".1", PORT)
@@ -697,6 +704,11 @@ def verify_bound_ipc(binary, env, processes, allowed, denied, scenario, desktop=
                     "C1c Desktop outbound exchange failed")
             prefix += candidate_active_prefix(client, marker=b"C1C_ACK_MATCHED\n")
             print("[PASS] C1c Desktop UTF-8 SENDMSG 4 and matched ACK rendered", flush=True)
+            require(command_line(allowed, "desktop-keyboard", timeout=5) == "KEYBOARD-WIRE-PASS",
+                    "C1d Desktop keyboard exchange failed")
+            prefix += candidate_active_prefix(client, marker=b"[PASS] C1d IME confirmation, "
+                                                            b"multiline Enter send and matched ACK\n")
+            print("[PASS] C1d Desktop keyboard SENDMSG 5 with exact multiline bytes", flush=True)
         require(command_line(allowed, "candidate-revoke") == "SENT", "peer EXIT failed")
     else:
         require(scenario == "ipc-kill" and client.poll() is None,
