@@ -1,6 +1,11 @@
 //! Shared nonblocking connection state; at most one incomplete frame per direction.
 use crate::control;
 use lanlink_core::ipc::subscription::{SubscribeOutcome, encode_ack};
+use lanlink_core::ipc::text::subscription::encode_subscribe_response;
+use lanlink_core::ipc::text::{
+    TextAvailability, TextCommand, TextOutcome, TextRequest, encode_send_response,
+    encode_status_response,
+};
 use lanlink_core::ipc::users::{UsersOutcome, encode_response as encode_users_response};
 use lanlink_core::ipc::users_snapshot::{encode_complete, encode_page};
 use lanlink_core::ipc::{self, ErrorCode, Outcome, State};
@@ -146,6 +151,23 @@ impl SnapshotStream {
             Ok(output(payload, deadline, After::Close))
         }
     }
+}
+
+// Neither an ordinary connection nor a visible peer grants text access.
+// No Hub registration, network owner or packet reservation on this path.
+fn disabled_text(request: TextRequest) -> io::Result<Vec<u8>> {
+    let id = &request.request_id;
+    Ok(match request.command {
+        TextCommand::Status => {
+            encode_status_response(id, TextOutcome::Success(TextAvailability::Disabled))?
+        }
+        TextCommand::Send(_) => {
+            encode_send_response(id, TextOutcome::Failure(ErrorCode::AccessDenied))?
+        }
+        TextCommand::Subscribe { .. } => {
+            encode_subscribe_response(id, TextOutcome::Failure(ErrorCode::AccessDenied))?
+        }
+    })
 }
 
 fn output(payload: Vec<u8>, deadline: Instant, after: After) -> Phase {
@@ -299,9 +321,16 @@ impl<T: Transport> Session<T> {
                         *used = 0;
                         *header = false;
                     } else {
-                        let request = ipc::decode_request(bytes)?;
                         let deadline = *deadline;
-                        self.handle_request(request, deadline, hub, users, peers)?;
+                        match ipc::decode_daemon_request(bytes)? {
+                            ipc::DaemonRequest::Control(request) => {
+                                self.handle_request(request, deadline, hub, users, peers)?;
+                            }
+                            ipc::DaemonRequest::Text(request) => {
+                                let response = disabled_text(request)?;
+                                self.phase = output(response, deadline, After::Close);
+                            }
+                        }
                     }
                 }
                 Phase::Write {
