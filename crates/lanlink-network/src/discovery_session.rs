@@ -14,9 +14,9 @@ use lanlink_core::packet_numbers::SharedPacketNumbers;
 use lanlink_core::peer_table::{PeerChange, PeerKey, PeerPolicy, PeerTable};
 use lanlink_core::text_policy::{Admission, TextPolicy};
 use lanlink_core::text_receive::{ReceiveDisposition, ReceivePolicy, ReceivedText, TextInbox};
-#[cfg(test)]
-use lanlink_core::text_send::TextDraft;
-use lanlink_core::text_send::{LocalSendResult, MessageId, SendState, SendStatus};
+use lanlink_core::text_send::{
+    LocalSendResult, MessageId, SendError, SendState, SendStatus, TextDraft,
+};
 use std::io;
 use std::net::SocketAddrV4;
 use std::time::Duration;
@@ -299,6 +299,37 @@ impl PendingText {
 pub struct TextBatch {
     pub received: Vec<ReceivedText>,
     pub completed: Vec<(MessageId, SendStatus)>,
+}
+
+/// Explicit application draft for the current owner. No Debug: private text.
+pub struct TextQueueRequest<'a> {
+    pub session: u64,
+    pub peer: &'a PeerKey,
+    pub encoding: TextEncoding,
+    pub body: &'a str,
+    pub request_ack: bool,
+}
+
+/// Queue rejection is distinct from the eventual terminal send status.
+/// SessionFault means the owner was permanently closed.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TextQueueError {
+    Inactive,
+    SessionMismatch,
+    Unauthorized,
+    Capacity,
+    InvalidDraft,
+    SessionFault,
+}
+
+fn queue_error(error: SendError) -> TextQueueError {
+    match error {
+        SendError::CapacityReached
+        | SendError::PeerCapacityReached
+        | SendError::SequenceExhausted => TextQueueError::Capacity,
+        SendError::InvalidEnvelope(_) | SendError::InvalidPeer => TextQueueError::InvalidDraft,
+        _ => TextQueueError::SessionFault,
+    }
 }
 
 struct TextReceiver {
@@ -651,6 +682,81 @@ impl<T: Transport> Session<T> {
         Ok(())
     }
 
+    // Product queue admission never performs a UDP submission or charges an
+    // outbound token. The poll path independently checks grants, native route,
+    // capacity of each attempt and the ACK/retry budget.
+    fn queue_text(
+        &mut self,
+        now: Duration,
+        request: TextQueueRequest<'_>,
+    ) -> Result<MessageId, TextQueueError> {
+        let result = self.queue_text_inner(now, request);
+        if result == Err(TextQueueError::SessionFault) {
+            self.abort();
+        }
+        result
+    }
+
+    fn queue_text_inner(
+        &mut self,
+        now: Duration,
+        request: TextQueueRequest<'_>,
+    ) -> Result<MessageId, TextQueueError> {
+        if self.scheduler.is_none() || self.pending_text.is_some() {
+            return Err(TextQueueError::Inactive);
+        }
+        let text = self.text.as_ref().ok_or(TextQueueError::Inactive)?;
+        if request.session == 0 || request.session != text.epoch {
+            return Err(TextQueueError::SessionMismatch);
+        }
+        if self.transport.is_revoked() {
+            return Err(TextQueueError::SessionFault);
+        }
+        self.refresh_text(now, &[])
+            .map_err(|_| TextQueueError::SessionFault)?;
+        let text = self.text.as_mut().ok_or(TextQueueError::SessionFault)?;
+        if !text.policy.has_grant(request.peer) {
+            return Err(TextQueueError::Unauthorized);
+        }
+        text.send.check_capacity(request.peer).map_err(queue_error)?;
+        let sender_name =
+            std::str::from_utf8(&self.identity.name).map_err(|_| TextQueueError::SessionFault)?;
+        let sender_host =
+            std::str::from_utf8(&self.identity.host).map_err(|_| TextQueueError::SessionFault)?;
+        // Reject malformed body/encoding or an envelope that cannot fit
+        // even with the shortest wire number, before reserving a number.
+        TextEnvelope {
+            packet_number: 1,
+            sender_name,
+            sender_host,
+            encoding: request.encoding,
+            payload: TextPayload::Message {
+                body: request.body,
+                request_ack: request.request_ack,
+            },
+        }
+        .encode()
+        .map_err(|_| TextQueueError::InvalidDraft)?;
+        let packet_number = self
+            .identity
+            .numbers
+            .text()
+            .map_err(|_| TextQueueError::SessionFault)?;
+        // The real number may require more digits. Enqueue validates the
+        // complete actual datagram; a spent number is never returned.
+        text.send
+            .enqueue(TextDraft {
+                peer: request.peer,
+                packet_number,
+                sender_name,
+                sender_host,
+                encoding: request.encoding,
+                body: request.body,
+                request_ack: request.request_ack,
+            })
+            .map_err(queue_error)
+    }
+
     // Fixture-only caller-driven initial submission. No unbounded pending
     // draft queue; None means the caller must not assume a message exists.
     #[cfg(test)]
@@ -885,6 +991,20 @@ impl DiscoverySession {
     /// discovery-only, pending, or terminated sessions. No I/O or grant.
     pub fn text_authorized_count(&self) -> Option<usize> {
         self.inner.text_authorized_count()
+    }
+
+    /// Accept one draft into the existing bounded send state, after refreshing
+    /// the exact current grant. The owner supplies monotonic elapsed time, not
+    /// an IPC/client timestamp. Success is local queue acceptance, not a sent
+    /// datagram or delivery receipt. Only a subsequent poll can submit it.
+    /// The application owner must independently authorize its consumer and
+    /// must not expose this entry point through an unapproved IPC path.
+    pub fn queue_text(
+        &mut self,
+        now: Duration,
+        request: TextQueueRequest<'_>,
+    ) -> Result<MessageId, TextQueueError> {
+        self.inner.queue_text(now, request)
     }
 
     /// Transfer a bounded batch of already admitted state after a successful
@@ -1204,6 +1324,292 @@ mod tests {
             .unwrap(),
         );
         session
+    }
+
+    fn queue_request(peer: &PeerKey) -> TextQueueRequest<'_> {
+        TextQueueRequest {
+            session: 1,
+            peer,
+            encoding: TextEncoding::Utf8,
+            body: "fixture",
+            request_ack: false,
+        }
+    }
+
+    #[test]
+    fn product_queue_accepts_only_after_activation_and_dispatches_only_on_poll() {
+        let fixture = JournalFixture::new();
+        let mut session = pending_session(&fixture);
+        let peer = key(2);
+        assert_eq!(
+            session.queue_text(Duration::ZERO, queue_request(&peer)),
+            Err(TextQueueError::Inactive)
+        );
+        enqueue(&mut session, packet());
+        session.poll(Duration::ZERO).unwrap();
+        assert_eq!(
+            session.queue_text(Duration::ZERO, queue_request(&peer)),
+            Err(TextQueueError::Inactive)
+        );
+        session.activate_text().unwrap();
+        let id = session
+            .queue_text(Duration::ZERO, queue_request(&peer))
+            .unwrap();
+        assert_eq!(
+            id,
+            MessageId {
+                session: 1,
+                sequence: 1,
+            }
+        );
+        assert_eq!(send_record(&session, id).packet_number(), 3);
+        assert_eq!(send_record(&session, id).status(), SendStatus::Queued);
+        assert_eq!(send_record(&session, id).attempts(), 0);
+        assert!(session.transport.text_sent.is_empty());
+        assert_eq!(session.transport.preflights, 0);
+        assert!(session.take_text_batch().unwrap().completed.is_empty());
+        session.poll(Duration::ZERO).unwrap();
+        assert_eq!(session.transport.text_sent.len(), 1);
+        let wire = TextEnvelope::parse(&session.transport.text_sent[0].2).unwrap();
+        assert_eq!(wire.packet_number, 3);
+        assert_eq!(wire.encoding, TextEncoding::Utf8);
+        assert_eq!(
+            wire.payload,
+            TextPayload::Message {
+                body: "fixture",
+                request_ack: false,
+            }
+        );
+        assert_eq!(
+            session.take_text_batch().unwrap().completed,
+            vec![(id, SendStatus::SentWithoutAck)]
+        );
+        assert!(session.take_text_batch().unwrap().completed.is_empty());
+    }
+
+    #[test]
+    fn product_queue_rejects_wrong_epoch_and_full_peer_without_spending_numbers() {
+        let mut session = text_session(&[2], 100);
+        let peer = key(2);
+        for epoch in [0, 2] {
+            let mut request = queue_request(&peer);
+            request.session = epoch;
+            assert_eq!(
+                session.queue_text(Duration::ZERO, request),
+                Err(TextQueueError::SessionMismatch)
+            );
+        }
+        let mut wrong_scope = peer.clone();
+        wrong_scope.interface_scope += 1;
+        let mut wrong_port = peer.clone();
+        wrong_port.endpoint.set_port(DISCOVERY_PORT + 1);
+        let mut wrong_name = peer.clone();
+        wrong_name.sender_name = b"other".to_vec();
+        let mut wrong_host = peer.clone();
+        wrong_host.sender_host = b"other".to_vec();
+        for wrong in [key(3), wrong_scope, wrong_port, wrong_name, wrong_host] {
+            assert_eq!(
+                session.queue_text(Duration::ZERO, queue_request(&wrong)),
+                Err(TextQueueError::Unauthorized)
+            );
+        }
+        let id = session
+            .queue_text(Duration::ZERO, queue_request(&peer))
+            .unwrap();
+        assert_eq!(id.sequence, 1);
+        assert_eq!(send_record(&session, id).packet_number(), 12);
+        assert_eq!(session.transport.preflights, 0);
+        assert!(session.transport.text_sent.is_empty());
+        session.abort();
+        assert_eq!(
+            session.queue_text(Duration::ZERO, queue_request(&peer)),
+            Err(TextQueueError::Inactive)
+        );
+        assert_eq!(
+            session.take_closed_text_results().unwrap(),
+            vec![(id, SendStatus::CancelledUnsent)]
+        );
+    }
+
+    #[test]
+    fn product_queue_validates_encoding_and_actual_wire_length() {
+        use lanlink_core::ipmsg_discovery::MAX_DATAGRAM_BYTES;
+        let mut session = text_session(&[2], 100);
+        let peer = key(2);
+        for (encoding, body) in [
+            (TextEncoding::Ascii, "你好"),
+            (TextEncoding::Utf8, ""),
+            (TextEncoding::Utf8, "bad\0body"),
+        ] {
+            let mut request = queue_request(&peer);
+            request.encoding = encoding;
+            request.body = body;
+            assert_eq!(
+                session.queue_text(Duration::ZERO, request),
+                Err(TextQueueError::InvalidDraft)
+            );
+        }
+        let shortest = TextEnvelope {
+            packet_number: 1,
+            sender_name: "local",
+            sender_host: "host",
+            encoding: TextEncoding::Utf8,
+            payload: TextPayload::Message {
+                body: "x",
+                request_ack: false,
+            },
+        }
+        .encode()
+        .unwrap();
+        let body = "x".repeat(MAX_DATAGRAM_BYTES - shortest.len() + 1);
+        let mut request = queue_request(&peer);
+        request.body = &body;
+        // Packet 12 has one more digit; the spent number is not reused.
+        assert_eq!(
+            session.queue_text(Duration::ZERO, request),
+            Err(TextQueueError::InvalidDraft)
+        );
+        let id = session
+            .queue_text(Duration::ZERO, queue_request(&peer))
+            .unwrap();
+        assert_eq!(id.sequence, 1);
+        assert_eq!(send_record(&session, id).packet_number(), 13);
+        assert!(session.transport.text_sent.is_empty());
+        assert!(!session.transport.revoked);
+    }
+
+    #[test]
+    fn product_queue_capacity_counts_terminal_until_consumed_and_poll_limits_attempts() {
+        use lanlink_core::text_send::MAX_SEND_RECORDS_PER_PEER;
+        let mut session = text_session(&[2], 100);
+        let peer = key(2);
+        let mut ids = Vec::new();
+        for _ in 0..MAX_SEND_RECORDS_PER_PEER {
+            ids.push(
+                session
+                    .queue_text(Duration::ZERO, queue_request(&peer))
+                    .unwrap(),
+            );
+        }
+        assert_eq!(
+            session.queue_text(Duration::ZERO, queue_request(&peer)),
+            Err(TextQueueError::Capacity)
+        );
+        assert!(session.transport.text_sent.is_empty());
+        session.poll(Duration::ZERO).unwrap();
+        assert_eq!(session.transport.text_sent.len(), 4);
+        assert_eq!(send_record(&session, ids[4]).status(), SendStatus::Queued);
+        assert_eq!(send_record(&session, ids[4]).attempts(), 0);
+        assert_eq!(
+            session.queue_text(Duration::ZERO, queue_request(&peer)),
+            Err(TextQueueError::Capacity)
+        );
+        assert_eq!(session.take_text_batch().unwrap().completed.len(), 4);
+        let next = session
+            .queue_text(Duration::ZERO, queue_request(&peer))
+            .unwrap();
+        assert_eq!(next.sequence, MAX_SEND_RECORDS_PER_PEER as u64 + 1);
+        assert_eq!(
+            send_record(&session, next).packet_number(),
+            12 + MAX_SEND_RECORDS_PER_PEER as u32
+        );
+    }
+
+    #[test]
+    fn product_queue_refreshes_scope_and_never_restores_stale_grant() {
+        let peer = key(2);
+        let mut session = text_session(&[2], 100);
+        let id = session
+            .queue_text(Duration::ZERO, queue_request(&peer))
+            .unwrap();
+        session.transport.snapshot.clear();
+        assert_eq!(
+            session.queue_text(Duration::ZERO, queue_request(&peer)),
+            Err(TextQueueError::Unauthorized)
+        );
+        assert_eq!(
+            send_record(&session, id).status(),
+            SendStatus::CancelledUnsent
+        );
+        assert!(session.transport.text_sent.is_empty());
+
+        let mut session = text_session(&[2], 100);
+        let stale = Duration::from_secs(60);
+        assert_eq!(
+            session.queue_text(stale, queue_request(&peer)),
+            Err(TextQueueError::Unauthorized)
+        );
+        let (ingress, _) = packet();
+        enqueue(&mut session, (ingress, b"1:2:remote:host:1:".to_vec()));
+        session.poll(stale).unwrap();
+        assert!(
+            session
+                .scheduler
+                .as_ref()
+                .unwrap()
+                .peers()
+                .is_online_at(&peer, stale)
+        );
+        assert_eq!(
+            session.queue_text(stale, queue_request(&peer)),
+            Err(TextQueueError::Unauthorized)
+        );
+        assert!(session.transport.text_sent.is_empty());
+    }
+
+    #[test]
+    fn product_queue_expiry_and_native_preflight_failure_never_submit() {
+        let peer = key(2);
+        let mut session = text_session(&[2], 100);
+        let id = session
+            .queue_text(Duration::ZERO, queue_request(&peer))
+            .unwrap();
+        session.poll(Duration::from_secs(10)).unwrap();
+        assert_eq!(
+            session.take_text_batch().unwrap().completed,
+            vec![(id, SendStatus::ExpiredUnsent)]
+        );
+        assert!(session.transport.text_sent.is_empty());
+        assert_eq!(session.transport.preflights, 0);
+
+        let mut session = text_session(&[2], 100);
+        let id = session
+            .queue_text(Duration::ZERO, queue_request(&peer))
+            .unwrap();
+        session.transport.fail_preflight = true;
+        assert!(session.poll(Duration::ZERO).is_err());
+        assert!(session.transport.revoked);
+        assert!(session.transport.text_sent.is_empty());
+        assert_eq!(
+            session.take_closed_text_results().unwrap(),
+            vec![(id, SendStatus::CancelledUnsent)]
+        );
+    }
+
+    #[test]
+    fn product_queue_clock_regression_and_number_exhaustion_close_owner() {
+        let peer = key(2);
+        let mut session = text_session(&[2], 100);
+        let id = session
+            .queue_text(Duration::from_secs(1), queue_request(&peer))
+            .unwrap();
+        assert_eq!(
+            session.queue_text(Duration::ZERO, queue_request(&peer)),
+            Err(TextQueueError::SessionFault)
+        );
+        assert!(session.transport.revoked);
+        assert_eq!(
+            session.take_closed_text_results().unwrap(),
+            vec![(id, SendStatus::CancelledUnsent)]
+        );
+
+        let mut session = text_session(&[2], 11);
+        assert_eq!(
+            session.queue_text(Duration::ZERO, queue_request(&peer)),
+            Err(TextQueueError::SessionFault)
+        );
+        assert!(session.transport.revoked);
+        assert!(session.transport.text_sent.is_empty());
     }
 
     #[test]
