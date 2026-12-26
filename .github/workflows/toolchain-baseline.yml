@@ -315,6 +315,22 @@ jobs:
           test_binary=$(python -c 'import json; rows=[json.loads(line) for line in open("d2a-cargo.json", encoding="utf-8")]; paths=[r["executable"] for r in rows if r.get("reason")=="compiler-artifact" and r.get("target", {}).get("name")=="lanlink_network" and r.get("profile", {}).get("test") and r.get("executable")]; assert len(paths)==1; print(paths[0])')
           python tools/p02-04/verify-linux-isolation.py --session-fault-test "$test_binary"
 
+      - name: P03.03E3c2a isolated Linux candidate process
+        if: runner.os == 'Linux'
+        timeout-minutes: 2
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test -p lanlink-daemon --bin lanlink-daemon --no-run --locked --message-format=json > e3c-cargo.json
+          test_binary=$(python -c 'import json; rows=[json.loads(line) for line in open("e3c-cargo.json", encoding="utf-8")]; paths=[r["executable"] for r in rows if r.get("reason")=="compiler-artifact" and r.get("target", {}).get("name")=="lanlink-daemon" and r.get("profile", {}).get("test") and r.get("executable")]; assert len(paths)==1; print(paths[0])')
+          status=0
+          env -u LANLINK_E3C_NETNS -u LANLINK_E3C_HOST_NETNS -u LANLINK_E3C_MNTNS -u LANLINK_E3C_HOST_MNTNS "$test_binary" --exact packet_state::tests::native_candidate_process_in_private_namespace --ignored --nocapture > e3c-refusal.log 2>&1 || status=$?
+          test "$status" -eq 101
+          grep -F 'E3c private namespace required' e3c-refusal.log
+          grep -F '0 passed; 1 failed; 0 ignored' e3c-refusal.log
+          echo '[PASS] E3c2a refused before native lab access'
+          python tools/p02-04/verify-linux-isolation.py --candidate-test "$test_binary"
+
       - name: Verify P00.07 Linux acceptance script
         if: runner.os == 'Linux'
         shell: bash
