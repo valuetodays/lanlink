@@ -119,7 +119,8 @@ impl Endpoint<'_> {
                 match reserved {
                     Ok(lease) => {
                         let subscription = TextSubscription::new(lease.token.wire_id(), session)?;
-                        let ack = encode_subscribe_response(id, TextOutcome::Success(subscription))?;
+                        let response = TextOutcome::Success(subscription);
+                        let ack = encode_subscribe_response(id, response)?;
                         return Ok((ack, Some(lease)));
                     }
                     Err(code) => encode_subscribe_response(id, TextOutcome::Failure(code))?,
@@ -191,5 +192,220 @@ impl Lease {
             }
             Ok(written)
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lanlink_core::ipc::text::events::decode_text_event;
+    use lanlink_core::ipc::text::subscription::decode_subscribe_response;
+    use lanlink_core::ipc::text::{
+        decode_candidate_response, decode_status_response, encode_text_request,
+    };
+    use lanlink_core::text_send::SendStatus;
+    use std::cell::RefCell;
+    use std::collections::VecDeque;
+    use std::rc::Rc;
+
+    #[derive(Default)]
+    struct Wire {
+        input: VecDeque<u8>,
+        output: Vec<u8>,
+        limit: usize,
+        fail: bool,
+        eof: bool,
+    }
+
+    #[derive(Clone)]
+    struct Fake(Rc<RefCell<Wire>>);
+
+    impl Transport for Fake {
+        const DRAIN: bool = false;
+
+        fn poll_read(&mut self, bytes: &mut [u8]) -> io::Result<Option<usize>> {
+            let mut wire = self.0.borrow_mut();
+            if wire.input.is_empty() {
+                return Ok(wire.eof.then_some(0));
+            }
+            let count = bytes.len().min(wire.input.len());
+            for byte in &mut bytes[..count] {
+                *byte = wire.input.pop_front().unwrap();
+            }
+            Ok(Some(count))
+        }
+
+        fn poll_write(&mut self, bytes: &[u8]) -> io::Result<Option<usize>> {
+            let mut wire = self.0.borrow_mut();
+            if wire.fail {
+                return Err(io::ErrorKind::BrokenPipe.into());
+            }
+            let count = wire.limit.min(bytes.len());
+            if count == 0 {
+                return Ok(None);
+            }
+            wire.output.extend_from_slice(&bytes[..count]);
+            Ok(Some(count))
+        }
+    }
+
+    fn connection(command: TextCommand) -> (Session<Fake>, Fake) {
+        let payload = encode_text_request("r", &command).unwrap();
+        let mut input = VecDeque::from((payload.len() as u32).to_be_bytes());
+        input.extend(payload);
+        let fake = Fake(Rc::new(RefCell::new(Wire {
+            input,
+            limit: usize::MAX,
+            ..Wire::default()
+        })));
+        (Session::new(fake.clone()), fake)
+    }
+
+    fn prepared() -> Arc<Mutex<State>> {
+        let mut state = State::pending(Hub::default());
+        state.observe_ready(Some(7)).unwrap();
+        Arc::new(Mutex::new(state))
+    }
+
+    fn tick(session: &mut Session<Fake>, shared: &Arc<Mutex<State>>) -> io::Result<Progress> {
+        session.poll_using(&mut Endpoint::Fixture(shared), &mut UsersOwner::default())
+    }
+
+    fn subscribe() -> (Session<Fake>, Fake) {
+        connection(TextCommand::Subscribe { session: 7 })
+    }
+
+    fn publish(shared: &Arc<Mutex<State>>) {
+        let id = MessageId {
+            session: 7,
+            sequence: 1,
+        };
+        let batch = TextBatch {
+            received: Vec::new(),
+            completed: vec![(id, SendStatus::AckMatched)],
+        };
+        lock(shared).unwrap().complete(batch).unwrap();
+    }
+
+    #[test]
+    fn connection_query_and_stale_subscribe_never_claim_the_first_slot() {
+        let shared = prepared();
+        let (mut status, wire) = connection(TextCommand::Status);
+        assert!(matches!(tick(&mut status, &shared), Ok(Progress::Close)));
+        assert_eq!(
+            decode_status_response(&wire.0.borrow().output[4..], "r").unwrap(),
+            TextOutcome::Success(TextAvailability::Pending)
+        );
+        let (mut query, wire) = connection(TextCommand::Candidate);
+        assert!(matches!(tick(&mut query, &shared), Ok(Progress::Close)));
+        assert_eq!(
+            decode_candidate_response(&wire.0.borrow().output[4..], "r").unwrap(),
+            TextOutcome::Success(7)
+        );
+        let (mut stale, wire) = connection(TextCommand::Subscribe { session: 8 });
+        assert!(matches!(tick(&mut stale, &shared), Ok(Progress::Close)));
+        assert_eq!(
+            decode_subscribe_response(&wire.0.borrow().output[4..], "r", 8).unwrap(),
+            TextOutcome::Failure(ErrorCode::AccessDenied)
+        );
+        assert_eq!(lock(&shared).unwrap().candidate(), Ok(7));
+    }
+
+    #[test]
+    fn connection_partial_reply_then_fresh_poll_then_typed_frame() {
+        let shared = prepared();
+        let (mut session, wire) = subscribe();
+        wire.0.borrow_mut().limit = 3;
+        assert!(matches!(tick(&mut session, &shared), Ok(Progress::Pending)));
+        assert_eq!(wire.0.borrow().output.len(), 3);
+        assert!(!lock(&shared).unwrap().observe_ready(Some(7)).unwrap());
+        wire.0.borrow_mut().limit = usize::MAX;
+        assert!(matches!(tick(&mut session, &shared), Ok(Progress::Pending)));
+        let reply = std::mem::take(&mut wire.0.borrow_mut().output);
+        let result = decode_subscribe_response(&reply[4..], "r", 7).unwrap();
+        let TextOutcome::Success(accepted) = result else {
+            panic!("expected subscription");
+        };
+        assert!(matches!(tick(&mut session, &shared), Ok(Progress::Pending)));
+        assert!(wire.0.borrow().output.is_empty());
+        assert!(lock(&shared).unwrap().observe_ready(Some(7)).unwrap());
+        publish(&shared);
+        assert!(matches!(tick(&mut session, &shared), Ok(Progress::Pending)));
+        let frame = std::mem::take(&mut wire.0.borrow_mut().output);
+        let event = decode_text_event(&frame[4..], accepted.subscription_id(), 7).unwrap();
+        assert!(matches!(event.data, TextEventData::SendStatus(_)));
+        drop(session);
+        assert_eq!(lock(&shared).unwrap().availability, TextAvailability::Closed);
+    }
+
+    #[test]
+    fn connection_failed_reply_eof_and_extra_input_cancel_reservations() {
+        for fault in ["write", "eof", "extra"] {
+            let shared = prepared();
+            let (mut session, wire) = subscribe();
+            wire.0.borrow_mut().limit = 1;
+            assert!(matches!(tick(&mut session, &shared), Ok(Progress::Pending)));
+            match fault {
+                "eof" => wire.0.borrow_mut().eof = true,
+                "extra" => wire.0.borrow_mut().input.push_back(1),
+                _ => wire.0.borrow_mut().fail = true,
+            }
+            let result = tick(&mut session, &shared);
+            if fault == "write" {
+                assert!(result.is_err());
+            } else {
+                assert!(matches!(result, Ok(Progress::Close)));
+            }
+            assert_eq!(wire.0.borrow().output.len(), 1);
+            let state = lock(&shared).unwrap();
+            assert!(state.first.is_none());
+            assert_eq!(state.availability, TextAvailability::Closed);
+        }
+    }
+
+    #[test]
+    fn connection_revocation_stops_an_incomplete_event_before_more_bytes() {
+        let shared = prepared();
+        let (mut session, wire) = subscribe();
+        assert!(matches!(tick(&mut session, &shared), Ok(Progress::Pending)));
+        assert!(lock(&shared).unwrap().observe_ready(Some(7)).unwrap());
+        publish(&shared);
+        wire.0.borrow_mut().output.clear();
+        wire.0.borrow_mut().limit = 2;
+        assert!(matches!(tick(&mut session, &shared), Ok(Progress::Pending)));
+        lock(&shared).unwrap().close();
+        assert!(matches!(tick(&mut session, &shared), Ok(Progress::Close)));
+        assert_eq!(wire.0.borrow().output.len(), 2);
+        assert!(lock(&shared).unwrap().writing.is_empty());
+    }
+
+    #[test]
+    fn connection_idle_has_no_frame_deadline_but_partial_progress_never_extends_it() {
+        let shared = prepared();
+        let token = lock(&shared).unwrap().reserve(7).unwrap();
+        lock(&shared).unwrap().confirm(token).unwrap();
+        assert!(lock(&shared).unwrap().observe_ready(Some(7)).unwrap());
+        let mut lease = Lease {
+            state: Arc::clone(&shared),
+            token,
+            deadline: None,
+        };
+        let mut wire = Fake(Rc::new(RefCell::new(Wire::default())));
+        lease.write(&mut wire).unwrap();
+        assert!(lease.deadline.is_none());
+        publish(&shared);
+        lease.write(&mut wire).unwrap();
+        let original = lease.deadline.unwrap();
+        wire.0.borrow_mut().limit = 2;
+        lease.write(&mut wire).unwrap();
+        assert_eq!(lease.deadline, Some(original));
+        lease.deadline = Some(Instant::now());
+        assert_eq!(
+            lease.write(&mut wire).unwrap_err().kind(),
+            io::ErrorKind::TimedOut
+        );
+        assert_eq!(wire.0.borrow().output.len(), 2);
+        drop(lease);
+        assert!(lock(&shared).unwrap().writing.is_empty());
     }
 }
