@@ -108,7 +108,8 @@ impl<C> Stream<C> {
         };
         ipc::write_frame(&mut exchange, &payload, deadline).map_err(|e| io_error(e, stop))?;
         let ack = ipc::read_frame(&mut exchange, deadline).map_err(|e| io_error(e, stop))?;
-        let outcome = decode_subscribe_response(&ack, request_id, session).map_err(protocol_error)?;
+        let outcome =
+            decode_subscribe_response(&ack, request_id, session).map_err(protocol_error)?;
         check(Some(deadline), stop)?;
         let accepted = match outcome {
             TextOutcome::Success(accepted) => accepted,
@@ -284,11 +285,7 @@ mod tests {
         stream.receive_next(None, &AtomicBool::new(false), Fake::transfer)
     }
 
-    fn assert_terminal(
-        stream: &mut Stream<Fake>,
-        drops: &Cell<usize>,
-        expected: ReceiveError,
-    ) {
+    fn assert_terminal(stream: &mut Stream<Fake>, drops: &Cell<usize>, expected: ReceiveError) {
         assert!(matches!(receive(stream), Err(error) if error == expected));
         assert_eq!(drops.get(), 1);
         assert!(stream.connection.is_none());
@@ -365,8 +362,8 @@ mod tests {
 
     #[test]
     fn wrong_ack_epoch_request_ordinary_and_denial_close_connection() {
-        let denied = encode_subscribe_response("r", TextOutcome::Failure(ErrorCode::AccessDenied))
-            .unwrap();
+        let denied =
+            encode_subscribe_response("r", TextOutcome::Failure(ErrorCode::AccessDenied)).unwrap();
         for (payload, expected) in [
             (ack("other", 7), ErrorCode::InvalidFrame),
             (ack("r", 8), ErrorCode::InvalidFrame),
@@ -419,11 +416,7 @@ mod tests {
             append(&mut wire, &ack("r", 7));
             append(&mut wire, &payload);
             let (stream, drops) = connect_fake(wire, &AtomicBool::new(false));
-            assert_terminal(
-                &mut stream.unwrap(),
-                &drops,
-                ErrorCode::InvalidFrame.into(),
-            );
+            assert_terminal(&mut stream.unwrap(), &drops, ErrorCode::InvalidFrame.into());
         }
     }
 
