@@ -256,8 +256,8 @@ pub fn decode_text_event(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ipmsg_discovery::MAX_DATAGRAM_BYTES;
     use crate::ipc::{MAX_FRAME, peer_events, subscription};
+    use crate::ipmsg_discovery::MAX_DATAGRAM_BYTES;
     use std::net::{Ipv4Addr, SocketAddrV4};
 
     fn received() -> TextReceivedEvent {
@@ -389,7 +389,10 @@ mod tests {
             (r#""packet_number":0"#, r#""packet_number":4294967296"#),
             (r#""packet_number":0"#, r#""packet_number":"0""#),
             (r#""packet_number":0"#, r#""packet_number":-1"#),
-            (r#""packet_number":0"#, r#""packet_number":0,"sequence":"2""#),
+            (
+                r#""packet_number":0"#,
+                r#""packet_number":0,"sequence":"2""#,
+            ),
             (r#""interface_scope":7"#, r#""interface_scope":0"#),
             (r#""port":2425"#, r#""port":0"#),
             (r#""port":2425"#, r#""port":2425,"port":2426"#),
@@ -425,7 +428,10 @@ mod tests {
             (r#""sequence":"2""#, r#""sequence":"2","sequence":"3""#),
             ("ack_matched", "delivered"),
             ("ack_matched", "read"),
-            (r#"{"session":"1","sequence":"2","status":"ack_matched"}"#, "null"),
+            (
+                r#"{"session":"1","sequence":"2","status":"ack_matched"}"#,
+                "null",
+            ),
             (
                 r#"{"session":"1","sequence":"2","status":"ack_matched"}"#,
                 r#"["1","2","ack_matched"]"#,
