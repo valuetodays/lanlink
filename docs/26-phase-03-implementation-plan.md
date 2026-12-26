@@ -830,3 +830,27 @@ A1a 本批仅 Core typed 状态查询、发送请求及响应；A1b 再处理接
 - 所有接收错误（含空闲/部分帧 timeout、EOF、取消、协议错误、关联到本次订阅的拒绝或 overflow 响应）都是终态：在返回错误前释放 native connection，后续调用返回 Disconnected，不继续读缓冲或重连重放。调用者必须显式建立新订阅；不能将终态推断为消息已送达或已失败。实际撤销/overflow 的 Daemon 关闭连接及授权路径留给 B1/B2，客户端不赋予授权。未实现文本历史。
 - 九项合成 transfer/connection 单测覆盖碎片 ACK 与两类事件、序号跳跃及 u64 上界、非法或取消的请求不连接、错误 ACK/epoch/普通 ACK/拒绝、重复及倒序/非法 ID、非所属或普通事件与重复 ACK、overflow/撤销错误、部分 frame EOF/超时/非法长度、caller deadline 与中途取消、真实 owner 对象 drop 和终态后不可再次读取。仅合成字节流和资源生命周期测试，不宣称实际 native 文本端点/网络正例。未本地执行 Cargo；等待 PR/Main 双平台产品及 Desktop CI 实证。
 - A2c2 门禁完成后进入 B1，按 §42/45 先看 Network 同 owner 受控发送入口和 Daemon 正式消费边界，不提前 B2 dispatch、GUI、CLI、产品启用。P02 固定 #249、实机遗留及 Windows D2c 私网正例不变；默认文本关闭，不宣布 P02/P03 完成。
+
+## 49. P03.04A2c2 实际门禁及 P03.04B1a Network 有界发送受理（2026-12-26）
+
+[PR #146](https://github.com/valuetodays/lanlink/pull/146) 首轮产品 #418 双平台 rustfmt 拒绝（四处布局差异），按实际日志修正，不改变业务或门禁。最终 head `baf4af8ee8afd4a1a49c95849ec5e1152c9076e0`，[PR 产品 #419](https://github.com/valuetodays/lanlink/actions/runs/51932153191) / [Desktop #131](https://github.com/valuetodays/lanlink/actions/runs/51932153230) 四 jobs success，实际 main `29fea26d431c9e9468717b515733616216acb1b4` 独立 [Main 产品 #420](https://github.com/valuetodays/lanlink/actions/runs/51933276313) / [Desktop #132](https://github.com/valuetodays/lanlink/actions/runs/51933276275) 四 jobs success。两轮实际日志：
+
+| 平台 | Core | IPC client | A2c2（含于 IPC client） | Daemon 常规 unit | Network 常规 | E3c1 实际进程 integration | Desktop |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Windows Server 2022 | 174/174 | 35/35 | 9/9 | 45 passed / 3 ignored | 61 passed / 2 ignored | 4/4 | 46/46 |
+| Ubuntu 22.04 | 175/175 | 31/31 | 9/9 | 54 passed / 4 ignored | 55 passed / 2 ignored | 4/4 | 46/46 |
+
+常规零失败，Core/IPC client/Desktop 零忽略。Ubuntu D2a/D2b exact PASS、E3c2a refusal/normal、E3c2b1 revoke、E3c2b2 crash/recover 实际 marker PASS；Windows D2c 两 refusal PASS、私有正例 BLOCKED。A2c2 与 §45–48 已实施 A2 自动化研发范围完成，并不表示实际 Daemon 文本端点或 LAN 已验收。
+
+### B1 分批
+
+- B1a（本批）：Network 同一 DiscoverySession owner 的正式 queue-only 发送受理入口，将现有 SendState 用于真实应用层 draft，不直接暴露 test-only submit_text。现有 diagnostic、Daemon dispatch、GUI/CLI、启动选项及默认行为不改。
+- B1b（待实施，依实际代码再拆）：将真实 Daemon owner、有界文本消费者与 Hub 连接，先落实接收 admission/ACK 前的容量与有效消费者边界、终态发布/撤销、所有权清理，禁止已知无消费者时承认交付或由 DiagnosticConsumer 伪造。B2 才接正式 native IPC dispatch 与受控实际进程验证；B/C/D 仍遵守 §42/45。
+
+### B1a 实施范围
+
+- `DiscoverySession::queue_text(now, TextQueueRequest)` 使用独立 Network 层借用请求（epoch、完整 PeerKey、显式 encoding、body、request_ack），不依赖 IPC codec、不保留未授权 draft、不额外开队列。now 为同一 owner 单调 elapsed，不来自 IPC/client。discovery-only、pending、closed、零或不匹配 epoch、非 exact 当前 grant 明确拒绝，不自动激活、换 epoch、provision 或降级；在同一 owner 上刷新当前 native snapshot 和在线表，处理失效及状态时钟。
+- 复用 SendState 全局 1024、每 peer 64 条含未消费终态的容量；受理前判定容量及最短 header 下的完整 envelope 合法性，显式 ASCII/UTF-8 不自动重选，实际 wire number 由已有 shared/persistent owner 永久保留后再验证确切 datagram 长度。若实际数字位数使合法边界 draft 超长，已分配号不返还、不占 local MessageId、明确 InvalidDraft；无效 body/encoding、授权或容量拒绝不预留编号。无需新增时钟或编号迁移机制。
+- 受理返回 MessageId（仅 Queued），无 UDP、无 native route preflight、无 token 消耗、无立即重试。实际 poll 沿用同一刷新/native preflight、C1 共享 token bucket（ACK/new/retry）、有界候选 cursor、不可变 datagram/attempt 与 SendState 既定截止/终态；仍以实际 scope/route/grant 为准。owner clock/snapshot/number 故障映射 SessionFault 并 abort，保持已受理终态结果；正常拒绝不强退整个会话。退出或未发送过期必须可消费结果，不将 ACK 匹配视为认证、送达或已读。
+- 七项新增 Network 合成 transport/现有临时 journal 测试覆盖 pending 正例激活且只 poll 提交、错 epoch/全 peer 拒绝及编号未花费、显式编码与实际 wire 数字边界、含终态的每 peer 容量及限流、scope 失效与重新发现不恢复 grant、未发过期及 native preflight 故障、时钟回退及编号耗尽和清理。原 fixture-only 初次立即发送路径保留供历史实验，不改既有断言。未本地执行 Cargo/UDP，等待 PR/Main 实际双平台产品及 Desktop CI；合成验证不代替实际授权 LAN。
+- P02 固定 #249 和实机遗留、Windows D2c 私网正例保持；B1a 不改变默认文本关闭，不开放产品 IPC/GUI/CLI，尚未建立正式消费者，不宣布 P02/P03 完成。
