@@ -659,4 +659,83 @@ mod tests {
             ErrorCode::Internal
         );
     }
+
+    #[test]
+    fn bootstrap_requires_owner_epoch_and_fresh_poll_after_reply() {
+        let mut state = State::pending(Hub::default());
+        assert_eq!(state.candidate(), Err(ErrorCode::AccessDenied));
+        assert_eq!(state.reserve(7), Err(ErrorCode::AccessDenied));
+        assert!(!state.observe_ready(Some(7)).unwrap());
+        assert_eq!(state.candidate(), Ok(7));
+        assert_eq!(state.reserve(8), Err(ErrorCode::AccessDenied));
+        let id = state.reserve(7).unwrap();
+        assert_eq!(state.reserve(7), Err(ErrorCode::AccessDenied));
+        assert_eq!(state.candidate(), Err(ErrorCode::AccessDenied));
+        assert!(!state.observe_ready(Some(7)).unwrap());
+        assert!(!state.live_current());
+        state.confirm(id).unwrap();
+        assert_eq!(state.confirm(id), Err(ErrorCode::AccessDenied));
+        assert_eq!(state.availability, TextAvailability::Pending);
+        assert!(!state.live(7));
+        assert!(state.observe_ready(Some(7)).unwrap());
+        assert!(state.live(7));
+        assert_eq!(state.candidate(), Err(ErrorCode::AccessDenied));
+        assert!(state.hub.is_live_text_subscription(id));
+    }
+
+    #[test]
+    fn bootstrap_lost_readiness_or_epoch_cancels_even_a_completed_reply() {
+        for next in [None, Some(8)] {
+            let mut hub = Hub::default();
+            let ordinary = hub.subscribe().unwrap();
+            let mut state = State::pending(hub);
+            state.observe_ready(Some(7)).unwrap();
+            let id = state.reserve(7).unwrap();
+            state.confirm(id).unwrap();
+            assert!(state.observe_ready(next).is_err());
+            assert_eq!(state.availability, TextAvailability::Closed);
+            assert!(!state.hub.is_text_reserved(id));
+            assert!(state.hub.is_subscribed(ordinary));
+            assert!(state.observe_ready(Some(7)).is_err());
+            assert_eq!(state.reserve(7), Err(ErrorCode::AccessDenied));
+        }
+    }
+
+    #[test]
+    fn bootstrap_disconnect_or_capacity_cannot_create_a_live_consumer() {
+        use lanlink_core::subscriptions::MAX_SUBSCRIPTIONS;
+        let mut hub = Hub::default();
+        let first = hub.subscribe().unwrap();
+        for _ in 1..MAX_SUBSCRIPTIONS {
+            hub.subscribe().unwrap();
+        }
+        let mut state = State::pending(hub);
+        state.observe_ready(Some(7)).unwrap();
+        assert_eq!(state.reserve(7), Err(ErrorCode::ResourceLimit));
+        assert!(!state.live_current());
+        assert!(state.hub.unsubscribe(first));
+        let id = state.reserve(7).unwrap();
+        state.disconnect(id);
+        assert_eq!(state.confirm(id), Err(ErrorCode::AccessDenied));
+        assert!(!state.live_current());
+        assert_eq!(state.availability, TextAvailability::Closed);
+    }
+
+    #[test]
+    fn bootstrap_later_reservations_do_not_receive_history_or_keep_epoch_alive() {
+        let (consumer, first) = setup();
+        let mut state = consumer.0.lock().unwrap();
+        let second = state.reserve(7).unwrap();
+        state.complete(batch(1)).unwrap();
+        state.confirm(second).unwrap();
+        state.write(second, |_| panic!("history")).unwrap();
+        state.complete(batch(2)).unwrap();
+        let event = read(&mut state, second);
+        assert!(matches!(event, TextEventData::SendStatus(e) if e.id.sequence == 2));
+        let third = state.reserve(7).unwrap();
+        state.disconnect(first);
+        state.disconnect(second);
+        assert_eq!(state.confirm(third), Err(ErrorCode::AccessDenied));
+        assert_eq!(state.availability, TextAvailability::Closed);
+    }
 }
