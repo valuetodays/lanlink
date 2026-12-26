@@ -449,6 +449,13 @@ impl<T: Transport> Session<T> {
         result
     }
 
+    fn ready_text_epoch(&mut self) -> io::Result<Option<u64>> {
+        if !self.pending_text_ready()? {
+            return Ok(None);
+        }
+        Ok(self.pending_text.as_ref().map(|pending| pending.epoch))
+    }
+
     fn pending_text_ready_inner(&mut self) -> io::Result<bool> {
         let pending = self
             .pending_text
@@ -1038,12 +1045,23 @@ impl DiscoverySession {
         Ok(Self { inner })
     }
 
+    /// Structural check only. No readiness, epoch disclosure or grant.
+    pub fn has_pending_text(&self) -> bool {
+        self.inner.pending_text.is_some()
+    }
+
     /// Query the candidate immediately after a poll, using that poll's
     /// monotonic time. This never grants permission or sends a packet.
     /// Scope/epoch failure revokes the session; false means keep waiting.
     /// Poll itself permanently closes an expired candidate.
     pub fn pending_text_ready(&mut self) -> io::Result<bool> {
         self.inner.pending_text_ready()
+    }
+
+    /// Call immediately after a successful pending poll. The epoch comes
+    /// only from the verified persistent owner. This does not activate text.
+    pub fn ready_text_epoch(&mut self) -> io::Result<Option<u64>> {
+        self.inner.ready_text_epoch()
     }
 
     /// Consume the prepared allowlist once, after a successful poll observing
@@ -1971,6 +1989,23 @@ mod tests {
         assert!(session.transport.text_sent.is_empty());
         session.activate_text().unwrap();
         assert!(session.pending_text.is_none());
+    }
+
+    #[test]
+    fn ready_epoch_requires_exact_peer_and_does_not_reset_deadline() {
+        let fixture = JournalFixture::new();
+        let mut session = pending_session(&fixture);
+        assert_eq!(session.ready_text_epoch().unwrap(), None);
+        session.poll(Duration::ZERO).unwrap();
+        assert_eq!(session.ready_text_epoch().unwrap(), None);
+        enqueue(&mut session, packet());
+        session.poll(Duration::from_secs(1)).unwrap();
+        assert_eq!(session.ready_text_epoch().unwrap(), Some(1));
+        assert!(session.text.is_none());
+        assert!(session.transport.text_sent.is_empty());
+        assert!(session.poll(TEXT_CANDIDATE_TIMEOUT).is_err());
+        assert!(session.ready_text_epoch().is_err());
+        assert!(session.transport.revoked);
     }
 
     #[test]

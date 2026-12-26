@@ -36,6 +36,7 @@ pub struct TextSendRequest {
 #[derive(Eq, PartialEq)]
 pub enum TextCommand {
     Status,
+    Candidate,
     Send(TextSendRequest),
     Subscribe { session: u64 },
 }
@@ -75,6 +76,12 @@ impl From<WireEncoding> for TextEncoding {
             WireEncoding::Utf8 => Self::Utf8,
         }
     }
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct CandidateBody {
+    candidate_session: String,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -187,6 +194,13 @@ pub fn encode_text_request(
             method: "text_status",
             params: EmptyParams {},
         }),
+        TextCommand::Candidate => encode(&RequestOut {
+            v: VERSION,
+            kind: "request",
+            request_id,
+            method: "text_candidate",
+            params: EmptyParams {},
+        }),
         TextCommand::Subscribe { session } => encode(&RequestOut {
             v: VERSION,
             kind: "request",
@@ -224,6 +238,10 @@ pub(super) fn decode_envelope(request: RequestIn) -> Result<TextRequest, Protoco
         "text_status" => {
             let _: EmptyParams = object(request.params.get().as_bytes())?;
             TextCommand::Status
+        }
+        "text_candidate" => {
+            let _: EmptyParams = object(request.params.get().as_bytes())?;
+            TextCommand::Candidate
         }
         "text_subscribe" => {
             let body: SubscribeParams = object(request.params.get().as_bytes())?;
@@ -291,6 +309,33 @@ fn decode_result(
             Ok(TextOutcome::Failure(body.code))
         }
         _ => Err(ProtocolError::InvalidFrame),
+    }
+}
+
+/// Read-only first-subscription hint. A candidate is not an active grant.
+pub fn encode_candidate_response(
+    request_id: &str,
+    outcome: TextOutcome<u64>,
+) -> Result<Vec<u8>, ProtocolError> {
+    let wire = match outcome {
+        TextOutcome::Failure(code) => TextOutcome::Failure(code),
+        TextOutcome::Success(epoch) => TextOutcome::Success(CandidateBody {
+            candidate_session: counter_string(epoch)?,
+        }),
+    };
+    encode_result(request_id, wire)
+}
+
+pub fn decode_candidate_response(
+    payload: &[u8],
+    expected_request_id: &str,
+) -> Result<TextOutcome<u64>, ProtocolError> {
+    match decode_result(payload, expected_request_id)? {
+        TextOutcome::Failure(code) => Ok(TextOutcome::Failure(code)),
+        TextOutcome::Success(raw) => {
+            let body: CandidateBody = object(raw.get().as_bytes())?;
+            Ok(TextOutcome::Success(counter(&body.candidate_session)?))
+        }
     }
 }
 
@@ -396,6 +441,46 @@ mod tests {
             encoding: TextEncoding::Utf8,
             body: "hello:你好\nnext\tline".into(),
             request_ack: true,
+        }
+    }
+
+    #[test]
+    fn candidate_session_is_read_only_and_distinct_from_active_status() {
+        let request = encode_text_request("r", &TextCommand::Candidate).unwrap();
+        assert!(matches!(
+            super::super::decode_daemon_request(&request).unwrap(),
+            super::super::DaemonRequest::Text(TextRequest {
+                command: TextCommand::Candidate,
+                ..
+            })
+        ));
+        let result = TextOutcome::Success(u64::MAX);
+        let bytes = encode_candidate_response("r", result).unwrap();
+        assert_eq!(decode_candidate_response(&bytes, "r"), Ok(result));
+        assert!(decode_candidate_response(&bytes, "s").is_err());
+        assert!(decode_status_response(&bytes, "r").is_err());
+        let active = TextOutcome::Success(TextAvailability::Active(7));
+        let bytes = encode_status_response("r", active).unwrap();
+        assert!(decode_candidate_response(&bytes, "r").is_err());
+        assert!(encode_candidate_response("r", TextOutcome::Success(0)).is_err());
+    }
+
+    #[test]
+    fn candidate_rejects_client_epoch_and_noncanonical_responses() {
+        let supplied = br#"{"v":1,"kind":"request","request_id":"r",
+            "method":"text_candidate","params":{"session":"1"}}"#;
+        assert!(super::super::decode_daemon_request(supplied).is_err());
+        let valid = encode_candidate_response("r", TextOutcome::Success(7)).unwrap();
+        let json = String::from_utf8(valid).unwrap();
+        for bad in [
+            "7",
+            "null",
+            r#""0""#,
+            r#""07""#,
+            r#""18446744073709551616""#,
+        ] {
+            let invalid = json.replace(r#""7""#, bad);
+            assert!(decode_candidate_response(invalid.as_bytes(), "r").is_err());
         }
     }
 

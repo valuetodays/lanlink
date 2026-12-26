@@ -934,3 +934,22 @@ A1a 本批仅 Core typed 状态查询、发送请求及响应；A1b 再处理接
 - 合法 `text_status` 返回 Disabled，无 session。合法 `text_send` 和 `text_subscribe` 返回与请求 ID 对应的 AccessDenied，不注册订阅、不分配报文号、不启动文本会话。沿用单连接一次请求、绝对帧期限及 Windows drain。现有客户端仍使用正式当前用户端点，只有测试 feature 可连接限定的 test- 命名空间。
 - 新增两项 Core 路由测试、两项 Daemon 会话测试及一项 Daemon 原生进程测试。后者使用隔离命名空间和独立测试子进程，通过正式平台适配器、会话处理和 typed 客户端交换，使用合成可见设备验证发送与订阅拒绝、状态不变和正常控制退出。未本地执行 Cargo，待 PR/Main 双平台产品和 Desktop CI。该子进程不是正式发布二进制，未验证已激活的文本通信或真实 LAN。
 - 后续 B2 分开处理首个显式订阅与候选授权、活跃请求分发、连接写期限与撤销、实际隔离进程正负例。不得从客户端提供的 epoch 或查询结果派生授权，不提前开放产品启动入口。Windows D2c 私有正例、P02 固定 #249 及实机遗留不变。
+
+## 54. P03.04B2a 实际门禁及 B2b1 首订阅准备（2026-12-26）
+
+[PR #151](https://github.com/valuetodays/lanlink/pull/151) 首轮 [产品 #432](https://github.com/valuetodays/lanlink/actions/runs/51948600870) 在 rustfmt 拒绝一处 fixture 签名布局。修正后 head `6d36b4044c01db227d3585272adb11f04f6cc6f6` 通过 [产品 #433](https://github.com/valuetodays/lanlink/actions/runs/51948674546) 和 [Desktop #145](https://github.com/valuetodays/lanlink/actions/runs/51948674532)。合并提交 `8fd1b12144cc76ef4578b5f09fb878393c6af60c` 通过独立 [Main 产品 #434](https://github.com/valuetodays/lanlink/actions/runs/51949173829) 以及 [Desktop #146](https://github.com/valuetodays/lanlink/actions/runs/51949173855)。两轮各四项作业成功，实际日志一致。
+
+| 平台 | Core | IPC client | Daemon 常规 unit | Network 常规 | B2a（含于 Core 和 Daemon） | E3c1 进程 | Desktop |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Windows Server 2022 | 182/182 | 35/35 | 55 passed / 3 ignored | 75 passed / 2 ignored | 2+3 全通过 | 4/4 | 46/46 |
+| Ubuntu 22.04 | 183/183 | 31/31 | 64 passed / 4 ignored | 69 passed / 2 ignored | 2+3 全通过 | 4/4 | 46/46 |
+
+常规零失败。两平台隔离子进程均确认可见设备不会隐式授权。Ubuntu D2a/D2b、E3c2a 正常和拒绝、E3c2b1 撤销、E3c2b2 强退及恢复 PASS。Windows D2c 两项 refusal PASS，私有正例 BLOCKED。B2a 默认关闭路径自动化范围完成。
+
+### B2b1 首订阅契约及内部状态
+
+- 原 v1 `text_status` 只有 active 返回 session，pending 仍为 null。原 `text_subscribe` 需要明确 epoch。为让首个消费者取得待订阅的候选号，新增独立 v1 只读 `text_candidate`，params 仅允许空对象，成功 result 仅含 `candidate_session`（非零 canonical decimal u64 字符串）。不接受客户端给定的候选号，不用 active 响应代替，旧服务端不支持时不得自动降级。查询不注册、不 poll、不发送、不产生 grant。
+- 仅允许已独立鉴权的连接访问。没有已就绪的显式候选时拒绝。候选来自持久 owner，首轮成功 poll 后按现有 scope、epoch、精确在线 peer 校验。候选号是订阅关联信息，不能证明身份或授权。Daemon 缓存最近一次就绪检查，不延长首轮 poll 起的 10 秒绝对期限。
+- Hub 预留与普通、已确认文本订阅共享 31 个名额和原 ID 序列。预留不能接收事件、证明消费者活跃或维持会话。首次只能预留一条连接，其他请求明确拒绝。完整写出订阅响应后，必须在下一次成功 poll 重新验证同一 epoch 和全部授权条件，再由 Network 一次性激活。响应本身不承诺激活或收件。首连接中止、已预留后就绪丢失、scope/epoch 变化或超时均关闭该候选。容量不足未占位，不刷新期限。后续订阅确认前无历史补发，最后一个活跃消费者断开时未完成的预留也失效。
+- B2b1 实施 Core 严格 codec、IPC 只读客户端、普通 Daemon 拒绝路径、Network 就绪查询、Hub 预留与 Daemon owner 状态。新增 Core 4 项、IPC 1 项、Network 1 项、Daemon 4 项测试，并扩展原生 disabled 子进程拒绝断言。未本地运行 Cargo，等待双平台 PR 和独立 Main 产品及 Desktop 验证。
+- B2b2 再将候选和活跃路径接入连接分发、完整写确认与关闭清理，处理写期限、控制通道和共享 Hub。之后独立验证隔离进程正负例。当前正式启动仍关闭，未宣称原生首订阅正例或 LAN 已验收。保留 Windows D2c 正例、P02 固定 #249 及实机遗留。

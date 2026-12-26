@@ -55,6 +55,11 @@ pub fn text_status(namespace: &str, id: &str) -> Result<TextAvailability, ErrorC
     )
 }
 
+pub fn text_candidate(namespace: &str, id: &str) -> Result<u64, ErrorCode> {
+    validate(namespace)?;
+    text::candidate_with(id, |deadline| native::fixture_connect(namespace, deadline))
+}
+
 pub fn text_send(namespace: &str, id: &str, send: TextSendRequest) -> Result<MessageId, ErrorCode> {
     validate(namespace)?;
     let epoch = send.session;

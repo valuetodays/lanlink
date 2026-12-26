@@ -695,7 +695,7 @@ fn native_peer_pressure() {
 fn native_disabled_text_process_denies_even_a_visible_peer() {
     use lanlink_core::ipc::text::{TextAvailability, TextSendRequest};
     use lanlink_core::ipmsg_text::TextEncoding;
-    use lanlink_ipc::test_fixture::{text_send, text_status, text_subscribe};
+    use lanlink_ipc::test_fixture::{text_candidate, text_send, text_status, text_subscribe};
 
     let namespace = format!("test-users-{}-text", std::process::id());
     let (mut child, _signals) = fixture(&namespace, 1);
@@ -707,6 +707,10 @@ fn native_disabled_text_process_denies_even_a_visible_peer() {
         panic!("expected a visible peer");
     };
     assert_eq!(snapshot.total(), 1);
+    assert_eq!(
+        text_candidate(&namespace, "candidate"),
+        Err(ErrorCode::AccessDenied)
+    );
     let send = TextSendRequest {
         session: 7,
         peer: snapshot.rows()[0].key.clone(),

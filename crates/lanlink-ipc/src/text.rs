@@ -1,8 +1,8 @@
 //! One-shot typed text IPC requests; never starts the daemon or retries sends.
 use crate::{frame_error, native, protocol_error};
 use lanlink_core::ipc::text::{
-    TextAvailability, TextCommand, TextOutcome, TextSendRequest, decode_send_response,
-    decode_status_response, encode_text_request,
+    TextAvailability, TextCommand, TextOutcome, TextSendRequest, decode_candidate_response,
+    decode_send_response, decode_status_response, encode_text_request,
 };
 use lanlink_core::ipc::{self, ErrorCode, ProtocolError};
 use lanlink_core::text_send::MessageId;
@@ -57,6 +57,21 @@ pub fn status(request_id: &str) -> Result<TextAvailability, ErrorCode> {
         TextCommand::Status,
         |payload| decode_status_response(payload, request_id),
     )
+}
+
+/// Query the owner-selected pending epoch for an explicit first subscription.
+/// This never subscribes, enables text, or retries on failure.
+pub fn candidate(request_id: &str) -> Result<u64, ErrorCode> {
+    candidate_with(request_id, native::subscription_connect)
+}
+
+pub(crate) fn candidate_with(
+    request_id: &str,
+    connect: impl FnOnce(Instant) -> Result<native::Connection, ErrorCode>,
+) -> Result<u64, ErrorCode> {
+    request_with(connect, request_id, TextCommand::Candidate, |payload| {
+        decode_candidate_response(payload, request_id)
+    })
 }
 
 /// Success is local acceptance only, not submission or delivery.
@@ -140,6 +155,27 @@ mod tests {
         };
         input.session = 0;
         assert_eq!(send("r", input), Err(ErrorCode::InvalidFrame));
+    }
+
+    #[test]
+    fn candidate_exchange_preserves_denial_and_never_subscribes() {
+        use lanlink_core::ipc::text::encode_candidate_response;
+        let request = encode_text_request("r", &TextCommand::Candidate).unwrap();
+        let denied = TextOutcome::Failure(ErrorCode::AccessDenied);
+        let response = encode_candidate_response("r", denied).unwrap();
+        assert_eq!(
+            fragmented(&request, &frame(&response), |payload| {
+                decode_candidate_response(payload, "r")
+            }),
+            Err(ErrorCode::AccessDenied)
+        );
+        let response = encode_candidate_response("r", TextOutcome::Success(u64::MAX)).unwrap();
+        assert_eq!(
+            fragmented(&request, &frame(&response), |payload| {
+                decode_candidate_response(payload, "r")
+            }),
+            Ok(u64::MAX)
+        );
     }
 
     #[test]
