@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 
 pub mod events;
+pub mod subscription;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TextAvailability {
@@ -36,6 +37,7 @@ pub struct TextSendRequest {
 pub enum TextCommand {
     Status,
     Send(TextSendRequest),
+    Subscribe { session: u64 },
 }
 
 #[derive(Eq, PartialEq)]
@@ -73,6 +75,12 @@ impl From<WireEncoding> for TextEncoding {
             WireEncoding::Utf8 => Self::Utf8,
         }
     }
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct SubscribeParams {
+    session: String,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -179,6 +187,15 @@ pub fn encode_text_request(
             method: "text_status",
             params: EmptyParams {},
         }),
+        TextCommand::Subscribe { session } => encode(&RequestOut {
+            v: VERSION,
+            kind: "request",
+            request_id,
+            method: "text_subscribe",
+            params: SubscribeParams {
+                session: counter_string(*session)?,
+            },
+        }),
         TextCommand::Send(send) => {
             validate_send(send)?;
             encode(&RequestOut {
@@ -208,6 +225,12 @@ pub fn decode_text_request(payload: &[u8]) -> Result<TextRequest, ProtocolError>
         "text_status" => {
             let _: EmptyParams = object(request.params.get().as_bytes())?;
             TextCommand::Status
+        }
+        "text_subscribe" => {
+            let body: SubscribeParams = object(request.params.get().as_bytes())?;
+            TextCommand::Subscribe {
+                session: counter(&body.session)?,
+            }
         }
         "text_send" => {
             let body: SendBody<Box<RawValue>, String> = object(request.params.get().as_bytes())?;
