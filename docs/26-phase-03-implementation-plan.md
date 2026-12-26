@@ -436,3 +436,29 @@ E1 验证计划（待实际 PR/Main CI）：Core 新增 close 幂等、锁持有
 - E3：已有状态消费、撤销、终止清理与实际 binary 隔离正负例验证、P02 回归，不实施 P03.04 正式文本 IPC/CLI/GUI。Windows private 正例仍 blocked。保留 P02 实机候选 #249。
 
 E2a 计划新增5项（Core 1、Network 4）：纯候选结构校验无 grant；待授权时忽略 SENDMSG/无 ACK，实际精确 discovery 后显式 activate、正确 epoch 和号序，未知 peer 不被接纳，重复 activate 关闭；未发现精确 peer/新快照变化拒绝；首 poll 前拒绝、legacy 号源拒绝；非法文本身份及 epoch 不一致拒绝。真实临时 journal 与 fake transport，无本机 native bind 或物理网卡访问。保留双平台产品及 Desktop、Linux D2a/D2b 原生专项、Windows D2c refusal；未本地执行 cargo，实际结果待 CI。
+
+
+## 30. P03.03E2a 实证及 E2b1 有界候选等待（2026-12-26）
+
+[PR #127](https://github.com/valuetodays/lanlink/pull/127) 精确 head `0cb8f1692bd12d5196fbe47379c6afc8cc9a1382`，[PR 产品 #370](https://github.com/valuetodays/lanlink/actions/runs/51836313439) / [Desktop #84](https://github.com/valuetodays/lanlink/actions/runs/51836313454) success，已合并。实际 main `6dbfde7249cdfde69fdfe9f9390462b0d67207cc` 的独立 [Main 产品 #371](https://github.com/valuetodays/lanlink/actions/runs/51836813326) / [Desktop #85](https://github.com/valuetodays/lanlink/actions/runs/51836813318) 四 jobs success。实际 Main 日志：
+
+| 平台 | Core | Network 常规 | E2a 新增（含 Core 1、Network 4） | Desktop |
+| --- | --- | --- | --- | --- |
+| Windows Server 2022 | 145/145 | 50 passed / 0 failed / 2 ignored | 5/5 | 46/46 |
+| Ubuntu 22.04 | 145/145 | 44 passed / 0 failed / 2 ignored | 5/5 | 46/46 |
+
+Core/Desktop 零失败、零忽略。Ubuntu 独立 D2a/D2b exact 各1/1、零失败/忽略（2.64s/8.35s），实际 marker PASS；Windows 两 refusal marker PASS，正例 BLOCKED，不将预期拒绝的专项失败退出当作正例。E2a 独立门禁完成。
+
+### E2b 分批
+
+- E2b1（本批）：先建立供 Daemon owner 使用的非授权 readiness 查询及有界候选等待。仅修改 Network 既有 session，首次 poll 起单调 10 秒（排除精确截止点），不因新观察或轮询重置；到期/时钟倒退在下一 poll 的任何 transport 操作前永久 abort，不自动 activate 或退回 legacy。选择 10 秒作为开发候选等待上限，不是产品发现性能 SLA，也不保证 native 查询本身的墙钟时间。readiness 应紧随成功 poll 调用；无首次 poll 则 false，只查询精确在线 PeerKey；重新检查 snapshot、epoch，失配终止；成功 ready 不表示 grant，仍须调用一次 E2a activate（再次验证）。原 discovery-only 路径无等待期限变更。
+- E2b2：Daemon 前台配置、精确 allowlist 解析、明确隔离与未用身份命名空间确认；同一 canonical Instance 下恢复 PacketOwner，再向 session 移交锁，保证 session 先于 Instance 销毁，不自动 provision。将 readiness/截止门禁接入前台 owner 循环，准备显式 activate；如状态消费尚未完成，保持真实文本入口不公开。
+- E3：有限状态消费、撤销、异常终止、实际 binary 正负例与 P02 回归；公开开发 opt-in 必须等该安全门禁完整通过。P03.04 正式 IPC/GUI/CLI 不提前。
+
+E2b1 新增 Network 3 项确定性测试：错误 peer 不满足 readiness、精确观察仅 ready 无 grant；重复 poll 不延长 deadline，截止前后及无进一步接收；snapshot 变化撤销。预计 Network Windows 53、Ubuntu 47 passed（各2专项 ignored），Core 145、Desktop 46 不变，以精确 PR/Main CI 实际日志为准。未本地运行 cargo，不宣称 E2b 整体已完成。本批不修改生产 Daemon 参数或打开文本通信，不启动真实 UDP。P02 固定 #249 及家庭实机所有遗留不变。
+
+### E2b1 首轮 CI 诊断（未通过）
+
+[PR #128](https://github.com/valuetodays/lanlink/pull/128) [产品 #372](https://github.com/valuetodays/lanlink/actions/runs/51887409237) Ubuntu 在既有 Daemon 单测中出现两项失败：`packet_state::tests::explicit_initialization_and_read_only_inspection`（179 行 inspect）、`rejected_persistent_bind_burns_range_but_keeps_instance_owned`（211 行 recover），均为释放旧 journal 后重新取得锁返回 WouldBlock。Core 145/145 通过，但该 job 未运行到 Network 套件，不能宣称新增测试通过。
+
+检查 Journal 原来仅依赖 File drop 关闭 descriptor，而 Unix 共享 open file description（例如并行测试 fork/exec 的短暂继承）可能仍持有 flock；这是与观察一致的待验证解释，未直接观察到该轮 fork 继承。针对所有成功取得 journal 锁的路径引入内部 RAII LockedFile，正常释放/失败 unwind 时显式 unlock，再由 File drop 关闭，未成功取得锁绝不 unlock。现有 close() 仍仅停止发号、不提前释放锁；不改变持久号段、同步、授权或单 owner 判据；未引入 retry、sleep、串行化或跳过失败。本次加 Unix duplicate descriptor 回归：带重复 descriptor 的 close 仍拒绝竞争，在 owner drop 后可恢复、epoch 递增并跳过尾部。预期 Ubuntu Core 146、Windows Core 145；实际以新精确 PR head 及独立 Main CI 为准。未在本地执行 cargo。

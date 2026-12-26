@@ -130,11 +130,41 @@ fn regular(metadata: &Metadata) -> io::Result<()> {
     Ok(())
 }
 
-fn lock(file: &File) -> io::Result<()> {
-    match file.try_lock() {
-        Ok(()) => Ok(()),
-        Err(TryLockError::WouldBlock) => Err(io::ErrorKind::WouldBlock.into()),
-        Err(TryLockError::Error(error)) => Err(error),
+// Explicit unlock on every successfully locked handle's terminal path.
+// On Unix another descriptor (including a transient fork child before exec)
+// can share the open file description after this process closes its file.
+// Merely closing our descriptor need not release the flock immediately.
+struct LockedFile(File);
+
+impl LockedFile {
+    fn acquire(file: File) -> io::Result<Self> {
+        match file.try_lock() {
+            Ok(()) => Ok(Self(file)),
+            Err(TryLockError::WouldBlock) => Err(io::ErrorKind::WouldBlock.into()),
+            Err(TryLockError::Error(error)) => Err(error),
+        }
+    }
+}
+
+impl std::ops::Deref for LockedFile {
+    type Target = File;
+
+    fn deref(&self) -> &File {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for LockedFile {
+    fn deref_mut(&mut self) -> &mut File {
+        &mut self.0
+    }
+}
+
+impl Drop for LockedFile {
+    fn drop(&mut self) {
+        // No further writes or number allocations can occur. If explicit
+        // unlock fails, closing the handle remains the OS cleanup fallback.
+        let _ = self.0.unlock();
     }
 }
 
@@ -148,7 +178,7 @@ fn no_extra_verification(_: &File) -> io::Result<()> {
 
 struct Journal {
     path: PathBuf,
-    file: File,
+    file: LockedFile,
     latest: Record,
     bytes: u64,
     verify: VerifyFile,
@@ -158,9 +188,9 @@ impl Journal {
     /// Provision only after an explicit externally authorized first-use
     /// decision. Never call this in response to a missing recovery file.
     fn provision(path: &Path, verify: VerifyFile) -> io::Result<()> {
-        let mut file = options().create_new(true).open(path)?;
+        let file = options().create_new(true).open(path)?;
         regular(&file.metadata()?)?;
-        lock(&file)?;
+        let mut file = LockedFile::acquire(file)?;
         verify(&file)?;
         file.write_all(&Record::INITIAL.encode())?;
         file.sync_all()?;
@@ -177,9 +207,9 @@ impl Journal {
 
     fn open(path: &Path, verify: VerifyFile) -> io::Result<Self> {
         regular(&fs::symlink_metadata(path)?)?;
-        let mut file = options().open(path)?;
+        let file = options().open(path)?;
         regular(&file.metadata()?)?;
-        lock(&file)?;
+        let mut file = LockedFile::acquire(file)?;
         verify(&file)?;
         let bytes = file.metadata()?.len();
         if !(RECORD_BYTES as u64..=MAX_BYTES).contains(&bytes)
@@ -504,6 +534,25 @@ mod tests {
         assert!(PersistentPacketNumbers::open(&path).is_ok());
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn owner_drop_unlocks_even_with_duplicate_descriptor() {
+        let fixture = Fixture::new();
+        let path = fixture.path();
+        PersistentPacketNumbers::provision(&path).unwrap();
+        let mut owner = PersistentPacketNumbers::open(&path).unwrap();
+        let duplicate = owner.journal.file.try_clone().unwrap();
+        owner.close();
+        assert!(PersistentPacketNumbers::open(&path).is_err());
+        drop(owner);
+        let mut next = PersistentPacketNumbers::open(&path).unwrap();
+        assert_eq!(next.epoch(), 2);
+        assert_eq!(next.allocate().unwrap(), RESERVATION_SIZE + 1);
+        // A duplicate is not an allocator and cannot retain the lock after
+        // explicit release. Keep it alive throughout the reopen.
+        drop(duplicate);
+    }
+
     #[test]
     fn failed_commit_poisoned_owner_cannot_allocate_again() {
         let fixture = Fixture::new();
@@ -514,7 +563,7 @@ mod tests {
             numbers.allocate().unwrap();
         }
         // Inject a real read-only file handle, so a refill's write fails.
-        numbers.journal.file = File::open(&path).unwrap();
+        numbers.journal.file.0 = File::open(&path).unwrap();
         assert!(numbers.allocate().is_err());
         assert!(numbers.failed);
         assert!(numbers.allocate().is_err());
