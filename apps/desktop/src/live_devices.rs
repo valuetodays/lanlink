@@ -94,7 +94,8 @@ impl LiveDevices {
         let previous = self.schedule.link;
         if self.schedule.update(update) {
             self.panel.invalidate();
-            self.text.link_changed(self.schedule.link == Link::Connected);
+            self.text
+                .link_changed(self.schedule.link == Link::Connected);
         }
         if let Some(kind) = link_toast(previous, self.schedule.link) {
             self.panel.notify(kind);
