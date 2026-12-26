@@ -916,3 +916,21 @@ A1a 本批仅 Core typed 状态查询、发送请求及响应；A1b 再处理接
 - 仅已独立授权的本机请求可交给 queue。Daemon 检查 epoch 与活跃消费者，Network 在刷新后再次检查实际消费者和精确 peer，再分配持久编号。避免刷新时另一 peer 撤销导致消费者失效仍受理。受理仅返回 MessageId。每轮 poll 消费有界直接模式 batch，发布前校验整批终态和 epoch。发布失败终止会话，无重放或自动补发。关闭后缺失的结果保持未知。
 - 七项 Daemon 测试覆盖真实 Hub 与 Core 接收、事件编解码、部分写、撤销、溢出隔离、无效批次和错误映射。一项 Network 测试用临时持久编号和合成传输验证拒绝不花费编号。未本地执行 Cargo，待双平台产品和 Desktop 的 PR 与 Main CI。
 - 本批不在启动路径实例化 TextOwner，不接正式 IPC dispatch。B2 仍须处理授权连接、首个显式订阅的建立、平台连接关闭与写期限、实际进程和真实 Network 联合验证。默认文本仍关闭。P02 固定 #249、既有实机遗留与 Windows D2c 正例不变。
+
+## 53. P03.04B1b3 实际门禁与 B2a 默认关闭的文本 IPC（2026-12-26）
+
+[PR #150](https://github.com/valuetodays/lanlink/pull/150) 首轮 [产品 #429](https://github.com/valuetodays/lanlink/actions/runs/51947078954) 在 rustfmt 拒绝三处布局。按日志修正后的 head `527edf5462c32c52bd9c3e28d7f8830a1d275ffa` 通过 [产品 #430](https://github.com/valuetodays/lanlink/actions/runs/51947144965) 和 [Desktop #142](https://github.com/valuetodays/lanlink/actions/runs/51947144969)。合并提交 `7f2c573c8123a12225f33390d34ed1235b4a5917` 通过独立 [Main 产品 #431](https://github.com/valuetodays/lanlink/actions/runs/51947616537) 与 [Desktop #143](https://github.com/valuetodays/lanlink/actions/runs/51947616524)。两轮各四项作业成功，实际日志一致。
+
+| 平台 | Core | IPC client | Daemon 常规 unit | Network 常规 | B1b3（含于 Daemon 和 Network） | E3c1 进程 | Desktop |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Windows Server 2022 | 180/180 | 35/35 | 52 passed / 3 ignored | 75 passed / 2 ignored | 7+1 全通过 | 4/4 | 46/46 |
+| Ubuntu 22.04 | 181/181 | 31/31 | 61 passed / 4 ignored | 69 passed / 2 ignored | 7+1 全通过 | 4/4 | 46/46 |
+
+常规零失败。Ubuntu D2a、D2b、E3c2a 正常及拒绝、E3c2b1 撤销、E3c2b2 强退及恢复 PASS。Windows D2c 两项 refusal PASS，私有正例 BLOCKED。B1b3 内部消费自动化范围完成。
+
+### B2a 本批改动与测试
+
+- 普通启动与仅发现模式保持文本关闭。Daemon 对已通过本机连接鉴权的 v1 请求使用 Core 统一入口，严格校验外层对象、版本、请求 ID 及方法，再选择对应参数解析器。文本解析失败只结束当前连接，不回退到旧方法。原控制、订阅、快照和未知方法的空参数契约保留。
+- 合法 `text_status` 返回 Disabled，无 session。合法 `text_send` 和 `text_subscribe` 返回与请求 ID 对应的 AccessDenied，不注册订阅、不分配报文号、不启动文本会话。沿用单连接一次请求、绝对帧期限及 Windows drain。现有客户端仍使用正式当前用户端点，只有测试 feature 可连接限定的 test- 命名空间。
+- 新增两项 Core 路由测试、两项 Daemon 会话测试及一项 Daemon 原生进程测试。后者使用隔离命名空间和独立测试子进程，通过正式平台适配器、会话处理和 typed 客户端交换，使用合成可见设备验证发送与订阅拒绝、状态不变和正常控制退出。未本地执行 Cargo，待 PR/Main 双平台产品和 Desktop CI。该子进程不是正式发布二进制，未验证已激活的文本通信或真实 LAN。
+- 后续 B2 分开处理首个显式订阅与候选授权、活跃请求分发、连接写期限与撤销、实际隔离进程正负例。不得从客户端提供的 epoch 或查询结果派生授权，不提前开放产品启动入口。Windows D2c 私有正例、P02 固定 #249 及实机遗留不变。
