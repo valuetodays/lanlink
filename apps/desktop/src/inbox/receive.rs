@@ -28,16 +28,16 @@ pub(super) fn post(tx: &SyncSender<Update>, item: Update) -> Result<(), ReceiveE
 }
 
 pub(super) fn forward(tx: &SyncSender<Update>, data: TextEventData) -> Result<(), ReceiveError> {
-    // A status from another client cannot create a local message or
-    // a claim of delivery. Local sending is not enabled in this increment.
-    if let TextEventData::Received(message) = data {
-        let item = Incoming {
-            message,
-            received: SystemTime::now(),
-        };
-        post(tx, Update::Message(item))?;
+    match data {
+        TextEventData::Received(message) => {
+            let item = Incoming {
+                message,
+                received: SystemTime::now(),
+            };
+            post(tx, Update::Message(item))
+        }
+        TextEventData::SendStatus(event) => post(tx, Update::Status(event)),
     }
-    Ok(())
 }
 
 pub(super) fn listen(

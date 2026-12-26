@@ -1,5 +1,6 @@
 //! Driven only by the private Linux candidate controller.
 use super::*;
+use crate::draft::Draft;
 use lanlink_ipc::{Method, request, text};
 use std::fs;
 use std::io::{self, Write};
@@ -44,16 +45,23 @@ fn click_receive(ctx: &egui::Context, inbox: &mut Inbox) {
     let output = controls(ctx, inbox, vec![]);
     assert!(inbox.worker.is_none());
     assert_eq!(text::status("passive"), Ok(Pending));
+    click(&output, "Start receiving", |events| {
+        let _ = controls(ctx, inbox, events);
+    });
+    assert!(inbox.worker.is_some());
+}
+
+fn click(output: &egui::FullOutput, text: &str, mut frame: impl FnMut(Vec<egui::Event>)) {
     let pos = output
         .shapes
         .iter()
         .find_map(|shape| match &shape.shape {
-            egui::Shape::Text(label) if label.galley.text() == "Start receiving" => {
+            egui::Shape::Text(label) if label.galley.text() == text => {
                 Some(label.pos + label.galley.size() * 0.5)
             }
             _ => None,
         })
-        .expect("missing receive button");
+        .expect("missing button");
     for pressed in [true, false] {
         let button = egui::Event::PointerButton {
             pos,
@@ -61,9 +69,47 @@ fn click_receive(ctx: &egui::Context, inbox: &mut Inbox) {
             pressed,
             modifiers: egui::Modifiers::NONE,
         };
-        let _ = controls(ctx, inbox, vec![egui::Event::PointerMoved(pos), button]);
+        frame(vec![egui::Event::PointerMoved(pos), button]);
     }
-    assert!(inbox.worker.is_some());
+}
+
+fn send_and_match(ctx: &egui::Context, inbox: &mut Inbox, peer: &PeerKey) {
+    let mut draft = Draft::default();
+    let mut frame = |inbox: &mut Inbox, events| {
+        draft.bind(ctx, Some(peer));
+        let input = egui::RawInput {
+            events,
+            ..Default::default()
+        };
+        ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                inbox.controls(ui, Some(Active(1)));
+                inbox.compose(ui, peer, true, &mut draft);
+            });
+        })
+    };
+    let _ = frame(inbox, vec![]);
+    ctx.memory_mut(|m| m.request_focus(egui::Id::new("conversation-draft")));
+    let _ = frame(inbox, vec![egui::Event::Paste("桌面测试".into())]);
+    let output = frame(inbox, vec![]);
+    click(&output, "Send", |events| {
+        let _ = frame(inbox, events);
+    });
+    let end = Instant::now() + Duration::from_secs(5);
+    loop {
+        inbox.poll();
+        let output = frame(inbox, vec![]);
+        if output.shapes.iter().any(|s| {
+            matches!(&s.shape, egui::Shape::Text(t) if t.galley.text().starts_with("Last send: ACK matched."))
+        }) {
+            break;
+        }
+        assert!(Instant::now() < end, "missing matched ACK in conversation");
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(draft.text_for(peer) == Some(""));
+    println!("C1C_ACK_MATCHED");
+    io::stdout().flush().unwrap();
 }
 
 fn visible(ctx: &egui::Context, inbox: &Inbox, peer: &PeerKey) -> bool {
@@ -109,6 +155,7 @@ fn receive_and_revoke() {
     println!("C1B2_RENDERED");
     io::stdout().flush().unwrap();
 
+    send_and_match(&ctx, &mut inbox, &peer);
     until(&mut inbox, |i| i.worker.is_none());
     assert_eq!(inbox.error, Some(ReceiveError::Disconnected));
     assert!(inbox.session.is_none() && inbox.recent.is_empty());
