@@ -83,9 +83,9 @@ fn render_is_passive_and_matches_every_peer_field() {
         egui::CentralPanel::default().show(ctx, |ui| inbox.draw(ui, &key()));
     });
     let visible = |body: &str| {
-        output.shapes.iter().any(|shape| {
-            matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text() == body)
-        })
+        output.shapes.iter().any(
+            |shape| matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text() == body),
+        )
     };
     assert!(visible("fixture-1"));
     assert!(!visible("fixture-2"));
