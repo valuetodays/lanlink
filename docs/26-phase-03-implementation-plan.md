@@ -1,6 +1,6 @@
 # 26 · P03 文本消息实施计划
 
-状态：2026-12-25 · P03.01A/B 双平台 CI 已通过；P03.02A/B/C 纯 Core 收发状态双平台 CI 已通过，尚未接入真实文本收发，尚未实机验收。依据 [产品路线](01-product-roadmap.md)、[通信协议设计](06-protocol-design.md) 和 [并行研发计划](25-parallel-development-and-desktop-plan.md) §0，GUI 为主要产品入口，CLI 为调试、自动化、无桌面环境的正式核心辅助入口。
+状态：2026-12-26 · P03.01A/B、P03.02A/B/C 已通过自动化研发门禁；P03.03A–E3 的已实施自动化范围完成（Linux 原生隔离正例、Windows 自动化及 D2c 拒绝门禁通过，Windows 私有网络正例 BLOCKED）。普通产品文本入口尚关闭，P03.04 正式文本 IPC/GUI/CLI 未实施，P03 全阶段及实机尚未验收。见 §42。依据 [产品路线](01-product-roadmap.md)、[通信协议设计](06-protocol-design.md) 和 [并行研发计划](25-parallel-development-and-desktop-plan.md) §0，GUI 为主要产品入口，CLI 为调试、自动化、无桌面环境的正式核心辅助入口。
 
 ## 1. 研发基线与边界
 
@@ -674,3 +674,43 @@ Core/Desktop 零失败、零忽略；Ubuntu D2a/D2b exact PASS；Windows D2c 两
 - 实际 peer 首轮验证 ENTRY=1、pending 无 ACK、ANSENTRY=2、同步 active 后 ACK=3、排除链路 quiet。确认 child 仍活跃后只对该子进程发 SIGKILL；要求精确负退出码、无正常测试通过，且 journal 设备/inode/大小未在终止时变化，双链路 quiet，无正常 EXIT。该预期信号终止单独判定，不冒充成功退出。
 - 启动全新 recover candidate，无重试地真正取得同一 Instance、journal、UDP 2425；peer 检查下一预留区间（现行 RESERVATION_SIZE=4096）的独立实际 wire 编号 ENTRY=4097、ANSENTRY=4098、ACK=4099、EXIT=4100。复用相同远端身份/消息编号，在新发现前仍无 ACK，必须重新发现并等待显式 active marker。新进程 active 后核对原 journal 的设备/inode 不变且文件追加增长，非重建；走 SIGTERM 正常结束，进程内部验证真实 UDP/Instance 可再占有且下一编号为 8193，exact 1 pass 及专用恢复 marker 同时满足，双链路无额外报文。固定 wire 断言是当前预留区间的独立回归证据，若未来批准调整区间须同步更新该实验。
 - 不改产品运行时、授权规则、协议、默认行为及 workflow 超时；保留原 ACK 截止、不重试。常规统计不变；现有 Linux 专项中四次实际进程启动（其中一次预期 SIGKILL，不计四次成功退出）。这是 tmpfs 上进程终止实验，不代表断电持久性、实际磁盘崩溃恢复或 Windows 私有正例。未本地运行 cargo/网络，实际以 PR/Main 为准。E3 收尾和 P03.04 正式 IPC/GUI/CLI 不提前；P02 固定 #249 及全部实机遗留不变。
+
+## 42. P03.03E3c2b2 实际 CI 实证、E3 自动化阶段收尾及 P03.04 交接（2026-12-26）
+
+[PR #139](https://github.com/valuetodays/lanlink/pull/139) head `1c3db0dc60e3e84f9f7333dfda9a5086c722fa58`，[PR 产品 #400](https://github.com/valuetodays/lanlink/actions/runs/51917612034) / [Desktop #114](https://github.com/valuetodays/lanlink/actions/runs/51917612037) 四 jobs success。实际 main `1bf6c76a8ef8781b26226e3152829ef5f006a78b` 独立 [Main 产品 #401](https://github.com/valuetodays/lanlink/actions/runs/51920418583) / [Desktop #115](https://github.com/valuetodays/lanlink/actions/runs/51920418587) 四 jobs success。实际独立 Main：
+
+| 平台 | Core | Daemon 常规 unit | Network 常规 | E3c1 真实普通进程 integration | Desktop |
+| --- | --- | --- | --- | --- | --- |
+| Windows Server 2022 | 146/146 | 45 passed / 0 failed / 3 ignored | 61 passed / 0 failed / 2 ignored | 4/4 | 46/46 |
+| Ubuntu 22.04 | 147/147 | 54 passed / 0 failed / 4 ignored | 55 passed / 0 failed / 2 ignored | 4/4 | 46/46 |
+
+Core/Desktop 零失败、零忽略。两轮 Ubuntu 实际 D2a/D2b marker PASS；E3c2a 无 opt-in 拒绝、正常路径 PASS，E3c2b1 撤销路径 PASS，E3c2b2 三条实际 marker（active candidate killed, original journal retained；recovered candidate stopped and owners recovered；fresh authorization, native wire 4097-4100 and journal reuse）均 PASS。预期 SIGKILL 是单独核验的信号终止而非成功退出；独立恢复进程 exact pass。Windows D2c 两 refusal PASS，私有正例 BLOCKED。不抹去 §39 Main #395 的失败记录；同步修正后已有 §40–42 独立 Main 通过实证。
+
+### 42.1 已完成与保留边界
+
+| 范围 | 自动化实证 | 尚未验收 |
+| --- | --- | --- |
+| P03.03B/C | 共享持久编号、精确 scope/peer、原生适配，见 §14–21 | 底层存储不兑现持久化、回滚/跨设备复制、旧身份迁移未获证明 |
+| P03.03D | 同一 session、有限队列/ACK/重试/撤销；Linux D2a/D2b 独立 native 正例，Windows D2c refusal | Windows 私有拓扑正例、物理 LAN、飞秋目标版本 |
+| E1/E2 | 持久 native bind、显式候选/一次性 activate、owner 生命周期、等待期限，见 §28–33 | 正式 binary 未启用文本；canonical 账户路径真实文本会话未验证 |
+| E3 | 有界状态消费和关闭结果，普通实际 binary 拒绝门禁，Linux 实际隔离正常/撤销/强退/跨进程恢复，见 §34–42 | 现有 DiagnosticConsumer 只保留计数，不是产品交付；正式文本 IPC/GUI/CLI、真实账户路径、Windows 正例及真实 LAN 均未验证 |
+
+P03.03 已实施的自动化研发与 E3 交接范围关闭，不把有意 blocked 正例记为通过、不宣布完整 P03 或产品文本、安全通信已验收。按既有决策允许 P03.04 独立非物理 LAN 研发。P02 仍使用固定 #249（run 51605936870、commit e1ccdec2707f083abcad0da9c7c93197f1a58e8f）；P02.07B3 强退/失联、普通账户、真实断链、飞秋兼容等独立遗留不变。
+
+### 42.2 P03.04 纵向交接计划（以下待实施）
+
+实际代码边界：`crates/lanlink-core/src/ipc.rs` 为严格 v1 lifecycle JSON/framing，`ipc/users_snapshot.rs` 使用 scope/IPv4/port/name_hex/host_hex 表达完整 PeerKey；`subscriptions.rs` Hub 仅既有 fixture/peer fan-out（31 subscriptions、每队列 64 events/1 MiB）；`DiscoverySession` 提供 pending readiness、activation、live/closed 有界 batch，但尚无正式公开发送队列入口；`apps/daemon/src/main.rs` 中 text_candidate 为 cfg(test)，`DiagnosticConsumer` 丢弃正文及终态详情。不能直接公开 test-only fixture 或由诊断计数构造聊天界面。
+
+| 批次 | 实施范围 | 必须满足的门禁 |
+| --- | --- | --- |
+| P03.04A1 | Core 共享 typed IPC 文本契约设计及 codec（第一代码批），明确禁用/授权状态、发送请求/受理结果、接收及发送状态事件；不 dispatch | 严格对象、版本/请求关联、完整目标身份、正文与帧长度/非法输入、状态与 ID、旧方法兼容和双平台单测 |
+| P03.04A2 | 文本专用显式订阅/查询及有界状态边界；准备 Core/IPC client 契约，不接实际网络 | 普通订阅不接收正文，慢读隔离/容量/连接失效/未授权拒绝，无无界记录或历史重放 |
+| P03.04B1 | Network 同一 owner 的受控发送入口及 Daemon 正式消费/派发内部接线 | 全量精确 peer/epoch 重新校验，pending/closed 拒绝，有界 admit/queue、终态清理，不将诊断丢弃路径用作正式交付 |
+| P03.04B2 | Daemon 本机 IPC dispatch、发送/接收/状态实际进程集成；先隔离验证，明确消费者才可 activation，继续保护普通启动 | 同用户权限、明确启用、正负例、慢读/断开/撤销、真实 native scope 与持久 owner；没有实际授权则无网络行为 |
+| P03.04C1/C2 | GUI 真实选设备/输入/发送/接收/状态与 CLI 正式辅助入口；按最小纵向切片推进（GUI 优先） | 共用 typed IPC 与同一 daemon，窗口不阻塞、不伪造消息，CLI JSON/JSONL/退出码、不抢占 UDP |
+| P03.04D | 产品显式前台候选接线与综合门禁评审；仅在授权、消费者、错误及权限路径均完成后开放受控入口 | 默认与旧 discovery-only 不变、不自动启用、不自动 provision/迁移、不绕过 D2c 实机正例限制；普通 binary 原拒绝测试仅按已批准精确入口语义演进 |
+| P03.05 | 独立产品候选与真实跨系统验收工具（原 §3、§5） | 真实授权环境、Windows/Ubuntu、GUI/CLI 双向、目标飞秋，按版本取证 |
+
+交接约束：延续 v1 严格 framing/typed payload、64 KiB IPC frame 与 8192-byte datagram 上限，禁止截断或兼容猜测。应用 MessageId 的 session/sequence 与线报文号、请求 ID 不混用；避免客户端数字精度丢失，A1 冻结可无损表示。只接受精确当前 PeerKey，显示名/历史 IP/快照本身不授权。请求受理不等于网络提交或收到 ACK，ACK 匹配不是认证/已读/送达保证；断线、超时、撤销或结果缺失不得由 UI/CLI 推断失败或成功、不得自动重发。现有普通订阅不可隐式升级成文本订阅；正式消费者要明确容量、失效/overflow、无消费者和连接终止的边界，不承诺无损聊天或跨进程历史；默认日志不写正文/真实身份/地址映射。A1 只冻结必要字段与验证，不提前实现 B/C/D，不在本文决定所有后续资源参数。平台差异隔离，继续复用 egui/eframe 及当前会话窗口，不进行视觉美化。
+
+本批仅更新正式文档、README、能力矩阵、AGENTS；不变更代码、网络、CI 或实机候选。按照既有路径过滤核查文档 PR 与独立 Main 适用的 CI，Desktop 最新实际代码基线 #115 保留，不以文档-only 没触发 Desktop 冒充新一轮 Desktop 实证。下一批 A1 在文档门禁通过后开始。

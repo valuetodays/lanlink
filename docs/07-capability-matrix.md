@@ -9,11 +9,11 @@
 | C02 | UDP 数据报与广播 | 单播/广播、边界与范围 | EXP-02/03 | in-progress（P02.03 双平台 loopback；P02.05D3b/P02.06A Linux 隔离实际 UDP，Windows 正向发现与真实 LAN 待 P02.07） |
 | C03 | 正确分帧及拒绝坏帧 | 拆分、合并、截断、超长测试 | EXP-04 | planned |
 | C04 | 发现 ≤3 s（同网段候选目标） | ≥30 次启动样本、p50/p95、失败率 | EXP-06/09 | planned |
-| C05 | 消息确认与去重 | ACK 丢失、重复与超时 | EXP-10 | in-progress（P03.02A/B/C 纯 Core 接收去重/有限 ACK 决策、发送状态/ACK 匹配、超时/有限重试与恢复双平台 CI 通过；实际网络 ACK 丢失、超时/重试及真实 LAN 尚未验证；见 docs/26 §12） |
+| C05 | 消息确认与去重 | ACK 丢失、重复与超时 | EXP-10 | in-progress（P03.02A/B/C Core 状态机、P03.03 Linux D2a/D2b 原生隔离 ACK/重试/去重/超时及 E3 实际候选进程正常/撤销/SIGKILL journal 恢复已通过 Main #401、Desktop #115；Windows D2c 私有正例 BLOCKED，正式文本 IPC/GUI/CLI 与真实 LAN 未验收；见 docs/26 §42） |
 | C06 | 10 GB+ 文件支持（候选） | 字节数、SHA-256、吞吐量、内存峰值 | EXP-08/11 | planned |
 | C07 | 连接异常可恢复 | RST、超时、断网、重连证据 | EXP-05/07 | planned |
 | C08 | 并发可控 | 连接数、延迟、RSS、错误率、背压 | EXP-12 | planned |
-| C09 | 安全通信与接收授权 | 未信任拒绝、加密、非法路径/长度测试 | EXP-13 | planned |
+| C09 | 安全通信与接收授权 | 未信任拒绝、加密、非法路径/长度测试 | EXP-13 | in-progress（仅明文隔离实验的精确 peer/scope 显式授权、pending 拒绝、撤销及无隐式降级有自动化证据，Main #401/docs/26 §42；不证明身份认证或加密，正式产品安全和 Windows 私有正例未验收） |
 | C10 | 飞秋/IP Messenger 基础兼容 | 版本矩阵与抓包，明确不兼容项 | EXP-14 | planned |
 | C11 | 桌面高 DPI | 100/125/150/200% 截图、交互验证 | EXP-15 | planned |
 | C12 | 冷启动 ≤1 s、空闲 RSS ≤50 MB | 进程树口径、环境、样本、启动定义 | EXP-15 | planned |
