@@ -44,6 +44,7 @@ pub enum ReceiveDisposition {
     Conflict,
     CapacityReached,
     QueueFull,
+    ConsumerUnavailable,
     IncomingAck,
 }
 
@@ -80,6 +81,17 @@ struct Received {
     first_seen: Duration,
     last_ack: Option<Duration>,
     ack_count: u8,
+}
+
+// Select exactly one admission destination. Direct mode has no intermediate
+// inbox: the caller must commit to a bounded consumer before dedup/ACK.
+enum Delivery<'a> {
+    Unbuffered,
+    Buffered(&'a mut VecDeque<ReceivedText>),
+    Direct {
+        live: bool,
+        accept: &'a mut dyn FnMut(ReceivedText) -> bool,
+    },
 }
 
 pub struct ReceiveState {
@@ -150,7 +162,7 @@ impl ReceiveState {
             endpoint,
             authorized_peer,
             datagram,
-            None,
+            Delivery::Unbuffered,
         )
     }
 
@@ -161,7 +173,7 @@ impl ReceiveState {
         endpoint: SocketAddrV4,
         authorized_peer: Option<&PeerKey>,
         datagram: &[u8],
-        mut inbox: Option<&mut VecDeque<ReceivedText>>,
+        mut delivery: Delivery<'_>,
     ) -> Result<ReceiveOutcome, ReceiveError> {
         if now < self.now {
             return Err(ReceiveError::ClockRegressed);
@@ -201,11 +213,16 @@ impl ReceiveState {
         self.advance(now)?;
         // Conservative initial owner contract: full inbox rejects all text
         // (including duplicates), but the ACK branch above is independent.
-        if inbox
-            .as_ref()
-            .is_some_and(|queue| queue.len() >= INBOX_CAPACITY)
-        {
-            return Ok(ReceiveOutcome::without_ack(ReceiveDisposition::QueueFull));
+        match &delivery {
+            Delivery::Buffered(queue) if queue.len() >= INBOX_CAPACITY => {
+                return Ok(ReceiveOutcome::without_ack(ReceiveDisposition::QueueFull));
+            }
+            Delivery::Direct { live: false, .. } => {
+                return Ok(ReceiveOutcome::without_ack(
+                    ReceiveDisposition::ConsumerUnavailable,
+                ));
+            }
+            _ => {}
         }
         let key = (peer.clone(), envelope.packet_number);
         let full = self.received.len() >= self.policy.capacity;
@@ -224,11 +241,13 @@ impl ReceiveState {
                 // A slowly consumed message may outlive the dedup TTL. Never
                 // admit a second copy while the original is still queued,
                 // and do not reset its expired ACK decision budget.
-                if let Some(queued) = inbox.as_ref().and_then(|queue| {
-                    queue.iter().find(|item| {
+                let queued = match &delivery {
+                    Delivery::Buffered(queue) => queue.iter().find(|item| {
                         item.peer == *peer && item.packet_number == envelope.packet_number
-                    })
-                }) {
+                    }),
+                    _ => None,
+                };
+                if let Some(queued) = queued {
                     let disposition = if queued.body == body
                         && queued.encoding == envelope.encoding
                         && queued.request_ack == request_ack
@@ -244,6 +263,21 @@ impl ReceiveState {
                         ReceiveDisposition::CapacityReached,
                     ));
                 }
+                if let Delivery::Direct { accept, .. } = &mut delivery {
+                    let accepted = accept(ReceivedText {
+                        peer: peer.clone(),
+                        packet_number: envelope.packet_number,
+                        body: body.to_owned(),
+                        encoding: envelope.encoding,
+                        request_ack,
+                    });
+                    if !accepted {
+                        // No record or ACK budget is consumed on rejection.
+                        return Ok(ReceiveOutcome::without_ack(
+                            ReceiveDisposition::ConsumerUnavailable,
+                        ));
+                    }
+                }
                 let record = entry.insert(Received {
                     body: body.to_owned(),
                     encoding: envelope.encoding,
@@ -252,7 +286,7 @@ impl ReceiveState {
                     last_ack: None,
                     ack_count: 0,
                 });
-                if let Some(queue) = inbox.as_mut() {
+                if let Delivery::Buffered(queue) = &mut delivery {
                     queue.push_back(ReceivedText {
                         peer: peer.clone(),
                         packet_number: envelope.packet_number,
@@ -294,12 +328,23 @@ pub struct ReceivedText {
     request_ack: bool,
 }
 
-/// Single-owner bounded FIFO and receive deduplication state. Admission and
-/// enqueue happen in one synchronous borrow, before returning an ACK decision.
-/// No OS transport, send state or peer grant is implemented here.
+impl ReceivedText {
+    pub fn encoding(&self) -> TextEncoding {
+        self.encoding
+    }
+
+    pub fn request_ack(&self) -> bool {
+        self.request_ack
+    }
+}
+
+/// Single-owner receive deduplication state. The delivery mode is fixed at
+/// construction. Admission and enqueue happen in one synchronous borrow
+/// before returning an ACK decision. No OS transport or peer grant here.
 pub struct TextInbox {
     state: ReceiveState,
     queue: VecDeque<ReceivedText>,
+    direct: bool,
     closed: bool,
 }
 
@@ -308,6 +353,18 @@ impl TextInbox {
         Ok(Self {
             state: ReceiveState::new(policy)?,
             queue: VecDeque::with_capacity(INBOX_CAPACITY),
+            direct: false,
+            closed: false,
+        })
+    }
+
+    /// Direct delivery has no diagnostic buffer or fallback. The same bounded
+    /// dedup state is retained only after synchronous consumer acceptance.
+    pub fn new_direct(policy: ReceivePolicy) -> Result<Self, ReceiveError> {
+        Ok(Self {
+            state: ReceiveState::new(policy)?,
+            queue: VecDeque::new(),
+            direct: true,
             closed: false,
         })
     }
@@ -331,7 +388,7 @@ impl TextInbox {
         authorized_peer: Option<&PeerKey>,
         datagram: &[u8],
     ) -> Result<ReceiveOutcome, ReceiveError> {
-        if self.closed {
+        if self.closed || self.direct {
             return Ok(ReceiveOutcome::without_ack(
                 ReceiveDisposition::Unauthorized,
             ));
@@ -342,7 +399,41 @@ impl TextInbox {
             ingress.source,
             authorized_peer,
             datagram,
-            Some(&mut self.queue),
+            Delivery::Buffered(&mut self.queue),
+        )
+    }
+
+    /// Direct message admission. The owner determines current consumer
+    /// liveness and independently authorizes ingress. The synchronous sink
+    /// returns true only after accepting this new message into bounded
+    /// delivery state; false means no dedup record or ACK decision.
+    /// Duplicates do not call the sink and may ACK only while a consumer is
+    /// live. Inbound ACK classification remains independent of liveness.
+    /// This is local admission, not actual IPC delivery or durable history.
+    pub fn receive_to(
+        &mut self,
+        now: Duration,
+        ingress: Ingress,
+        authorized_peer: Option<&PeerKey>,
+        datagram: &[u8],
+        consumer_live: bool,
+        mut accept: impl FnMut(ReceivedText) -> bool,
+    ) -> Result<ReceiveOutcome, ReceiveError> {
+        if self.closed || !self.direct {
+            return Ok(ReceiveOutcome::without_ack(
+                ReceiveDisposition::Unauthorized,
+            ));
+        }
+        self.state.receive_inner(
+            now,
+            ingress.interface_index,
+            ingress.source,
+            authorized_peer,
+            datagram,
+            Delivery::Direct {
+                live: consumer_live,
+                accept: &mut accept,
+            },
         )
     }
 
@@ -680,6 +771,264 @@ mod tests {
         inbox
             .receive(Duration::from_secs(t), ingress(p), Some(p), bytes)
             .unwrap()
+    }
+
+    fn direct_receive(
+        inbox: &mut TextInbox,
+        t: u64,
+        p: &PeerKey,
+        bytes: &[u8],
+        live: bool,
+        accept: impl FnMut(ReceivedText) -> bool,
+    ) -> ReceiveOutcome {
+        inbox
+            .receive_to(
+                Duration::from_secs(t),
+                ingress(p),
+                Some(p),
+                bytes,
+                live,
+                accept,
+            )
+            .unwrap()
+    }
+
+    #[test]
+    fn direct_consumer_rejection_does_not_record_or_spend_ack_budget() {
+        let p = peer();
+        let mut inbox = TextInbox::new_direct(ReceivePolicy::default()).unwrap();
+        let rejected = direct_receive(&mut inbox, 0, &p, MESSAGE, true, |item| {
+            assert_eq!(item.body, "hello");
+            assert_eq!(item.peer, p);
+            assert_eq!(item.packet_number, 7);
+            assert_eq!(item.encoding(), TextEncoding::Ascii);
+            assert!(item.request_ack());
+            false
+        });
+        assert_eq!(
+            rejected,
+            ReceiveOutcome::without_ack(ReceiveDisposition::ConsumerUnavailable)
+        );
+        assert!(inbox.state.is_empty());
+        assert!(inbox.is_empty());
+        let accepted = direct_receive(&mut inbox, 0, &p, MESSAGE, true, |_| true);
+        assert_eq!(accepted.disposition, ReceiveDisposition::Accepted);
+        assert!(accepted.ack.is_some());
+        assert_eq!(inbox.state.len(), 1);
+        assert!(inbox.pop().is_none());
+        for second in 1..=3 {
+            let duplicate = direct_receive(&mut inbox, second, &p, MESSAGE, true, |_| {
+                panic!("duplicate must not publish again")
+            });
+            assert_eq!(duplicate.disposition, ReceiveDisposition::Duplicate);
+            assert_eq!(duplicate.ack.is_some(), second < 3);
+        }
+    }
+
+    #[test]
+    fn direct_no_consumer_suppresses_new_and_duplicate_ack_but_not_inbound_ack() {
+        let p = peer();
+        let mut inbox = TextInbox::new_direct(ReceivePolicy::default()).unwrap();
+        let unavailable = ReceiveOutcome::without_ack(ReceiveDisposition::ConsumerUnavailable);
+        let never = |_| panic!("no live consumer must not publish");
+        assert_eq!(
+            direct_receive(&mut inbox, 0, &p, MESSAGE, false, never),
+            unavailable
+        );
+        assert!(inbox.state.is_empty());
+        assert!(
+            direct_receive(&mut inbox, 0, &p, MESSAGE, true, |_| true)
+                .ack
+                .is_some()
+        );
+        assert_eq!(
+            direct_receive(&mut inbox, 1, &p, MESSAGE, false, never),
+            unavailable
+        );
+        assert_eq!(
+            direct_receive(&mut inbox, 1, &p, NO_ACK, false, never),
+            unavailable
+        );
+        assert_eq!(
+            direct_receive(&mut inbox, 1, &p, b"1:99:user:host:33:7\0", false, never),
+            ReceiveOutcome::without_ack(ReceiveDisposition::IncomingAck)
+        );
+        let duplicate = direct_receive(&mut inbox, 1, &p, MESSAGE, true, never);
+        assert_eq!(duplicate.disposition, ReceiveDisposition::Duplicate);
+        assert!(duplicate.ack.is_some());
+        assert_eq!(inbox.state.len(), 1);
+    }
+
+    #[test]
+    fn direct_sink_only_runs_after_identity_conflict_and_capacity_checks() {
+        let p = peer();
+        let mut inbox = TextInbox::new_direct(ReceivePolicy {
+            capacity: 1,
+            retention: Duration::from_secs(10),
+        })
+        .unwrap();
+        let never = |_| panic!("invalid or rejected ingress cannot publish");
+        assert_eq!(
+            direct_receive(&mut inbox, 0, &p, b"1:7:other:host:288:hello\0", true, never),
+            ReceiveOutcome::without_ack(ReceiveDisposition::Unauthorized)
+        );
+        assert!(matches!(
+            direct_receive(&mut inbox, 0, &p, b"bad", true, never).disposition,
+            ReceiveDisposition::Malformed(_)
+        ));
+        assert!(
+            direct_receive(&mut inbox, 0, &p, MESSAGE, true, |_| true)
+                .ack
+                .is_some()
+        );
+        assert_eq!(
+            direct_receive(&mut inbox, 1, &p, b"1:7:user:host:288:changed\0", true, never),
+            ReceiveOutcome::without_ack(ReceiveDisposition::Conflict)
+        );
+        assert_eq!(
+            direct_receive(&mut inbox, 1, &p, NO_ACK, true, never),
+            ReceiveOutcome::without_ack(ReceiveDisposition::CapacityReached)
+        );
+        assert_eq!(
+            direct_receive(&mut inbox, 10, &p, NO_ACK, true, |_| true).disposition,
+            ReceiveDisposition::Accepted
+        );
+        assert!(inbox.is_empty());
+    }
+
+    #[test]
+    fn direct_mode_cannot_fall_back_to_buffered_delivery_and_closure_is_terminal() {
+        let p = peer();
+        let mut direct = TextInbox::new_direct(ReceivePolicy::default()).unwrap();
+        let mut buffered = inbox();
+        let unauthorized = ReceiveOutcome::without_ack(ReceiveDisposition::Unauthorized);
+        assert_eq!(inbox_receive(&mut direct, 0, &p, MESSAGE), unauthorized);
+        assert_eq!(
+            direct_receive(&mut buffered, 0, &p, MESSAGE, true, |_| panic!("wrong mode")),
+            unauthorized
+        );
+        assert!(
+            direct_receive(&mut direct, 0, &p, MESSAGE, true, |_| true)
+                .ack
+                .is_some()
+        );
+        direct.revoke_peer(&p);
+        assert!(direct.state.is_empty());
+        direct.close();
+        assert_eq!(
+            direct_receive(&mut direct, 1, &p, MESSAGE, true, |_| panic!("closed")),
+            unauthorized
+        );
+        assert!(direct.is_empty());
+        assert!(direct.state.is_empty());
+    }
+
+    fn publish_direct(hub: &mut crate::subscriptions::Hub, item: ReceivedText) -> bool {
+        use crate::ipc::text::TextAvailability;
+        use crate::ipc::text::events::{TextEventData, TextReceivedEvent};
+        let encoding = item.encoding();
+        let request_ack = item.request_ack();
+        hub.publish_text(
+            TextAvailability::Active(1),
+            &TextEventData::Received(TextReceivedEvent {
+                session: 1,
+                peer: item.peer,
+                packet_number: item.packet_number,
+                encoding,
+                body: item.body,
+                request_ack,
+            }),
+        )
+        .is_ok_and(|outcome| outcome.queued > 0)
+    }
+
+    fn fill_text_subscriber(hub: &mut crate::subscriptions::Hub) {
+        use crate::ipc::text::TextAvailability;
+        use crate::ipc::text::events::{TextEventData, TextSendStatusEvent};
+        use crate::subscriptions::MAX_QUEUED_EVENTS;
+        use crate::text_send::{MessageId, SendStatus};
+        for sequence in 1..=MAX_QUEUED_EVENTS {
+            hub.publish_text(
+                TextAvailability::Active(1),
+                &TextEventData::SendStatus(TextSendStatusEvent {
+                    id: MessageId {
+                        session: 1,
+                        sequence: sequence as u64,
+                    },
+                    status: SendStatus::SentWithoutAck,
+                }),
+            )
+            .unwrap();
+        }
+    }
+
+    #[test]
+    fn direct_last_hub_consumer_overflow_refuses_ack_and_allows_later_retry() {
+        use crate::ipc::ErrorCode;
+        use crate::ipc::text::TextAvailability;
+        use crate::subscriptions::Hub;
+        let availability = TextAvailability::Active(1);
+        let mut hub = Hub::default();
+        let old = hub.subscribe_text(1, availability).unwrap();
+        fill_text_subscriber(&mut hub);
+        let mut inbox = TextInbox::new_direct(ReceivePolicy::default()).unwrap();
+        let p = peer();
+        let live = hub.has_live_text_subscriber(availability);
+        assert!(live);
+        let rejected = direct_receive(&mut inbox, 0, &p, MESSAGE, live, |item| {
+            publish_direct(&mut hub, item)
+        });
+        assert_eq!(
+            rejected,
+            ReceiveOutcome::without_ack(ReceiveDisposition::ConsumerUnavailable)
+        );
+        assert!(inbox.state.is_empty());
+        assert_eq!(
+            hub.pop_text(old, availability),
+            Err(ErrorCode::SubscriptionOverflow)
+        );
+        assert!(!hub.has_live_text_subscriber(availability));
+        let fresh = hub.subscribe_text(1, availability).unwrap();
+        let live = hub.has_live_text_subscriber(availability);
+        assert!(
+            direct_receive(&mut inbox, 1, &p, MESSAGE, live, |item| {
+                publish_direct(&mut hub, item)
+            })
+            .ack
+            .is_some()
+        );
+        assert!(hub.pop_text(fresh, availability).unwrap().is_some());
+        assert!(hub.pop_text(fresh, availability).unwrap().is_none());
+    }
+
+    #[test]
+    fn direct_hub_slow_consumer_overflow_does_not_reject_fast_consumer_admission() {
+        use crate::ipc::ErrorCode;
+        use crate::ipc::text::TextAvailability;
+        use crate::subscriptions::Hub;
+        let availability = TextAvailability::Active(1);
+        let mut hub = Hub::default();
+        let slow = hub.subscribe_text(1, availability).unwrap();
+        fill_text_subscriber(&mut hub);
+        let fast = hub.subscribe_text(1, availability).unwrap();
+        let ordinary = hub.subscribe().unwrap();
+        let mut inbox = TextInbox::new_direct(ReceivePolicy::default()).unwrap();
+        let p = peer();
+        let live = hub.has_live_text_subscriber(availability);
+        let outcome = direct_receive(&mut inbox, 0, &p, MESSAGE, live, |item| {
+            publish_direct(&mut hub, item)
+        });
+        assert_eq!(outcome.disposition, ReceiveDisposition::Accepted);
+        assert!(outcome.ack.is_some());
+        assert_eq!(
+            hub.pop_text(slow, availability),
+            Err(ErrorCode::SubscriptionOverflow)
+        );
+        assert!(hub.pop_text(fast, availability).unwrap().is_some());
+        assert!(hub.pop_text(fast, availability).unwrap().is_none());
+        assert!(hub.pop(ordinary).unwrap().is_none());
+        assert!(inbox.is_empty());
+        assert_eq!(inbox.state.len(), 1);
     }
 
     #[test]
