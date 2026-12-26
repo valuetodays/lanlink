@@ -75,7 +75,7 @@ fn unknown_command_fails_without_reflecting_input() {
 }
 
 #[test]
-fn unimplemented_send_does_not_report_success() {
+fn ambiguous_recipient_and_argv_body_are_rejected() {
     let output = invoke(&["/sendtext", "/to:example", "synthetic-private-message"]);
     assert_eq!(output.status.code(), Some(2));
     assert!(output.stdout.is_empty());

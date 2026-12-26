@@ -20,6 +20,10 @@ A lightweight, decentralized LAN messenger and file transfer application built w
 
 单次接收从订阅确认后计时，默认 30 秒，可选 1 至 86400 秒。机器模式按行输出 Core 的 text.received 事件。失败写 stderr。退出码沿用 [订阅契约](docs/20-event-subscriptions.md)，包括 3 未启动、4 未开放或拒绝、5 超时、11 溢出、12 断流、130 中断。不会自动启动、重连或重放。
 
+发送使用 `lanlink sendtext --to KEY --subscribe --stdin --json`。先保持接收端或 GUI 的文本订阅处于 Active。KEY 从当前 `users --json` 的在线记录组合为 `interface_scope/ipv4:port/name_hex/host_hex`，支持 `/sendtext /to:KEY`，仍须提供 --subscribe 和 --stdin。输入从标准输入读至 EOF，保留 LF 和 TAB，拒绝 CR、空白正文、无效 UTF-8 和超过 8192 字节的正文。完整 UDP 报文还受头部和身份长度限制。命令行不接收正文。
+
+发送请求仅提交一次。--subscribe 临时订阅当前会话，丢弃其他消息，结束即释放。收到受理后，stdout 的单条结果含 accepted、字符串 session / sequence 及 status。仅 ack_matched 退出 0，ACK 不能证明身份、已读或送达。13 表示明确未提交，14 表示结果未知。受理后超时、断流、中断等保留原错误码和 stderr 诊断，stdout 报 outcome_unknown。受理响应丢失时 stderr 中 accepted 为 null。禁止根据非零退出码盲目重发。
+
 ## 文档入口
 
 | 文档 | 内容 |
