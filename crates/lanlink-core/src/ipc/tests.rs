@@ -184,3 +184,40 @@ fn frame_bounds_truncation_and_deadline() {
         );
     }
 }
+
+#[test]
+fn daemon_routes_validated_methods_without_guessing_from_payload() {
+    let escaped = br#"{"v":1,"kind":"request","request_id":"r",
+        "method":"text_\u0073tatus","params":{}}"#;
+    let DaemonRequest::Text(request) = decode_daemon_request(escaped).unwrap() else {
+        panic!("expected typed text");
+    };
+    assert_eq!(request.request_id, "r");
+    assert!(matches!(request.command, text::TextCommand::Status));
+    for method in ["status", "stop", "users", "subscribe", "text_other"] {
+        let payload = encode_request("r", method).unwrap();
+        let DaemonRequest::Control(control) = decode_daemon_request(&payload).unwrap() else {
+            panic!("expected ordinary request");
+        };
+        assert_eq!(control, decode_request(&payload).unwrap());
+    }
+}
+
+#[test]
+fn daemon_rejects_bad_text_params_instead_of_falling_back_to_control() {
+    for method in ["text_send", "text_subscribe"] {
+        let payload = encode_request("r", method).unwrap();
+        assert!(decode_daemon_request(&payload).is_err());
+    }
+    for invalid in [
+        r#""method":"text_status","params":{"session":"7"}"#,
+        r#""method":"text_subscribe","params":{"session":7}"#,
+        r#""method":"text_subscribe","params":{"session":"0"}"#,
+        r#""method":"text_send","method":"stop","params":{}"#,
+        r#""method":"stop","params":{"session":"7"}"#,
+        r#""method":"text_status","params":[]"#,
+    ] {
+        let json = format!(r#"{{"v":1,"kind":"request","request_id":"r",{invalid}}}"#);
+        assert!(decode_daemon_request(json.as_bytes()).is_err());
+    }
+}
