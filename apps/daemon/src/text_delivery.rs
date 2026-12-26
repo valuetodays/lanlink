@@ -284,11 +284,261 @@ impl TextOwner {
 
 fn queue_error(error: TextQueueError) -> ErrorCode {
     match error {
-        TextQueueError::Inactive
-        | TextQueueError::SessionMismatch
-        | TextQueueError::Unauthorized => ErrorCode::AccessDenied,
+        TextQueueError::Inactive | TextQueueError::SessionMismatch | TextQueueError::Unauthorized => {
+            ErrorCode::AccessDenied
+        }
         TextQueueError::Capacity => ErrorCode::ResourceLimit,
         TextQueueError::InvalidDraft => ErrorCode::InvalidFrame,
         TextQueueError::SessionFault => ErrorCode::Internal,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lanlink_core::discovery_policy::Ingress;
+    use lanlink_core::ipc::text::events::decode_text_event;
+    use lanlink_core::subscriptions::{MAX_QUEUED_EVENTS, MAX_SUBSCRIPTIONS};
+    use lanlink_core::text_receive::{ReceivePolicy, TextInbox};
+    use lanlink_core::text_send::SendStatus;
+    use std::net::{Ipv4Addr, SocketAddrV4};
+
+    fn peer() -> PeerKey {
+        PeerKey {
+            interface_scope: 1,
+            endpoint: SocketAddrV4::new(Ipv4Addr::new(192, 0, 2, 1), 2425),
+            sender_name: b"user".to_vec(),
+            sender_host: b"host".to_vec(),
+        }
+    }
+
+    fn setup() -> (Consumer, TextSubscriptionId) {
+        let mut hub = Hub::default();
+        let availability = TextAvailability::Active(7);
+        let id = hub.subscribe_text(7, availability).unwrap();
+        let state = State {
+            hub,
+            availability,
+            writing: Vec::new(),
+        };
+        (Consumer(Arc::new(Mutex::new(state))), id)
+    }
+
+    fn receive(consumer: &mut Consumer, epoch: u64) -> bool {
+        let peer = peer();
+        let ingress = Ingress {
+            interface_index: peer.interface_scope,
+            source: peer.endpoint,
+            destination: SocketAddrV4::new(Ipv4Addr::new(192, 0, 2, 2), 2425),
+        };
+        let mut inbox = TextInbox::new_direct(ReceivePolicy::default()).unwrap();
+        inbox
+            .receive_to(
+                Duration::ZERO,
+                ingress,
+                Some(&peer),
+                b"1:7:user:host:288:hello\0",
+                consumer.is_live(epoch),
+                |item| consumer.accept(epoch, item),
+            )
+            .unwrap()
+            .ack
+            .is_some()
+    }
+
+    fn batch(sequence: u64) -> TextBatch {
+        TextBatch {
+            received: Vec::new(),
+            completed: vec![(
+                MessageId {
+                    session: 7,
+                    sequence,
+                },
+                SendStatus::AckMatched,
+            )],
+        }
+    }
+
+    fn read(state: &mut State, id: TextSubscriptionId) -> TextEventData {
+        let mut frame = Vec::new();
+        state
+            .write(id, |bytes| {
+                frame.extend_from_slice(bytes);
+                Ok(Some(bytes.len()))
+            })
+            .unwrap();
+        let length = u32::from_be_bytes(frame[..4].try_into().unwrap());
+        assert_eq!(length as usize, frame.len() - 4);
+        decode_text_event(&frame[4..], &id.wire_id(), 7)
+            .unwrap()
+            .data
+    }
+
+    #[test]
+    fn text_delivery_shares_capacity_and_orders_typed_events_without_ordinary_leak() {
+        let (mut consumer, id) = setup();
+        let ordinary = consumer.0.lock().unwrap().hub.subscribe().unwrap();
+        assert!(!receive(&mut consumer, 8));
+        assert!(receive(&mut consumer, 7));
+        let mut state = consumer.0.lock().unwrap();
+        state.complete(batch(5)).unwrap();
+        let TextEventData::Received(item) = read(&mut state, id) else {
+            panic!("expected received event");
+        };
+        assert_eq!(item.peer, peer());
+        assert_eq!(item.body, "hello");
+        assert_eq!(item.packet_number, 7);
+        assert!(item.request_ack);
+        let TextEventData::SendStatus(event) = read(&mut state, id) else {
+            panic!("expected terminal event");
+        };
+        assert_eq!(event.id.sequence, 5);
+        assert_eq!(event.status, SendStatus::AckMatched);
+        assert!(state.hub.pop(ordinary).unwrap().is_none());
+        for _ in 2..MAX_SUBSCRIPTIONS {
+            state.hub.subscribe().unwrap();
+        }
+        assert_eq!(state.hub.subscribe(), Err(ErrorCode::ResourceLimit));
+    }
+
+    #[test]
+    fn text_delivery_partial_write_resumes_at_exact_offset_without_second_pop() {
+        let (consumer, id) = setup();
+        let mut state = consumer.0.lock().unwrap();
+        state.complete(batch(1)).unwrap();
+        state.complete(batch(2)).unwrap();
+        let mut frame = Vec::new();
+        state
+            .write(id, |bytes| {
+                frame.extend_from_slice(&bytes[..3]);
+                Ok(Some(3))
+            })
+            .unwrap();
+        state.write(id, |_| Ok(None)).unwrap();
+        assert_eq!(state.writing.len(), 1);
+        state
+            .write(id, |bytes| {
+                frame.extend_from_slice(bytes);
+                Ok(Some(bytes.len()))
+            })
+            .unwrap();
+        assert!(state.writing.is_empty());
+        let event = decode_text_event(&frame[4..], &id.wire_id(), 7).unwrap();
+        assert!(matches!(event.data, TextEventData::SendStatus(e) if e.id.sequence == 1));
+        let next = read(&mut state, id);
+        assert!(matches!(next, TextEventData::SendStatus(e) if e.id.sequence == 2));
+    }
+
+    #[test]
+    fn text_delivery_revoke_cancels_all_text_frames_and_preserves_ordinary() {
+        let (mut consumer, id) = setup();
+        let (other, ordinary) = {
+            let mut state = consumer.0.lock().unwrap();
+            let other = state
+                .hub
+                .subscribe_text(7, TextAvailability::Active(7))
+                .unwrap();
+            let ordinary = state.hub.subscribe().unwrap();
+            state.complete(batch(1)).unwrap();
+            state.write(id, |_| Ok(Some(1))).unwrap();
+            state.complete(batch(2)).unwrap();
+            (other, ordinary)
+        };
+        consumer.revoke_peer(7, &peer());
+        consumer.close();
+        assert!(!receive(&mut consumer, 7));
+        let mut state = consumer.0.lock().unwrap();
+        assert!(state.writing.is_empty());
+        assert!(state.hub.is_subscribed(ordinary));
+        for token in [id, other] {
+            assert!(!state.hub.is_text_subscribed(token));
+            assert!(state.write(token, |_| panic!("revoked")).is_err());
+        }
+    }
+
+    #[test]
+    fn text_delivery_overflow_cancels_only_slow_writer_and_fast_consumer_can_ack() {
+        let (mut consumer, slow) = setup();
+        let fast = {
+            let mut state = consumer.0.lock().unwrap();
+            state.complete(batch(1)).unwrap();
+            state.write(slow, |_| Ok(None)).unwrap();
+            for sequence in 2..=MAX_QUEUED_EVENTS + 1 {
+                state.complete(batch(sequence as u64)).unwrap();
+            }
+            state
+                .hub
+                .subscribe_text(7, TextAvailability::Active(7))
+                .unwrap()
+        };
+        assert!(receive(&mut consumer, 7));
+        let mut state = consumer.0.lock().unwrap();
+        assert!(state.writing.is_empty());
+        assert!(state.write(slow, |_| panic!("overflow")).is_err());
+        assert!(matches!(read(&mut state, fast), TextEventData::Received(_)));
+        state.disconnect(slow);
+        assert!(state.live(7));
+        state.disconnect(fast);
+        assert_eq!(state.availability, TextAvailability::Closed);
+    }
+
+    #[test]
+    fn text_delivery_last_overflow_refuses_ack_and_closes_epoch() {
+        let (mut consumer, id) = setup();
+        {
+            let mut state = consumer.0.lock().unwrap();
+            for sequence in 1..=MAX_QUEUED_EVENTS {
+                state.complete(batch(sequence as u64)).unwrap();
+            }
+        }
+        assert!(!receive(&mut consumer, 7));
+        let state = consumer.0.lock().unwrap();
+        assert_eq!(state.availability, TextAvailability::Closed);
+        assert!(!state.hub.is_text_subscribed(id));
+    }
+
+    #[test]
+    fn text_delivery_rejects_invalid_batches_before_first_publication() {
+        let (consumer, id) = setup();
+        let mut state = consumer.0.lock().unwrap();
+        for (session, sequence, status) in [
+            (8, 1, SendStatus::AckMatched),
+            (7, 0, SendStatus::OutcomeUnknown),
+            (7, 2, SendStatus::WaitingForAck),
+        ] {
+            let mut invalid = batch(1);
+            invalid
+                .completed
+                .push((MessageId { session, sequence }, status));
+            assert!(state.complete(invalid).is_err());
+        }
+        let mut oversized = batch(1);
+        let entry = oversized.completed[0];
+        oversized.completed.resize(MAX_TEXT_CONSUME_BATCH + 1, entry);
+        assert!(state.complete(oversized).is_err());
+        state.write(id, |_| panic!("unexpected frame")).unwrap();
+    }
+
+    #[test]
+    fn text_delivery_maps_queue_rejections_without_claiming_delivery() {
+        for reason in [
+            TextQueueError::Inactive,
+            TextQueueError::SessionMismatch,
+            TextQueueError::Unauthorized,
+        ] {
+            assert_eq!(queue_error(reason), ErrorCode::AccessDenied);
+        }
+        assert_eq!(
+            queue_error(TextQueueError::Capacity),
+            ErrorCode::ResourceLimit
+        );
+        assert_eq!(
+            queue_error(TextQueueError::InvalidDraft),
+            ErrorCode::InvalidFrame
+        );
+        assert_eq!(
+            queue_error(TextQueueError::SessionFault),
+            ErrorCode::Internal
+        );
     }
 }
