@@ -99,13 +99,14 @@ fn prepare_native(
     config: TextCandidateConfig,
     consumer: DiagnosticConsumer,
 ) -> io::Result<NativeCandidate> {
-    recover_candidate(|numbers| bind_candidate(config, consumer, numbers))
+    recover_candidate(|numbers| bind_candidate(config, consumer, numbers, None))
 }
 
 fn bind_candidate(
     config: TextCandidateConfig,
     consumer: DiagnosticConsumer,
     numbers: lanlink_core::packet_journal::PersistentPacketNumbers,
+    on_active: Option<fn() -> io::Result<()>>,
 ) -> io::Result<DiscoveryOwner<CandidateSource<DiscoverySession>>> {
     let source = DiscoverySession::bind_persistent_text(
         config.selection,
@@ -114,7 +115,8 @@ fn bind_candidate(
         numbers,
         &config.allowlist,
     )?;
-    let candidate = CandidateSource::new(source, Some(consumer));
+    let mut candidate = CandidateSource::new(source, Some(consumer));
+    candidate.on_active = on_active;
     Ok(DiscoveryOwner::new(Some(candidate)))
 }
 
@@ -130,9 +132,22 @@ pub(super) fn run_private_fixture(
     let config = TextCandidateConfig::parse(args)
         .ok_or_else(|| io::Error::other("invalid private text candidate"))?;
     let owner = crate::packet_state::recover_candidate_at(instance, directory, |numbers| {
-        bind_candidate(config, DiagnosticConsumer::default(), numbers)
+        bind_candidate(
+            config,
+            DiagnosticConsumer::default(),
+            numbers,
+            Some(report_private_active),
+        )
     })?;
     crate::packet_state::run_candidate_until(owner, stop)
+}
+
+#[cfg(target_os = "linux")]
+fn report_private_active() -> io::Result<()> {
+    use std::io::Write;
+    let mut stdout = io::stdout().lock();
+    writeln!(stdout, "E3C2A_ACTIVE")?;
+    stdout.flush()
 }
 
 trait PendingSource: Source {
@@ -220,6 +235,7 @@ struct CandidateSource<S> {
     source: S,
     stage: Stage,
     consumer: Option<DiagnosticConsumer>,
+    on_active: Option<fn() -> io::Result<()>>,
 }
 
 impl<S: PendingSource> CandidateSource<S> {
@@ -228,6 +244,7 @@ impl<S: PendingSource> CandidateSource<S> {
             source,
             stage: Stage::Waiting,
             consumer,
+            on_active: None,
         }
     }
 
@@ -259,6 +276,11 @@ impl<S: PendingSource> CandidateSource<S> {
                 .take_batch()
                 .ok_or_else(|| io::Error::other("active text batch unavailable"))?;
             consumer.consume(batch)?;
+            // The fixture may signal readiness only after the grant and its
+            // consumer are active, never merely on the discovery response.
+            if let Some(on_active) = self.on_active.take() {
+                on_active()?;
+            }
         }
         Ok(changes)
     }
@@ -489,10 +511,17 @@ mod tests {
 
     #[test]
     fn prepared_candidate_activates_only_once_after_successful_ready_poll() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static ACTIVE: AtomicUsize = AtomicUsize::new(0);
         let source = Fake::new(false, Failure::None);
         let mut candidate = CandidateSource::new(source, Some(DiagnosticConsumer::default()));
+        candidate.on_active = Some(|| {
+            ACTIVE.fetch_add(1, Ordering::Relaxed);
+            Ok(())
+        });
         candidate.poll(Duration::ZERO).unwrap();
         assert_eq!(candidate.source.activations, 0);
+        assert_eq!(ACTIVE.load(Ordering::Relaxed), 0);
         candidate.source.ready = true;
         candidate.poll(Duration::from_secs(1)).unwrap();
         candidate.poll(Duration::from_secs(2)).unwrap();
@@ -500,6 +529,7 @@ mod tests {
         assert_eq!(candidate.source.readiness, 2);
         assert_eq!(candidate.source.activations, 1);
         assert_eq!(candidate.source.batch_reads, 2);
+        assert_eq!(ACTIVE.load(Ordering::Relaxed), 1);
         candidate.stop(Duration::from_secs(3)).unwrap();
         candidate.stop(Duration::from_secs(3)).unwrap();
         assert_eq!(candidate.source.stops, 1);
