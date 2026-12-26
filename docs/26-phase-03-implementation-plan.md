@@ -583,3 +583,25 @@ Core/Desktop 零失败、零忽略；Ubuntu D2a/D2b PASS，Windows D2c refusal P
 - CandidateSource 正常 stop 或异常 abort 先永久关闭源（包括 persistent number owner），随后仅在此前 active 时消费原 E3b1 closed_results，不再读取活跃 inbox。每批最多 32 项、总数最多 MAX_SEND_RECORDS（1024）、最多 33 次调用（含空 sentinel），拒绝非终态、超限、缺失序列或计数溢出。沿用有损 DiagnosticConsumer，关闭后丢弃计数，不保留正文、身份、报文号或用户消息历史。未激活者无关闭缓存读取。
 - 正常 stop 保留源错误，即使 EXIT 失败也尝试清理；若源停止成功则传播关闭消费错误。abort/Drop 为无返回值路径，保留原 poll/publication 错误，次级诊断消费失败不复活或重试；有界未消费元数据随 owner 析构丢弃。原 Instance 所有权释放顺序不变，不添加新的线程、端口或 journal 写入路径。
 - 扩展 Network 既有测试检查 grant count；新增 Daemon 4 项：多批 stop 一次性耗尽、stop 错误仍清理、部分/全部撤销、非法/不受限结果拒绝；既有等待/异常 poll 测试补充关闭读取顺序与次数断言。预计 Daemon Win45/Ubuntu54（各3 ignored），其他数量不变。未本地执行 cargo，以实际 PR/Main CI 为准；仍仅 test-build 内部候选，不公开 Startup。E3c 实际 binary 授权隔离验证以及 P03.04 正式文本 IPC/GUI/CLI 均未提前。
+
+## 37. P03.03E3b2 实证及 E3c1 普通 Daemon 进程拒绝门禁（2026-12-26）
+
+[PR #134](https://github.com/valuetodays/lanlink/pull/134) 首轮 [产品 #389](https://github.com/valuetodays/lanlink/actions/runs/51907446858) 双平台 rustfmt 失败，按实际日志修正 text_candidate.rs 单处换行；最终 head `355560d9d05c852c789b155c7ace77c6f7323b68` 的 [PR 产品 #390](https://github.com/valuetodays/lanlink/actions/runs/51908414743) / [Desktop #104](https://github.com/valuetodays/lanlink/actions/runs/51908414729) 四 jobs success。实际 main `00b06ef3b9dcbbd7dbd5653b2fc3167b6547940f` 独立 [Main 产品 #391](https://github.com/valuetodays/lanlink/actions/runs/51908866863) / [Desktop #105](https://github.com/valuetodays/lanlink/actions/runs/51908866875) 四 jobs success，实际日志：
+
+| 平台 | Core | Daemon 常规 | Network 常规 | E3b2 Daemon 新增 | Desktop |
+| --- | --- | --- | --- | --- | --- |
+| Windows Server 2022 | 146/146 | 45 passed / 0 failed / 3 ignored | 61 passed / 0 failed / 2 ignored | 4/4 | 46/46 |
+| Ubuntu 22.04 | 147/147 | 54 passed / 0 failed / 3 ignored | 55 passed / 0 failed / 2 ignored | 4/4 | 46/46 |
+
+Core/Desktop 零失败、零忽略；Ubuntu D2a/D2b exact PASS，Windows D2c 两 refusal PASS，私有拓扑正例 BLOCKED。E3b2 独立门禁完成；P02 固定 #249 与实机遗留不变。
+
+### E3c 分批边界
+
+- E3c1：普通实际 Daemon binary 参数拒绝门禁，确认内部 E2b/E3 candidate 未被意外接入正式入口；先建立无网络的负例基线。
+- E3c2：依托授权隔离拓扑与已完成的内部 candidate owner 准备并验证专用实验进程，核对原生 bind、pending/active、撤销、退出、journal 和资源恢复；不得让普通 binary 或默认 CI 产物因 all-features 构建意外开启文本入口。进一步按实际隔离拓扑分批；Windows 正例仍 blocked。取得可追溯实证后另行收尾 E3，并交接 P03.04。不得用无网络负例替代真实正例。
+
+### E3c1 实施（本批）
+
+- 新增 Daemon integration test `apps/daemon/tests/text_candidate_refusal.rs`，直接启动 Cargo 提供的实际普通 binary（CARGO_BIN_EXE_lanlink-daemon），而非调用内部 parser 或伪造进程。正常 workspace all-targets/all-features CI 已包含该测试，不改 CI 门禁和产品代码。
+- 四项测试：完整单/多 peer 候选仍拒绝；缺失确认、截断或后台候选拒绝；旧 discovery 或维护模式混用拒绝；help 不公布候选参数。使用合成 TEST-NET-1 地址和显式假名，仅传递参数，不允许实际网络访问。每个子进程固定 5 秒截止，Guard 在异常时 kill/wait，正常断言退出码 2、stdout 空（无 READY）、固定 stderr，help 正常退出；独立临时目录断言未启动文件日志。以上与原 main 参数 dispatch 的控制流合证，不把日志未创建单独当作网络隔离证据。
+- 新增独立 integration target 4 项，Daemon 常规 unit 数量不变，Core/Network/Desktop 不变。未本地运行 cargo，以实际 PR/Main CI 日志为准。本批未执行真实 native text bind/activate，不宣布 E3c 整体完成；P03.04 IPC/GUI/CLI 未提前。
