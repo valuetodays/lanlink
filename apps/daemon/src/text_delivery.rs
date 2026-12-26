@@ -294,7 +294,9 @@ impl TextOwner {
 
     /// Only for an authenticated connection requesting an explicit text stream.
     pub fn reserve(&mut self, epoch: u64) -> Result<TextSubscriptionId, ErrorCode> {
-        self.state().map_err(|_| ErrorCode::Internal)?.reserve(epoch)
+        self.state()
+            .map_err(|_| ErrorCode::Internal)?
+            .reserve(epoch)
     }
 
     /// Call exactly once after the complete subscription response was written
