@@ -1043,3 +1043,22 @@ A1a 本批仅 Core typed 状态查询、发送请求及响应；A1b 再处理接
 - 双击设备或右键 Open conversation，展示名称、主机、端点、接口及观察状态。支持一个多行本地草稿，Enter 仅换行，暂不发送。普通快照刷新期间隐藏旧观察和编辑器，同一完整 PeerKey 保留草稿。切换目标、关闭、设备消失或断开时清除草稿并重置编辑器撤销记录。正文不写日志或磁盘。
 - 编辑按 UTF-8 字节计数，复用 Core 的正文校验，拒绝超限或非法控制字符，替换选区失败时恢复原内容。8192 字节是草稿上限，完整报文仍须计入发送身份和头部。实际发送编码与授权留待后续，禁止静默截断或降级。
 - 新增 Desktop 自动化覆盖连接切换、状态区分、多字节边界、控制字符、完整键及编辑器状态隔离。未本地执行 Cargo，待双平台 PR 与独立 Main 产品和 Desktop CI。后续 C1 分批接显式订阅、收件展示、发送及终态关联、IME 与快捷键，C2 为 CLI，D 再评审正式前台入口。普通启动仍关闭，Windows D2c 私网正例、P02 固定 #249 和实机遗留不变。
+
+## 60. P03.04C1a 实际门禁及 C1b 桌面显式订阅与接收（2026-12-26）
+
+[PR #157](https://github.com/valuetodays/lanlink/pull/157) 首轮 [Desktop #162](https://github.com/valuetodays/lanlink/actions/runs/51963362023) 在 rustfmt 拒绝一处布局，修正后 [Desktop #163](https://github.com/valuetodays/lanlink/actions/runs/51963436056) 发现 TextBuffer 缺少 type_id。补齐并增加 egui 粘贴回滚测试后，head `a118b7a6fdb7d6908e0eff9eec955876387eaee3` 通过 [产品 #452](https://github.com/valuetodays/lanlink/actions/runs/51963605372) 与 [Desktop #164](https://github.com/valuetodays/lanlink/actions/runs/51963605365)。合并提交 `8e96587c906ab52ac40cbe200f1d0f72a658d141` 的独立 [Main 产品 #453](https://github.com/valuetodays/lanlink/actions/runs/51964140772) 与 [Desktop #165](https://github.com/valuetodays/lanlink/actions/runs/51964140757) 均通过。两轮各四项作业成功，实际日志一致。
+
+| 平台 | Core | IPC client | Daemon 常规 unit | Network 常规 | E3c1 进程 | Desktop | C1a 新增（含于 Desktop） |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Windows Server 2022 | 186/186 | 36/36 | 68 passed / 3 ignored | 76 passed / 2 ignored | 4/4 | 52/52 | 6/6 |
+| Ubuntu 22.04 | 187/187 | 32/32 | 77 passed / 4 ignored | 70 passed / 2 ignored | 4/4 | 52/52 | 6/6 |
+
+常规零失败。双平台真实 Daemon 状态、设备、watch 和 live 断开与重连探针通过，Ubuntu 实际窗口通过。Ubuntu 隔离 B2c2 正常及撤销、B2c3 强退与恢复通过，Windows D2c 两项 refusal PASS，私有正例仍 BLOCKED。
+
+### C1b 实施边界
+
+- 在主窗口明示订阅覆盖 Daemon 已授权的全部设备，可能激活明文通信。仅在最近检查结果为 Pending 或 Active 时提供 Start receiving。点击后，Pending 只查询一次就绪候选号，Active 沿用观察到的 epoch。均由同用户 typed IPC 独立订阅，拒绝、超时和协议错误不降级。订阅响应只表示握手被接受，不是网络已激活或已授权某一设备的证明。
+- 单一后台线程接收专用事件流，不阻塞界面。每帧至多处理 32 个更新。32 项邮箱满时结束本次订阅，通过独立终态通道告知界面。用户停止、设备流失联或重同步、文本流失败时清除收件，丢弃迟到结果。旧工作线程退出前不启动新的订阅，重连只查状态，仍需用户显式订阅。
+- 当前订阅在内存中合计保留最近 64 条入站消息，滚动淘汰有提示。设备行显示缓存条数，不声称未读。会话窗口按接口、IPv4 端点、发送者名称和主机的完整 PeerKey 匹配，显示本机接收 UTC 时间和可选择正文。关闭单个窗口不影响全局接收，Stop and clear 结束订阅并清空收件。无正文日志、历史落盘、自动重放或自动重发。发送状态事件暂不生成界面消息。
+- 新增七项 Desktop 自动化测试，覆盖候选号选择、被动绘制与合成消息精确分流、错误 epoch 和发送状态隔离、缓存上限、停止与迟到事件、邮箱溢出和断线。计划以双平台产品与 Desktop 的 PR、独立 Main CI 验证，未本地运行 Cargo。合成输入的 headless 测试不替代已激活 Desktop 的原生 IPC 端到端验证，后者单独安排。
+- 后续 C1 继续验证隔离接收、实现发送与终态关联、IME 和快捷键。CLI 与正式前台入口仍按 §42.2 分批。普通产品文本保持关闭。Windows D2c 私网正例、固定 P02 #249 和实机遗留不变。
