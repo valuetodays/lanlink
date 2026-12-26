@@ -99,6 +99,14 @@ impl Draft {
         true
     }
 
+    pub fn submitted(&mut self, ctx: &egui::Context) {
+        self.body = Body::default();
+        self.warning = None;
+        self.input = input::Input::default();
+        reset_editor(ctx);
+        ctx.memory_mut(|memory| memory.request_focus(editor_id()));
+    }
+
     pub fn text_for(&self, peer: &PeerKey) -> Option<&str> {
         if self.peer.as_ref() != Some(peer) || self.warning.is_some() || self.input.blocked {
             return None;
