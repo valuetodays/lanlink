@@ -20,7 +20,7 @@ impl From<ErrorCode> for ReceiveError {
     }
 }
 
-fn io_error(error: io::Error, stop: &AtomicBool) -> ReceiveError {
+pub(crate) fn io_error(error: io::Error, stop: &AtomicBool) -> ReceiveError {
     if stop.load(Ordering::Relaxed) {
         return ReceiveError::Cancelled;
     }
