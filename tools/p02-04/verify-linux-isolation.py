@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import select
+import shutil
 import signal
 import socket
 import subprocess
@@ -667,13 +668,111 @@ def candidate_active_prefix(child, timeout=5, marker=b"E3C2A_ACTIVE\n"):
     return prefix.decode("utf-8")
 
 
-def verify_cli_text(cli, env, processes, allowed, denied):
-    logs = Path("/tmp/cli-text-logs")
+def verify_foreground(daemon, cli, env, processes, allowed, denied):
+    # The production journal uses getpwuid_r and checks every ancestor.
+    # Use a fresh account filesystem inside the already private tmpfs.
+    root = Path("/tmp/foreground-root")
+    root.mkdir(mode=0o755)
+    for name in ("etc", "home", "tmp"):
+        (root / name).mkdir(mode=0o700)
+    (root / "tmp").chmod(0o1777)
+    (root / "etc/passwd").write_text("fixture:x:0:0::/home:/bin/false\n")
+    (root / "etc/nsswitch.conf").write_text("passwd: files\n")
+    for binary in (daemon, cli):
+        shutil.copy(binary, root / binary.name)
+        for line in run("ldd", str(binary)).splitlines():
+            for word in line.split():
+                if word.startswith("/"):
+                    library = Path(word)
+                    require(".." not in library.parts and library.parts[1] in ("lib", "lib64", "usr"),
+                            "unexpected dependency location")
+                    dest = root / library.relative_to("/")
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy(library, dest)
+    prefix = ["chroot", str(root)]
+    server = [*prefix, "/lanlink-daemon"]
+    client = [*prefix, "/lanlink"]
+    env = {**env, "LANLINK_LOG_DIR": "/tmp/server-logs", "LANLINK_LOG_LEVEL": "INFO"}
+    scope = json.loads(ip("-j", "link", "show", "dev", "chosen"))[0]["ifindex"]
+    args = ["--foreground", "--text", str(scope), "192.0.2.1/24", "fixture", "host",
+            "--ack-plaintext", "--confirm-isolated-network", "--confirm-no-legacy-identity",
+            "--peer", "192.0.2.2:2425", "allowed", "host"]
+
+    def run_checked(command, code=0):
+        result = subprocess.run(command, env=env, stdin=subprocess.DEVNULL,
+                                capture_output=True, timeout=6)
+        require(result.returncode == code and (not code or not result.stdout),
+                f"D unexpected process exit={result.returncode}")
+        return result.stdout
+
+    def launch():
+        child = subprocess.Popen([*server, *args], env=env, stdin=subprocess.PIPE,
+                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        processes.append(child)
+        require(command_line(child) == "READY", "D missing READY")
+        return child
+
+    def stopped(child):
+        require(child.wait(timeout=5) == 0 and not child.stderr.read(), "D stop failed")
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as released:
+            released.bind(("", PORT))
+        run_checked([*server, "--check-packet-state"])
+        require(command_line(denied, "quiet") == "QUIET", "D excluded link leaked")
+
+    run_checked([*server, *args], 1)
+    require(not (root / "home/.lanlink-packet-state-v1").exists(), "D implicitly provisioned")
+    require(command_line(allowed, "quiet") == "QUIET", "D transmitted before provisioning")
+    initialize = [*server, "--initialize-packet-state", "--confirm-new-namespace"]
+    run_checked(initialize)
+    run_checked(initialize, 1)
+    first = launch()
+    require(command_line(allowed, "candidate-discover") == "CANDIDATE-DISCOVERED",
+            "D initial discovery failed")
+    run_checked([*server, "--reserve-packet-state"], 1)
+    verify_cli_text(client, env, processes, allowed, denied, root)
+    stopped(first)
+    require(command_line(allowed, "quiet") == "QUIET", "D post-revoke traffic")
+    second = launch()
+    require(command_line(allowed, "candidate-recovered-discover") == "CANDIDATE-DISCOVERED",
+            "D journal did not resume at 4097")
+    require(json.loads(run_checked([*client, "textstatus", "--json"]))["state"] == "pending",
+            "D restarted session activated without a consumer")
+    receiver = subprocess.Popen([*client, "receivetext", "--timeout", "5", "--json"],
+                                env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE)
+    processes.append(receiver)
+    deadline = time.monotonic() + 4
+    while json.loads(run_checked([*client, "textstatus", "--json"]))["state"] != "active":
+        require(time.monotonic() < deadline and receiver.poll() is None, "D activation timeout")
+        time.sleep(0.02)
+    require(command_line(allowed, "candidate-recovered-text") == "CANDIDATE-ACK-PASS",
+            "D missing recovered ACK")
+    require(receiver.wait(timeout=5) == 0 and not receiver.stderr.read()
+            and json.loads(receiver.stdout.read())["data"]["body"] == "peer-fixture",
+            "D single receive failed")
+    deadline = time.monotonic() + 4
+    while json.loads(run_checked([*client, "textstatus", "--json"]))["state"] != "closed":
+        require(time.monotonic() < deadline, "D last subscriber did not revoke")
+        time.sleep(0.02)
+    run_checked([*client, "stop", "--json"])
+    stopped(second)
+    require(command_line(allowed, "quiet") == "QUIET", "D post-close traffic")
+    logs = b"".join(path.read_bytes() for path in (root / "tmp/server-logs").glob("*.log"))
+    require(b"text_revoked" in logs and b"peer-fixture" not in logs
+            and "辅助入口".encode() not in logs and b"192.0.2." not in logs,
+            "D log privacy or lifecycle failure")
+    print("[PASS] P03.04D Release pair, missing state refusal, exclusive journal, "
+          "revoke, restart 4097, single receive ACK 4099, last consumer and UDP release",
+          flush=True)
+
+
+def verify_cli_text(cli, env, processes, allowed, denied, root=Path("/")):
+    logs = root / "tmp/cli-text-logs"
     logs.mkdir(mode=0o700)
-    env = {**env, "LANLINK_LOG_DIR": str(logs), "LANLINK_LOG_LEVEL": "INFO"}
+    env = {**env, "LANLINK_LOG_DIR": "/tmp/cli-text-logs", "LANLINK_LOG_LEVEL": "INFO"}
 
     def invoke(args, code=0, body=b""):
-        child = subprocess.run([cli, *args], input=body, capture_output=True, env=env, timeout=6)
+        child = subprocess.run([*cli, *args], input=body, capture_output=True, env=env, timeout=6)
         require(child.returncode == code, f"C2c {args[0]} exit={child.returncode}")
         if code:
             require(not child.stdout, "C2c unexpected failure output")
@@ -694,7 +793,7 @@ def verify_cli_text(cli, env, processes, allowed, denied):
             and state()["state"] == "pending", "C2c send activated pending session")
 
     def launch(args):
-        child = subprocess.Popen([cli, *args], env=env, stdin=subprocess.PIPE,
+        child = subprocess.Popen([*cli, *args], env=env, stdin=subprocess.PIPE,
                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         processes.append(child)
         return child
@@ -773,7 +872,7 @@ def verify_bound_ipc(binary, env, processes, allowed, denied, scenario, desktop=
     require(command_line(allowed, "candidate-discover", timeout=8)
             == "CANDIDATE-DISCOVERED", "B2c2 private discovery failed")
     if scenario == "cli":
-        verify_cli_text(cli, env, processes, allowed, denied)
+        verify_cli_text([cli], env, processes, allowed, denied)
         check(server, "[PASS] B2c2 cli stopped, port released and journal resumed at 4097")
         require(command_line(allowed, "quiet") == "QUIET"
                 and command_line(denied, "quiet") == "QUIET", "C2c leaked after revoke")
@@ -837,7 +936,7 @@ def verify_bound_ipc(binary, env, processes, allowed, denied, scenario, desktop=
         print("[PASS] B2c3 last client SIGKILL, no reactivation and local stop", flush=True)
 
 
-def verify_candidate(binary, host_ns, host_mount, desktop=None, cli=None):
+def verify_candidate(binary, host_ns, host_mount, desktop=None, cli=None, foreground=False):
     require(namespace() != host_ns, "host networking refused")
     require(os.readlink("/proc/self/ns/mnt") != host_mount, "host mounts refused")
     require(os.geteuid() == 0, "mapped root required")
@@ -869,6 +968,9 @@ def verify_candidate(binary, host_ns, host_mount, desktop=None, cli=None):
         denied = add_peer(processes, "excluded", "198.51.100", "excluded", host_ns)
         require(not json.loads(ip("-j", "-4", "route", "show", "default")),
                 "default route refused")
+        if foreground:
+            verify_foreground(binary, cli, env, processes, allowed, denied)
+            return
         if cli is not None:
             verify_bound_ipc(binary, env, processes, allowed, denied, "cli", cli=cli)
             return
@@ -974,7 +1076,8 @@ def verify_candidate(binary, host_ns, host_mount, desktop=None, cli=None):
             cleanup(process)
 
 
-def isolated_run(binary, daemon=False, session=False, faults=False, candidate=False, desktop=None, cli=None):
+def isolated_run(binary, daemon=False, session=False, faults=False, candidate=False, desktop=None, cli=None,
+                 foreground=False):
     args = ["unshare", "--user", "--map-root-user", "--net"]
     if daemon or candidate:
         args += ["--mount", "--propagation", "private"]
@@ -988,7 +1091,7 @@ def isolated_run(binary, daemon=False, session=False, faults=False, candidate=Fa
     if desktop is not None:
         args += ["--desktop-test", str(desktop)]
     if cli is not None:
-        args += ["--cli-test", str(cli)]
+        args += ["--foreground-cli" if foreground else "--cli-test", str(cli)]
     child = subprocess.Popen(args, start_new_session=True)
     try:
         return child.wait(timeout=60 if daemon or candidate else 40)
@@ -1011,6 +1114,7 @@ def main():
     client = parser.add_mutually_exclusive_group()
     client.add_argument("--desktop-test", type=Path)
     client.add_argument("--cli-test", type=Path)
+    client.add_argument("--foreground-cli", type=Path)
     parser.add_argument("--session-inside", nargs=2)
     parser.add_argument("--session-test", type=Path)
     parser.add_argument("--session-fault-inside", nargs=2)
@@ -1020,7 +1124,8 @@ def main():
     args = parser.parse_args()
     desktop = None
     cli = None
-    if args.desktop_test or args.cli_test:
+    foreground = args.foreground_cli is not None
+    if args.desktop_test or args.cli_test or foreground:
         require(bool(args.candidate_test) != bool(args.candidate_inside)
                 and not any((args.peer, args.inside, args.daemon_inside, args.session_inside,
                              args.session_fault_inside, args.session_test, args.session_fault_test,
@@ -1028,7 +1133,7 @@ def main():
         if args.desktop_test:
             desktop = args.desktop_test.resolve(strict=True)
         else:
-            cli = args.cli_test.resolve(strict=True)
+            cli = (args.foreground_cli or args.cli_test).resolve(strict=True)
     if args.peer:
         peer(*args.peer)
     elif args.inside:
@@ -1036,7 +1141,8 @@ def main():
     elif args.daemon_inside:
         verify_daemon(Path(args.daemon_inside[0]), *args.daemon_inside[1:])
     elif args.candidate_inside:
-        verify_candidate(Path(args.candidate_inside[0]), *args.candidate_inside[1:], desktop=desktop, cli=cli)
+        verify_candidate(Path(args.candidate_inside[0]), *args.candidate_inside[1:], desktop=desktop, cli=cli,
+                                foreground=foreground)
     elif args.session_inside:
         verify_session(Path(args.session_inside[0]), args.session_inside[1])
     elif args.session_fault_inside:
@@ -1050,7 +1156,8 @@ def main():
         result = 1
         print("[START]", datetime.datetime.now(datetime.timezone.utc).isoformat(), flush=True)
         try:
-            result = isolated_run(binary, candidate=True, desktop=desktop, cli=cli)
+            result = isolated_run(binary, candidate=True, desktop=desktop, cli=cli,
+                                foreground=foreground)
         finally:
             print("[END]", datetime.datetime.now(datetime.timezone.utc).isoformat(),
                   f"elapsed={time.monotonic() - started:.3f}s exit={result}", flush=True)
