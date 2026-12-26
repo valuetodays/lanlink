@@ -204,7 +204,7 @@ impl Inbox {
         self.outbox.draw(ui, peer);
         draft.draw(ui);
         let Some(session) = self.send_session(online) else {
-            ui.small("Sending requires an online peer and an active subscription. Check messaging.");
+            ui.small("Send requires an online device and active subscription. Check messaging.");
             return;
         };
         ui.small("Plaintext UTF-8 with ACK. The daemon checks permission for this device.");
