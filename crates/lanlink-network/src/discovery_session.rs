@@ -13,7 +13,7 @@ use lanlink_core::packet_numbers::DiscoveryNumbers;
 use lanlink_core::packet_numbers::SharedPacketNumbers;
 use lanlink_core::peer_table::{PeerChange, PeerKey, PeerPolicy, PeerTable};
 use lanlink_core::text_policy::{Admission, TextPolicy};
-use lanlink_core::text_receive::{ReceiveDisposition, ReceivePolicy, TextInbox};
+use lanlink_core::text_receive::{ReceiveDisposition, ReceivePolicy, ReceivedText, TextInbox};
 #[cfg(test)]
 use lanlink_core::text_send::TextDraft;
 use lanlink_core::text_send::{LocalSendResult, MessageId, SendState, SendStatus};
@@ -29,6 +29,8 @@ use crate::windows_udp::WindowsScopedUdp as NativeUdp;
 /// Maximum native receive attempts per poll, including malformed packets.
 pub const MAX_RECEIVE_ATTEMPTS: usize = 32;
 const MAX_ACKS_PER_POLL: usize = 8;
+/// Maximum entries of each kind transferred to the owner per consumption.
+pub const MAX_TEXT_CONSUME_BATCH: usize = 32;
 /// Pending candidates have ten seconds from their first poll to activate.
 pub const TEXT_CANDIDATE_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_RETRY_CANDIDATES_PER_POLL: usize = 8;
@@ -292,6 +294,13 @@ impl PendingText {
     }
 }
 
+/// Process-local results, not a durable message history or delivery receipt.
+/// No Debug implementation: received entries carry private text.
+pub struct TextBatch {
+    pub received: Vec<ReceivedText>,
+    pub completed: Vec<(MessageId, SendStatus)>,
+}
+
 struct TextReceiver {
     selection: InterfaceSelection,
     policy: TextPolicy,
@@ -450,6 +459,19 @@ impl<T: Transport> Session<T> {
             closed_results: Vec::new(),
         });
         Ok(())
+    }
+
+    fn take_text_batch(&mut self) -> Option<TextBatch> {
+        self.scheduler.as_ref()?;
+        let text = self.text.as_mut()?;
+        let received = std::iter::from_fn(|| text.inbox.pop())
+            .take(MAX_TEXT_CONSUME_BATCH)
+            .collect();
+        let completed = text.send.take_terminal(MAX_TEXT_CONSUME_BATCH);
+        Some(TextBatch {
+            received,
+            completed,
+        })
     }
 
     fn refresh_text(&mut self, now: Duration, changes: &[PeerChange]) -> io::Result<()> {
@@ -838,6 +860,15 @@ impl DiscoverySession {
     /// On any error the entire session is revoked.
     pub fn activate_text(&mut self) -> io::Result<()> {
         self.inner.activate_text()
+    }
+
+    /// Transfer a bounded batch of already admitted state after a successful
+    /// poll. None for discovery-only, pending, or terminated sessions.
+    /// Does not poll, grant, send, acknowledge, or remove dedup records.
+    /// The caller owns this volatile batch and must discard it on revocation.
+    /// Terminal send status is not proof of delivery or user reading.
+    pub fn take_text_batch(&mut self) -> Option<TextBatch> {
+        self.inner.take_text_batch()
     }
 
     fn bind_identity(selection: InterfaceSelection, identity: Identity) -> io::Result<Self> {
@@ -1556,6 +1587,120 @@ mod tests {
             vec![(id, SendStatus::OutcomeUnknown)]
         );
         assert_eq!(session.transport.text_sent.len(), 1);
+    }
+
+    #[test]
+    fn text_batch_transfers_fifo_and_terminal_results_once() {
+        let mut session = text_session(&[2], 100);
+        let waiting = submitted(&mut session, 2, 0, true);
+        let completed = submitted(&mut session, 2, 0, false);
+        let batch = session.take_text_batch().unwrap();
+        assert!(batch.received.is_empty());
+        let expected = vec![(completed, SendStatus::SentWithoutAck)];
+        assert_eq!(batch.completed, expected);
+        let send = &session.text.as_ref().unwrap().send;
+        assert!(send.record(waiting).is_some());
+
+        enqueue(&mut session, text_packet(2, 77, false));
+        enqueue(&mut session, text_packet(2, 77, false));
+        enqueue(&mut session, text_packet(2, 78, false));
+        session.poll(Duration::ZERO).unwrap();
+        let batch = session.take_text_batch().unwrap();
+        assert_eq!(
+            batch
+                .received
+                .iter()
+                .map(|item| item.packet_number)
+                .collect::<Vec<_>>(),
+            vec![77, 78]
+        );
+        assert!(batch.received.iter().all(|item| item.body == "fixture"));
+        assert!(batch.completed.is_empty());
+
+        let number = send_record(&session, waiting).packet_number();
+        enqueue(&mut session, text_packet(2, 77, false));
+        enqueue(&mut session, ack_packet(2, 80, number));
+        session.poll(Duration::from_secs(1)).unwrap();
+        let batch = session.take_text_batch().unwrap();
+        assert!(batch.received.is_empty());
+        assert_eq!(batch.completed, vec![(waiting, SendStatus::AckMatched)]);
+        enqueue(&mut session, ack_packet(2, 81, number));
+        session.poll(Duration::from_secs(2)).unwrap();
+        let batch = session.take_text_batch().unwrap();
+        assert!(batch.received.is_empty());
+        assert!(batch.completed.is_empty());
+    }
+
+    #[test]
+    fn text_batch_has_independent_limits_for_inbox_and_send_results() {
+        let mut session = text_session(&[2], 100);
+        let peer = key(2);
+        let text = session.text.as_mut().unwrap();
+        for number in 1..=MAX_TEXT_CONSUME_BATCH as u32 + 1 {
+            let (ingress, bytes) = text_packet(2, number, false);
+            assert_eq!(
+                text.inbox
+                    .receive(Duration::ZERO, ingress, Some(&peer), &bytes)
+                    .unwrap()
+                    .disposition,
+                ReceiveDisposition::Accepted
+            );
+            text.send
+                .enqueue(TextDraft {
+                    peer: &peer,
+                    packet_number: number,
+                    sender_name: "local",
+                    sender_host: "host",
+                    encoding: TextEncoding::Ascii,
+                    body: "fixture",
+                    request_ack: true,
+                })
+                .unwrap();
+        }
+        text.send.invalidate_peer(&peer);
+        let batch = session.take_text_batch().unwrap();
+        assert_eq!(batch.received.len(), MAX_TEXT_CONSUME_BATCH);
+        assert_eq!(batch.completed.len(), MAX_TEXT_CONSUME_BATCH);
+        assert_eq!(batch.received[0].packet_number, 1);
+        assert_eq!(batch.completed[0].0.sequence, 1);
+        assert!(
+            batch
+                .completed
+                .iter()
+                .all(|(_, status)| *status == SendStatus::CancelledUnsent)
+        );
+        let remainder = session.take_text_batch().unwrap();
+        assert_eq!(remainder.received.len(), 1);
+        assert_eq!(
+            remainder.received[0].packet_number,
+            MAX_TEXT_CONSUME_BATCH as u32 + 1
+        );
+        assert_eq!(remainder.completed.len(), 1);
+        assert_eq!(
+            remainder.completed[0].0.sequence,
+            MAX_TEXT_CONSUME_BATCH as u64 + 1
+        );
+        let empty = session.take_text_batch().unwrap();
+        assert!(empty.received.is_empty());
+        assert!(empty.completed.is_empty());
+    }
+
+    #[test]
+    fn text_batch_is_unavailable_before_activation_or_after_termination() {
+        let mut disabled = session();
+        disabled.poll(Duration::ZERO).unwrap();
+        assert!(disabled.take_text_batch().is_none());
+
+        let fixture = JournalFixture::new();
+        let mut pending = pending_session(&fixture);
+        assert!(pending.take_text_batch().is_none());
+
+        let mut active = text_session(&[2], 100);
+        enqueue(&mut active, text_packet(2, 77, false));
+        active.poll(Duration::ZERO).unwrap();
+        active.abort();
+        assert!(active.take_text_batch().is_none());
+        assert!(active.text.as_ref().unwrap().inbox.is_empty());
     }
 
     #[test]

@@ -483,6 +483,22 @@ impl SendState {
         Ok(())
     }
 
+    /// Consume at most limit terminal results in stable message ID order.
+    /// Pending records and the packet/sequence watermarks remain untouched.
+    /// No message body or datagram is returned.
+    pub fn take_terminal(&mut self, limit: usize) -> Vec<(MessageId, SendStatus)> {
+        let ids: Vec<_> = self
+            .records
+            .iter()
+            .filter(|(_, record)| record.status.is_terminal())
+            .take(limit)
+            .map(|(id, _)| *id)
+            .collect();
+        ids.into_iter()
+            .filter_map(|id| self.records.remove(&id).map(|record| (id, record.status)))
+            .collect()
+    }
+
     /// Invalidate an exact peer, returning only newly terminal records.
     /// The owner must discard outstanding dispatch decisions before proceeding.
     pub fn invalidate_peer(&mut self, peer: &PeerKey) -> Vec<(MessageId, SendStatus)> {
@@ -826,6 +842,49 @@ mod tests {
         let id = state.enqueue(draft(&peer, next, true)).unwrap();
         assert_eq!(id.sequence, MAX_SEND_RECORDS as u64 + 1);
         assert_eq!(state.len(), MAX_SEND_RECORDS);
+    }
+
+    #[test]
+    fn take_terminal_is_bounded_ordered_and_never_removes_pending() {
+        let mut state = SendState::new(SESSION).unwrap();
+        let peer = peer();
+        let waiting_id = waiting(&mut state, &peer, 10);
+        let first = state.enqueue(draft(&peer, 11, false)).unwrap();
+        state
+            .record_local_result(first, LocalSendResult::Submitted)
+            .unwrap();
+        let second = state.enqueue(draft(&peer, 12, true)).unwrap();
+        state
+            .record_local_result(second, LocalSendResult::NotSubmitted)
+            .unwrap();
+
+        assert!(state.take_terminal(0).is_empty());
+        assert_eq!(state.len(), 3);
+        assert_eq!(
+            state.take_terminal(1),
+            vec![(first, SendStatus::SentWithoutAck)]
+        );
+        assert_eq!(
+            state.take_terminal(10),
+            vec![(second, SendStatus::LocalFailure)]
+        );
+        assert!(state.take_terminal(10).is_empty());
+        assert_eq!(
+            state.record(waiting_id).unwrap().status(),
+            SendStatus::WaitingForAck
+        );
+        assert_eq!(
+            state.enqueue(draft(&peer, 12, true)),
+            Err(SendError::PacketNumberNotIncreasing)
+        );
+        let next = state.enqueue(draft(&peer, 13, true)).unwrap();
+        assert_eq!(next.sequence, second.sequence + 1);
+        assert_eq!(ack(&mut state, &peer, 10), AckOutcome::Matched(waiting_id));
+        assert_eq!(
+            state.take_terminal(1),
+            vec![(waiting_id, SendStatus::AckMatched)]
+        );
+        assert!(state.record(next).is_some());
     }
 
     #[test]
