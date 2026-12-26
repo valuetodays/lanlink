@@ -308,7 +308,10 @@ mod tests {
                 wire.0.borrow_mut().input.push_back(1);
             }
             session.probe_text();
-            assert_eq!(lock(&shared).unwrap().availability, TextAvailability::Closed);
+            assert_eq!(
+                lock(&shared).unwrap().availability,
+                TextAvailability::Closed
+            );
             assert!(lock(&shared).unwrap().observe_ready(Some(7)).is_err());
             assert!(matches!(tick(&mut session, &shared), Ok(Progress::Close)));
         }
