@@ -248,8 +248,7 @@ impl<S: PendingSource> CandidateSource<S> {
         if !was_active {
             return Ok(());
         }
-        let mut consumer =
-            consumer.ok_or_else(|| io::Error::other("text consumer unavailable"))?;
+        let mut consumer = consumer.ok_or_else(|| io::Error::other("text consumer unavailable"))?;
         let mut total = 0;
         for _ in 0..=MAX_SEND_RECORDS.div_ceil(MAX_TEXT_CONSUME_BATCH) {
             let completed = self
