@@ -199,7 +199,7 @@ def peer(network, name, host_ns):
                     print("SESSION-FAULTS-PASS", flush=True)
                 else:
                     raise RuntimeError("D2b unexpected traffic after revocation")
-            elif command == "candidate-exchange":
+            elif command == "candidate-discover":
                 def expect(expected):
                     data, source = receive_peer(sock, network, name, 3)
                     require(source == (network + ".1", PORT) and data == expected,
@@ -216,9 +216,15 @@ def peer(network, name, host_ns):
                     raise RuntimeError("E3c2a pending candidate acknowledged text")
                 sock.sendto(b"1:1:allowed:host:1:", (network + ".255", PORT))
                 expect(b"1:2:fixture:host:3:")
-                # The same packet must be admitted only after exact discovery.
-                sock.sendto(text, (network + ".1", PORT))
-                expect(b"1:3:fixture:host:33:201\0")
+                print("CANDIDATE-DISCOVERED", flush=True)
+            elif command == "candidate-text":
+                # The controller waits for explicit activation before this
+                # one transmission, not merely the discovery response.
+                sock.sendto(b"1:201:allowed:host:288:peer-fixture\0", (network + ".1", PORT))
+                data, source = receive_peer(sock, network, name, 3)
+                require(source == (network + ".1", PORT)
+                        and data == b"1:3:fixture:host:33:201\0",
+                        "E3c2a unexpected candidate ACK")
                 print("CANDIDATE-ACK-PASS", flush=True)
             elif command == "candidate-stimulus":
                 sock.sendto(
@@ -606,6 +612,23 @@ def verify_daemon(release, host_ns, host_mount):
             cleanup(process)
 
 
+def candidate_active_prefix(child, timeout=5):
+    # No buffered reads precede communicate(); retain all bytes consumed
+    # here so the exact test result and fixture markers remain auditable.
+    deadline = time.monotonic() + timeout
+    prefix = b""
+    while b"E3C2A_ACTIVE\n" not in prefix:
+        remaining = deadline - time.monotonic()
+        require(remaining > 0, "candidate activation marker timed out")
+        ready, _, _ = select.select([child.stdout], [], [], remaining)
+        require(bool(ready), "candidate activation marker timed out")
+        chunk = os.read(child.stdout.fileno(), 4096)
+        require(bool(chunk), "candidate exited before activation marker")
+        prefix += chunk
+        require(len(prefix) <= 16384, "candidate activation output limit exceeded")
+    return prefix.decode("utf-8")
+
+
 def verify_candidate(binary, host_ns, host_mount):
     require(namespace() != host_ns, "host networking refused")
     require(os.readlink("/proc/self/ns/mnt") != host_mount, "host mounts refused")
@@ -645,7 +668,10 @@ def verify_candidate(binary, host_ns, host_mount):
             stderr=subprocess.PIPE, text=True,
         )
         processes.append(child)
-        require(command_line(allowed, "candidate-exchange", timeout=8)
+        require(command_line(allowed, "candidate-discover", timeout=8)
+                == "CANDIDATE-DISCOVERED", "candidate discovery failed")
+        prefix = candidate_active_prefix(child)
+        require(command_line(allowed, "candidate-text", timeout=5)
                 == "CANDIDATE-ACK-PASS", "candidate text exchange failed")
         require(command_line(denied, "entry") == "SENT", "excluded ENTRY stimulus failed")
         require(command_line(denied, "candidate-stimulus") == "SENT",
@@ -656,6 +682,7 @@ def verify_candidate(binary, host_ns, host_mount):
         require(command_line(allowed, "candidate-exit") == "CANDIDATE-EXIT-PASS",
                 "candidate EXIT not observed")
         stdout, stderr = child.communicate(timeout=8)
+        stdout = prefix + stdout
         print(stdout, end="", flush=True)
         if stderr:
             print(stderr, end="", file=sys.stderr, flush=True)
