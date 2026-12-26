@@ -180,6 +180,12 @@ def private_receive():
         env=env, check=True, timeout=80,
     )
 
+    subprocess.run(
+        [sys.executable, "tools/p02-04/verify-linux-isolation.py",
+         "--candidate-test", daemon, "--cli-test", CLI.resolve(strict=True)],
+        env=env, check=True, timeout=80,
+    )
+
 
 def main():
     start = time.monotonic()

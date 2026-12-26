@@ -45,6 +45,11 @@ def cycle(root, env, json_stop):
             else:
                 raise AssertionError("daemon readiness timed out")
             invoke(env, ["status"], 0, "running\n")
+            invoke(env, ["/textstatus", "--json"], 0,
+                   '{"ok":true,"state":"disabled","session":null}\n')
+            for args in (["listentext", "--jsonl"], ["receivetext", "--json"]):
+                invoke(env, args, 4, stderr='{"ok":false,"error":"ACCESS_DENIED"}\n')
+            invoke(env, ["textstatus"], 0, "Text: disabled\n")
             invoke(env, ["/status", "--json"], 0, '{"ok":true,"state":"running"}\n')
             invoke(env, ["status", "private-test-argument"], 2,
                    stderr="Error: unsupported command or arguments. See lanlink /help.\n")
@@ -80,6 +85,8 @@ def main():
             # Refuse to operate on an already running/unknown service.
             invoke(env, ["status", "--json"], 3,
                    stderr='{"ok":false,"error":"NOT_RUNNING"}\n')
+            invoke(env, ["textstatus", "--json"], 3,
+                   stderr='{"ok":false,"error":"NOT_RUNNING"}\n')
             cycle(root, env, False)
             cycle(root, env, True)
             logs = "".join(p.read_text(encoding="utf-8") for p in root.glob("*.log"))
@@ -88,6 +95,7 @@ def main():
             require("event=command_rejected" in logs, "CLI rejection log missing")
             require("private-test-argument" not in logs, "private argument in logs")
             require(str(root) not in logs, "full log path leaked")
+            print("[PASS] C2c CLI absent, disabled, both subscriptions denied, still disabled")
             print("[PASS] CLI status/stop aliases, JSON, absence, convergence, exit and file logs")
         code = 0
     finally:
