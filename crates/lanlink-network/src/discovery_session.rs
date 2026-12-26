@@ -29,6 +29,8 @@ use crate::windows_udp::WindowsScopedUdp as NativeUdp;
 /// Maximum native receive attempts per poll, including malformed packets.
 pub const MAX_RECEIVE_ATTEMPTS: usize = 32;
 const MAX_ACKS_PER_POLL: usize = 8;
+/// Pending candidates have ten seconds from their first poll to activate.
+pub const TEXT_CANDIDATE_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_RETRY_CANDIDATES_PER_POLL: usize = 8;
 
 fn invalid(message: &'static str) -> io::Error {
@@ -267,6 +269,7 @@ struct PendingText {
     scope: AuthorizedInterfaces,
     allowlist: Vec<PeerKey>,
     epoch: u64,
+    first_poll: Option<Duration>,
 }
 
 impl PendingText {
@@ -284,6 +287,7 @@ impl PendingText {
             scope,
             allowlist: allowlist.to_vec(),
             epoch,
+            first_poll: None,
         })
     }
 }
@@ -346,13 +350,62 @@ impl<T: Transport> Session<T> {
     }
 
     fn poll(&mut self, now: Duration) -> io::Result<Vec<PeerChange>> {
-        let result = self.poll_inner(now);
+        let result = self
+            .check_pending_deadline(now)
+            .and_then(|()| self.poll_inner(now));
         if result.is_err() {
             self.abort();
         } else {
             self.last_poll = Some(now);
         }
         result
+    }
+
+    fn check_pending_deadline(&mut self, now: Duration) -> io::Result<()> {
+        if let Some(pending) = self.pending_text.as_mut() {
+            let first = *pending.first_poll.get_or_insert(now);
+            if now
+                .checked_sub(first)
+                .is_none_or(|elapsed| elapsed >= TEXT_CANDIDATE_TIMEOUT)
+            {
+                return Err(invalid("text candidate wait expired"));
+            }
+        }
+        Ok(())
+    }
+
+    fn pending_text_ready(&mut self) -> io::Result<bool> {
+        let result = self.pending_text_ready_inner();
+        if result.is_err() {
+            self.abort();
+        }
+        result
+    }
+
+    fn pending_text_ready_inner(&mut self) -> io::Result<bool> {
+        let pending = self
+            .pending_text
+            .as_ref()
+            .ok_or_else(|| invalid("no pending text authorization"))?;
+        let Some(now) = self.last_poll else {
+            return Ok(false);
+        };
+        let table = self
+            .scheduler
+            .as_ref()
+            .ok_or_else(|| invalid("discovery session ended"))?
+            .peers();
+        let snapshot = self.transport.text_snapshot()?;
+        let scope =
+            TextPolicy::validate_allowlist(&snapshot, pending.selection, &pending.allowlist)
+                .map_err(|_| invalid("text candidate scope unavailable"))?;
+        if scope != pending.scope || self.identity.persistent_text_epoch()? != pending.epoch {
+            return Err(invalid("text candidate scope or epoch changed"));
+        }
+        Ok(pending
+            .allowlist
+            .iter()
+            .all(|peer| table.is_online_at(peer, now)))
     }
 
     fn activate_text(&mut self) -> io::Result<()> {
@@ -772,6 +825,14 @@ impl DiscoverySession {
         Ok(Self { inner })
     }
 
+    /// Query the candidate immediately after a poll, using that poll's
+    /// monotonic time. This never grants permission or sends a packet.
+    /// Scope/epoch failure revokes the session; false means keep waiting.
+    /// Poll itself permanently closes an expired candidate.
+    pub fn pending_text_ready(&mut self) -> io::Result<bool> {
+        self.inner.pending_text_ready()
+    }
+
     /// Consume the prepared allowlist once, after a successful poll observing
     /// every exact peer. No automatic grant, no retry or reauthorization.
     /// On any error the entire session is revoked.
@@ -1105,6 +1166,58 @@ mod tests {
         assert!(session.activate_text().is_err());
         assert!(session.transport.revoked);
         assert!(session.scheduler.is_none());
+    }
+
+    #[test]
+    fn pending_readiness_is_not_a_grant_and_wrong_peer_does_not_satisfy_it() {
+        let fixture = JournalFixture::new();
+        let mut session = pending_session(&fixture);
+        assert!(!session.pending_text_ready().unwrap());
+        let (mut ingress, bytes) = packet();
+        ingress.source = key(3).endpoint;
+        enqueue(&mut session, (ingress, bytes));
+        session.poll(Duration::ZERO).unwrap();
+        assert!(!session.pending_text_ready().unwrap());
+        enqueue(&mut session, packet());
+        session.poll(Duration::from_secs(1)).unwrap();
+        assert!(session.pending_text_ready().unwrap());
+        assert!(session.text.is_none());
+        assert!(session.transport.text_sent.is_empty());
+        session.activate_text().unwrap();
+        assert!(session.pending_text.is_none());
+    }
+
+    #[test]
+    fn pending_timeout_is_terminal_and_does_not_extend_on_poll() {
+        let fixture = JournalFixture::new();
+        let mut session = pending_session(&fixture);
+        let start = Duration::from_secs(5);
+        session.poll(start).unwrap();
+        session
+            .poll(start + TEXT_CANDIDATE_TIMEOUT - Duration::from_millis(1))
+            .unwrap();
+        enqueue(&mut session, packet());
+        let attempts = session.transport.attempts;
+        assert!(session.poll(start + TEXT_CANDIDATE_TIMEOUT).is_err());
+        assert_eq!(session.transport.attempts, attempts);
+        assert!(session.transport.revoked);
+        assert!(session.pending_text.is_none());
+        assert!(session.text.is_none());
+        assert!(session.activate_text().is_err());
+        assert!(session.transport.text_sent.is_empty());
+    }
+
+    #[test]
+    fn pending_readiness_scope_change_closes_candidate() {
+        let fixture = JournalFixture::new();
+        let mut session = pending_session(&fixture);
+        enqueue(&mut session, packet());
+        session.poll(Duration::ZERO).unwrap();
+        session.transport.snapshot.clear();
+        assert!(session.pending_text_ready().is_err());
+        assert!(session.transport.revoked);
+        assert!(session.pending_text.is_none());
+        assert!(session.text.is_none());
     }
 
     #[test]
