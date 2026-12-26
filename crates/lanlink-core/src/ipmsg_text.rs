@@ -87,7 +87,7 @@ fn name(encoding: TextEncoding, bytes: &[u8]) -> Result<&str, TextError> {
     Ok(name)
 }
 
-fn message(encoding: TextEncoding, bytes: &[u8]) -> Result<&str, TextError> {
+pub(crate) fn message(encoding: TextEncoding, bytes: &[u8]) -> Result<&str, TextError> {
     if bytes.len() > MAX_DATAGRAM_BYTES {
         return Err(EnvelopeError::TooLarge.into());
     }

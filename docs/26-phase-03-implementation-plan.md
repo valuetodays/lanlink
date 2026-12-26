@@ -714,3 +714,17 @@ P03.03 已实施的自动化研发与 E3 交接范围关闭，不把有意 block
 交接约束：延续 v1 严格 framing/typed payload、64 KiB IPC frame 与 8192-byte datagram 上限，禁止截断或兼容猜测。应用 MessageId 的 session/sequence 与线报文号、请求 ID 不混用；避免客户端数字精度丢失，A1 冻结可无损表示。只接受精确当前 PeerKey，显示名/历史 IP/快照本身不授权。请求受理不等于网络提交或收到 ACK，ACK 匹配不是认证/已读/送达保证；断线、超时、撤销或结果缺失不得由 UI/CLI 推断失败或成功、不得自动重发。现有普通订阅不可隐式升级成文本订阅；正式消费者要明确容量、失效/overflow、无消费者和连接终止的边界，不承诺无损聊天或跨进程历史；默认日志不写正文/真实身份/地址映射。A1 只冻结必要字段与验证，不提前实现 B/C/D，不在本文决定所有后续资源参数。平台差异隔离，继续复用 egui/eframe 及当前会话窗口，不进行视觉美化。
 
 本批仅更新正式文档、README、能力矩阵、AGENTS；不变更代码、网络、CI 或实机候选。按照既有路径过滤核查文档 PR 与独立 Main 适用的 CI，Desktop 最新实际代码基线 #115 保留，不以文档-only 没触发 Desktop 冒充新一轮 Desktop 实证。下一批 A1 在文档门禁通过后开始。
+
+## 43. P03.03 交接门禁及 P03.04A1a 状态/发送 IPC codec（2026-12-26）
+
+文档收尾 [PR #140](https://github.com/valuetodays/lanlink/pull/140) head `e0141877123587fd921c15c86b6c4e687f237f19`，[PR 产品 #402](https://github.com/valuetodays/lanlink/actions/runs/51921084798) 双平台 success；合并实际 main `680aa61cb8aa01d17cb03e68ac91206c41112d4d`，[Main 产品 #403](https://github.com/valuetodays/lanlink/actions/runs/51921509524) 双平台 success。实际独立 Main 日志：Windows/Ubuntu Core 146/147、Daemon 常规 45/54（3/4 ignored）、Network 常规 61/55（各 2 ignored），E3c1 进程拒绝各 4/4，零常规失败；Ubuntu D2a/D2b exact PASS、E3c2a refusal/normal、E3c2b1 revoke、E3c2b2 crash/recover 全部实际 marker PASS；Windows D2c 两 refusal PASS、私有正例 BLOCKED。文档-only 无 Desktop 触发，保留 #115 实际代码基线。符合 §42 进入 P03.04 的条件，不视为真实 LAN 验收完成。
+
+### P03.04A1 分批
+
+A1a 本批仅 Core typed 状态查询、发送请求及响应；A1b 再处理接收、发送状态事件及关联，不提前改变订阅、owner、Daemon dispatch、CLI/GUI 或正式启动选项。A2/B/C/D 按 §42 继续。
+
+- 共用 v1 envelope、64 KiB frame、严格 object 与现有错误码。请求 method 为 `text_status`（空 params）、`text_send`（必需 session、peer、encoding、body、request_ack）。完整 peer 沿用 scope/IPv4/port/name_hex/host_hex，额外要求非零 scope 及合法 UTF-8 无控制符身份；仅检查结构，发现/状态查询、codec 通过均不授权。
+- 状态成功 result 为 state（disabled/pending/active/closed）和 session（仅 active 非零，否则必须显式 null）。发送成功 result 为 session/sequence，复用 MessageId；请求与响应受严格 request_id 关联，发送成功还须匹配请求 session。三个计数使用非零 canonical decimal u64 字符串，无前导零/符号/溢出，不允许 JSON number 或静默转换。成功受理仅意味着未来 owner 入队，非提交、ACK、认证、已读或送达；本批没有实际受理入口。
+- 正文使用现有 ASCII/UTF-8、非空、控制字符及 8192 byte body 预检（LF/TAB 允许），完整 UDP envelope 含本机身份/header/终止符仍须由实际网络 codec 独立验证。禁止截断、隐式编码降级，正文请求类型不提供 Debug。复用 peer key wire codec 与文本正文校验，无行为重写。
+- 九项合成单测覆盖全部状态、u64 上界、完整 peer、双 encoding/ACK 位、正文边界/非法内容、严格对象与重复字段、响应排他性和请求/session 匹配、旧方法隔离、版本及 frame 上限。未执行本地 cargo 或网络；PR 及独立 Main 的实际 Windows/Ubuntu 产品和 Desktop CI 结果后续取证，不预填通过数量。
+- P02 固定 #249 与实机遗留不变，P03.03 Windows D2c 私有正例、真实文本账户与物理 LAN 仍未验收。默认文本关闭，无新增任何网络行为。
