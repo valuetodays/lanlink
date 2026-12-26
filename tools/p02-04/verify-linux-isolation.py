@@ -226,6 +226,9 @@ def peer(network, name, host_ns):
                         and data == b"1:3:fixture:host:33:201\0",
                         "E3c2a unexpected candidate ACK")
                 print("CANDIDATE-ACK-PASS", flush=True)
+            elif command == "candidate-revoke":
+                sock.sendto(b"1:400:allowed:host:2:", (network + ".1", PORT))
+                print("SENT", flush=True)
             elif command == "candidate-stimulus":
                 sock.sendto(
                     ("1:201:" + name + ":host:288:peer-fixture\0").encode(),
@@ -660,38 +663,59 @@ def verify_candidate(binary, host_ns, host_mount):
         denied = add_peer(processes, "excluded", "198.51.100", "excluded", host_ns)
         require(not json.loads(ip("-j", "-4", "route", "show", "default")),
                 "default route refused")
-        child = subprocess.Popen(
-            [str(binary), "--exact",
-             "packet_state::tests::native_candidate_process_in_private_namespace",
-             "--ignored", "--nocapture"],
-            env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE, text=True,
-        )
-        processes.append(child)
-        require(command_line(allowed, "candidate-discover", timeout=8)
-                == "CANDIDATE-DISCOVERED", "candidate discovery failed")
-        prefix = candidate_active_prefix(child)
-        require(command_line(allowed, "candidate-text", timeout=5)
-                == "CANDIDATE-ACK-PASS", "candidate text exchange failed")
-        require(command_line(denied, "entry") == "SENT", "excluded ENTRY stimulus failed")
-        require(command_line(denied, "candidate-stimulus") == "SENT",
-                "excluded text stimulus failed")
-        require(command_line(denied, "quiet") == "QUIET", "excluded candidate traffic leaked")
-        require(child.poll() is None, "candidate exited before requested stop")
-        child.terminate()
-        require(command_line(allowed, "candidate-exit") == "CANDIDATE-EXIT-PASS",
-                "candidate EXIT not observed")
-        stdout, stderr = child.communicate(timeout=8)
-        stdout = prefix + stdout
-        print(stdout, end="", flush=True)
-        if stderr:
-            print(stderr, end="", file=sys.stderr, flush=True)
-        require(child.returncode == 0 and "1 passed; 0 failed; 0 ignored" in stdout
-                and "[PASS] E3c2a candidate stopped and owners recovered" in stdout,
-                "exact E3c2a process did not pass")
-        require(command_line(denied, "quiet") == "QUIET", "candidate EXIT leaked")
-        print("[PASS] E3c2a pending refusal, active ACK, EXIT and excluded link quiet",
-              flush=True)
+        for scenario in ("normal", "revoke"):
+            # Each scenario is a separate exact candidate process with a
+            # freshly provisioned fixture; the same topology stays isolated.
+            child = subprocess.Popen(
+                [str(binary), "--exact",
+                 "packet_state::tests::native_candidate_process_in_private_namespace",
+                 "--ignored", "--nocapture"],
+                env={**env, "LANLINK_E3C_SCENARIO": scenario},
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE, text=True,
+            )
+            processes.append(child)
+            require(command_line(allowed, "candidate-discover", timeout=8)
+                    == "CANDIDATE-DISCOVERED", "candidate discovery failed")
+            prefix = candidate_active_prefix(child)
+            require(command_line(allowed, "candidate-text", timeout=5)
+                    == "CANDIDATE-ACK-PASS", "candidate text exchange failed")
+            require(command_line(denied, "entry") == "SENT", "excluded ENTRY stimulus failed")
+            require(command_line(denied, "candidate-stimulus") == "SENT",
+                    "excluded text stimulus failed")
+            require(command_line(denied, "quiet") == "QUIET", "excluded candidate traffic leaked")
+            require(child.poll() is None, "candidate exited before requested stop")
+            if scenario == "normal":
+                child.terminate()
+                require(command_line(allowed, "candidate-exit") == "CANDIDATE-EXIT-PASS",
+                        "candidate EXIT not observed")
+                marker = "[PASS] E3c2a candidate stopped and owners recovered"
+            else:
+                # Revocation is a real peer EXIT. No external STOP or signal
+                # can satisfy this case; the candidate must return on its own.
+                require(command_line(allowed, "candidate-revoke") == "SENT",
+                        "candidate revocation stimulus failed")
+                marker = "[PASS] E3c2b1 candidate revoked and owners recovered"
+            stdout, stderr = child.communicate(timeout=8)
+            stdout = prefix + stdout
+            print(stdout, end="", flush=True)
+            if stderr:
+                print(stderr, end="", file=sys.stderr, flush=True)
+            require(child.returncode == 0 and "1 passed; 0 failed; 0 ignored" in stdout
+                    and marker in stdout, "exact candidate process did not pass")
+            require(command_line(denied, "quiet") == "QUIET", "candidate EXIT leaked")
+            if scenario == "normal":
+                print("[PASS] E3c2a pending refusal, active ACK, EXIT and excluded link quiet",
+                      flush=True)
+            else:
+                require(command_line(allowed, "quiet") == "QUIET", "revocation emitted EXIT")
+                require(command_line(allowed, "entry") == "SENT", "reentry stimulus failed")
+                require(command_line(allowed, "candidate-stimulus") == "SENT",
+                        "post-revocation text stimulus failed")
+                require(command_line(allowed, "quiet") == "QUIET",
+                        "candidate responded after terminal revocation")
+                print("[PASS] E3c2b1 active peer EXIT, terminal revocation and no fallback",
+                      flush=True)
     finally:
         for process in reversed(processes):
             cleanup(process)
