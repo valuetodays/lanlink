@@ -92,7 +92,10 @@ impl TextService {
 // Exercise native transport and real delivery bookkeeping without UDP.
 // A fixture cannot queue a send or authorize an actual peer.
 #[cfg(test)]
-pub(crate) fn run_fixture(mut instance: Instance) -> io::Result<()> {
+pub(crate) fn run_fixture(
+    mut instance: Instance,
+    mut next_batch: impl FnMut() -> Vec<TextEventData>,
+) -> io::Result<()> {
     use lanlink_core::text_send::SendStatus;
 
     let shared = Arc::new(Mutex::new(State::pending(instance.take_hub())));
@@ -100,6 +103,7 @@ pub(crate) fn run_fixture(mut instance: Instance) -> io::Result<()> {
     crate::run_until(&crate::STOP, || {
         assert!(Instant::now() < end, "text fixture deadline");
         instance.poll_bound(|| {
+            let batch = next_batch();
             let mut state = shared.lock().unwrap();
             if state.availability == TextAvailability::Pending && state.observe_ready(Some(7))? {
                 let id = MessageId {
@@ -110,6 +114,9 @@ pub(crate) fn run_fixture(mut instance: Instance) -> io::Result<()> {
                     received: Vec::new(),
                     completed: vec![(id, SendStatus::AckMatched)],
                 })?;
+            }
+            for event in batch {
+                assert!(state.publish(event), "lost all text consumers");
             }
             Ok(Endpoint::Fixture(&shared))
         })
