@@ -1,4 +1,4 @@
-//! Device observations, read-only messaging status and local drafts.
+//! Device observations, explicit text reception and local drafts.
 #![forbid(unsafe_code)]
 use eframe::egui;
 use lanlink_core::ipc::ErrorCode;
@@ -14,6 +14,7 @@ mod device_list;
 mod devices;
 mod dialogs;
 mod draft;
+mod inbox;
 mod live_devices;
 mod status;
 mod text_status;

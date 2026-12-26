@@ -122,6 +122,10 @@ impl LiveDevices {
         }
         // Invalidate before receiving the result. Keep one slot occupied until
         // the old request finishes, so a reconnect cannot create extra workers.
+        if self.panel.inbox.poll() {
+            self.text
+                .link_changed(self.schedule.link == Link::Connected);
+        }
         self.text.poll();
         self.panel.poll();
         if self.schedule.take_query(self.panel.busy(), Instant::now()) {
@@ -140,6 +144,7 @@ impl LiveDevices {
 
     pub fn draw(&mut self, ui: &mut egui::Ui) {
         self.text.draw(ui, self.schedule.link == Link::Connected);
+        self.panel.inbox.controls(ui, self.text.observed());
         ui.separator();
         ui.heading("Devices");
         ui.label(self.link_label());
