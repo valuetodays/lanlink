@@ -1080,3 +1080,22 @@ A1a 本批仅 Core typed 状态查询、发送请求及响应；A1b 再处理接
 - 沿用两组 veth、无默认路由与全新私有 tmpfs。Daemon 测试进程只在该环境内使用 v1 套接字和单独的临时编号目录。Desktop 测试进程经原生客户端访问，观察 Pending 时被动绘制不激活，向实际 egui 按钮注入按下与释放，确认订阅和 Active(1) 后才放行对端发包。
 - 核对入站 201、线 ACK 3、完整 PeerKey 对应会话绘制及同端点错误主机名不可见。正文绘制后触发对端 EXIT，核对断流、缓存与会话清空、Closed、IPC stop、端口释放和编号恢复至 4097。排除链路保持静默。仅用合成正文，不输出正文。
 - 该项使用无窗口 egui 绘制和真实 IPC、UDP。独立的 Release 窗口冒烟仍保留。计划经双平台 PR 和 Main 产品、Desktop CI 验证，未在本地运行 Cargo。此项不覆盖 Windows 私网或跨机实测，不开放正式文本入口，不实施发送、CLI 或历史持久化。P02 #249 固定候选和实机遗留不变。
+
+## 62. P03.04C1b2 实际门禁与 C1c 桌面文本发送及状态关联（2026-12-27）
+
+[PR #159](https://github.com/valuetodays/lanlink/pull/159) 首轮 [Desktop #169](https://github.com/valuetodays/lanlink/actions/runs/51970771681) 在两平台发现同一处 rustfmt 差异。修正后精确头 `2257c118d6d67e956d2f0a316389b116c601be6c` 的 [PR 产品 #458](https://github.com/valuetodays/lanlink/actions/runs/51970871621)、[Desktop #170](https://github.com/valuetodays/lanlink/actions/runs/51970871624) 均通过。合并提交 `44d4849a1ff81d25b22fb29ef2db842341ee7f32` 的独立 [Main 产品 #459](https://github.com/valuetodays/lanlink/actions/runs/51971399939)、[Desktop #171](https://github.com/valuetodays/lanlink/actions/runs/51971399897) 均通过。两轮各四项作业成功。
+
+| 平台 | Core | IPC client | Daemon 常规 unit | Network 常规 | E3c1 进程 | Desktop 常规 | C1b2 隔离专项 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Windows Server 2022 | 186/186 | 36/36 | 68 passed / 3 ignored | 76 passed / 2 ignored | 4/4 | 59/59 | 不适用 |
+| Ubuntu 22.04 | 187/187 | 32/32 | 77 passed / 4 ignored | 70 passed / 2 ignored | 4/4 | 59 passed / 1 ignored | 独立 1/1 |
+
+Ubuntu Main 隔离控制器耗时 2.319 秒。无控制器直接执行在 IPC 前拒绝。私有环境中实际点击、收件绘制、线 ACK、撤销清空、排除链路静默、端口释放和编号恢复 4097 均通过。双平台 watch、live 和 Ubuntu 独立窗口探针通过。Windows D2c 拒绝通过，私网正例仍 BLOCKED。
+
+### C1c 实施范围
+
+- 会话窗口提供显式 Send。要求观察到在线的完整 PeerKey、相同目标的有效非空白草稿、当前订阅与最近查询的 Active 会话一致。Pending 或过期时可手动 Check messaging。最终授权、报文大小和状态由 Daemon 校验，客户端不自行绑定 UDP。固定明文 UTF-8 并请求 ACK，不静默降级。Enter 仍换行。
+- 一次仅允许一个在途请求，后台调用一次 typed IPC。启动成功清空编辑器，在当前订阅内只保留最近一次提交的正文与状态供对应会话查看和复制，下一次提交替换。停止订阅或断线清除记录，尚未结束时提示结果未知，保留旧工作槽直至响应被丢弃。无跨会话历史、正文日志或自动重发。
+- 按 MessageId 的 session 和 sequence 关联，受理只表示 Daemon 接受。终态可能先于请求响应，最多暂存 32 条同会话终态，满后淘汰最早项。受理后最多等待 Core 的 SEND_DEADLINE，再无匹配则显示结果未知。明确拒绝、明确未提交、ACK 匹配分别展示，匹配不证明身份、送达或已读。
+- 新增六项状态测试。延伸 Linux 专项，在收到合成入站后向 egui 粘贴中文并点击 Send，检查线编号 4、来源、UTF-8 与请求确认标志、完整字节和 ACK 匹配绘制，之后执行原撤销清理。沿用双平台产品和 Desktop PR/Main CI，包括 locked Cargo 测试与 `python tools/desktop/verify_status.py`。尚未本地执行 Cargo。
+- 普通产品文本入口继续关闭。后续单独推进输入法和快捷键、CLI、正式前台入口及实机验收。固定 P02 #249 不变。
