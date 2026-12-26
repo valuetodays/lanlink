@@ -350,9 +350,14 @@ impl<T: Transport> Session<T> {
         self.transport.revoke();
         self.scheduler = None;
         self.pending_text = None;
+        self.last_poll = None;
         if let Some(text) = self.text.as_mut() {
             text.policy.close();
             text.inbox.close();
+            text.retry_cursor = None;
+            text.retry_first = false;
+            // SendState::close drains at most its existing record capacity.
+            // Repeated aborts cannot append a result that was already taken.
             text.closed_results.extend(text.send.close());
         }
         self.identity.numbers.close();
@@ -472,6 +477,15 @@ impl<T: Transport> Session<T> {
             received,
             completed,
         })
+    }
+
+    fn take_closed_text_results(&mut self) -> Option<Vec<(MessageId, SendStatus)>> {
+        if self.scheduler.is_some() {
+            return None;
+        }
+        let text = self.text.as_mut()?;
+        let count = text.closed_results.len().min(MAX_TEXT_CONSUME_BATCH);
+        Some(text.closed_results.drain(..count).collect())
     }
 
     fn refresh_text(&mut self, now: Duration, changes: &[PeerChange]) -> io::Result<()> {
@@ -869,6 +883,15 @@ impl DiscoverySession {
     /// Terminal send status is not proof of delivery or user reading.
     pub fn take_text_batch(&mut self) -> Option<TextBatch> {
         self.inner.take_text_batch()
+    }
+
+    /// Consume at most MAX_TEXT_CONSUME_BATCH remaining send terminal results
+    /// after an activated session ends. None for live or never-activated
+    /// sessions; Some(empty) means the closed result cache is exhausted.
+    /// No inbox, body, peer identity, wire number or transport is exposed.
+    /// Does not reactivate, retransmit or reclaim persistent packet numbers.
+    pub fn take_closed_text_results(&mut self) -> Option<Vec<(MessageId, SendStatus)>> {
+        self.inner.take_closed_text_results()
     }
 
     fn bind_identity(selection: InterfaceSelection, identity: Identity) -> io::Result<Self> {
@@ -1701,6 +1724,156 @@ mod tests {
         active.abort();
         assert!(active.take_text_batch().is_none());
         assert!(active.text.as_ref().unwrap().inbox.is_empty());
+    }
+
+    fn queued_for_close(session: &mut Session<Fake>, peer: &PeerKey) -> MessageId {
+        let packet_number = session.identity.numbers.text().unwrap();
+        session
+            .text
+            .as_mut()
+            .unwrap()
+            .send
+            .enqueue(TextDraft {
+                peer,
+                packet_number,
+                sender_name: "local",
+                sender_host: "host",
+                encoding: TextEncoding::Ascii,
+                body: "fixture",
+                request_ack: true,
+            })
+            .unwrap()
+    }
+
+    #[test]
+    fn closed_results_require_a_previously_activated_ended_session() {
+        let mut disabled = session();
+        assert!(disabled.take_closed_text_results().is_none());
+        disabled.abort();
+        assert!(disabled.take_closed_text_results().is_none());
+
+        let fixture = JournalFixture::new();
+        let mut pending = pending_session(&fixture);
+        assert!(pending.take_closed_text_results().is_none());
+        pending.abort();
+        assert!(pending.take_closed_text_results().is_none());
+
+        let mut active = text_session(&[2], 100);
+        assert!(active.take_closed_text_results().is_none());
+        active.abort();
+        assert!(active.take_closed_text_results().unwrap().is_empty());
+        assert!(active.take_text_batch().is_none());
+    }
+
+    #[test]
+    fn graceful_close_preserves_only_unconsumed_send_terminals() {
+        let mut session = text_session(&[2], 100);
+        let consumed = submitted(&mut session, 2, 0, false);
+        let expected = vec![(consumed, SendStatus::SentWithoutAck)];
+        assert_eq!(session.take_text_batch().unwrap().completed, expected);
+        let waiting = submitted(&mut session, 2, 0, true);
+        let terminal = submitted(&mut session, 2, 0, false);
+        enqueue(&mut session, text_packet(2, 77, false));
+        session.poll(Duration::ZERO).unwrap();
+        let queued = queued_for_close(&mut session, &key(2));
+        assert_eq!(session.text.as_ref().unwrap().inbox.len(), 1);
+        assert!(session.take_closed_text_results().is_none());
+
+        session.stop(Duration::from_secs(1)).unwrap();
+        assert!(session.transport.revoked);
+        assert!(session.take_text_batch().is_none());
+        let text = session.text.as_ref().unwrap();
+        assert!(text.inbox.is_empty());
+        assert!(text.send.is_empty());
+        assert_eq!(text.policy.authorized_count(), 0);
+        assert!(text.retry_cursor.is_none());
+        assert!(!text.retry_first);
+        assert!(session.last_poll.is_none());
+        assert_eq!(
+            session.take_closed_text_results().unwrap(),
+            vec![
+                (waiting, SendStatus::OutcomeUnknown),
+                (terminal, SendStatus::SentWithoutAck),
+                (queued, SendStatus::CancelledUnsent),
+            ]
+        );
+        session.abort();
+        assert!(session.take_closed_text_results().unwrap().is_empty());
+    }
+
+    #[test]
+    fn closed_results_are_bounded_ordered_and_not_replayed_on_abort() {
+        let mut session = text_session(&[2], 100);
+        let peer = key(2);
+        let mut expected = Vec::new();
+        for _ in 0..=MAX_TEXT_CONSUME_BATCH {
+            let id = queued_for_close(&mut session, &peer);
+            expected.push((id, SendStatus::CancelledUnsent));
+        }
+        session.abort();
+        let first = session.take_closed_text_results().unwrap();
+        assert_eq!(first.as_slice(), &expected[..MAX_TEXT_CONSUME_BATCH]);
+        assert_eq!(first.len(), MAX_TEXT_CONSUME_BATCH);
+        session.abort();
+        assert!(session.poll(Duration::from_secs(1)).is_err());
+        let remainder = session.take_closed_text_results().unwrap();
+        assert_eq!(remainder.as_slice(), &expected[MAX_TEXT_CONSUME_BATCH..]);
+        assert!(session.take_closed_text_results().unwrap().is_empty());
+        assert!(session.take_text_batch().is_none());
+        assert!(session.transport.text_sent.is_empty());
+    }
+
+    #[test]
+    fn failed_poll_or_exit_preserves_closed_results_without_new_wire_attempts() {
+        for fail_exit in [false, true] {
+            let mut session = text_session(&[2], 100);
+            let id = submitted(&mut session, 2, 0, true);
+            let queued = queued_for_close(&mut session, &key(2));
+            if fail_exit {
+                session.transport.fail_send = true;
+                assert!(session.stop(Duration::from_secs(1)).is_err());
+            } else {
+                session.transport.fail_text_send = true;
+                assert!(session.poll(Duration::from_secs(2)).is_err());
+            }
+            assert!(session.transport.revoked);
+            let sent = session.transport.text_sent.len();
+            assert_eq!(
+                session.take_closed_text_results().unwrap(),
+                vec![
+                    (id, SendStatus::OutcomeUnknown),
+                    (queued, SendStatus::CancelledUnsent)
+                ]
+            );
+            session.stop(Duration::from_secs(3)).unwrap();
+            assert!(session.take_closed_text_results().unwrap().is_empty());
+            let result = session.submit_text(Duration::from_secs(3), &key(2), "fixture", true);
+            assert!(result.is_err());
+            assert_eq!(session.transport.text_sent.len(), sent);
+        }
+    }
+
+    #[test]
+    fn revoked_peer_in_live_session_exposes_only_send_terminals() {
+        let mut session = text_session(&[2], 100);
+        let waiting = submitted(&mut session, 2, 0, true);
+        enqueue(&mut session, text_packet(2, 77, false));
+        session.poll(Duration::ZERO).unwrap();
+        let queued = queued_for_close(&mut session, &key(2));
+        session.transport.snapshot.clear();
+        session.poll(Duration::from_secs(1)).unwrap();
+        assert!(session.take_closed_text_results().is_none());
+        let batch = session.take_text_batch().unwrap();
+        assert!(batch.received.is_empty());
+        assert_eq!(
+            batch.completed,
+            vec![
+                (waiting, SendStatus::OutcomeUnknown),
+                (queued, SendStatus::CancelledUnsent)
+            ]
+        );
+        session.abort();
+        assert!(session.take_closed_text_results().unwrap().is_empty());
     }
 
     #[test]
