@@ -54,9 +54,7 @@ pub struct Inbox {
 impl Inbox {
     fn start(
         &mut self,
-        run: impl FnOnce(&AtomicBool, &SyncSender<Update>) -> Result<(), ReceiveError>
-        + Send
-        + 'static,
+        run: impl FnOnce(&AtomicBool, &SyncSender<Update>) -> Result<(), ReceiveError> + Send + 'static,
     ) {
         if self.worker.is_some() {
             return;
