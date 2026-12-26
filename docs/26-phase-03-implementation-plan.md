@@ -772,3 +772,23 @@ A1a 本批仅 Core typed 状态查询、发送请求及响应；A1b 再处理接
 - `TextSubscription::decode_event` 以自身 ID/epoch 解码 A1b text event，拒绝不匹配、旧的 fixture/peer 类型，不接受自动换 epoch、不管理顺序或跨连接状态。本批不改现有 Hub、Daemon/客户端连接、默认行为；后续 A2b/A2c 才验证有界队列、关联顺序、连接失效及权限。
 - 新增六项测试覆盖显式 request 与无损 u64 上界、非法 params/版本、ACK 关联及普通订阅隔离、明确失败、严格 ACK/构造器边界、事件与订阅绑定隔离。未运行本地 Cargo 或网络，待实际 PR/Main 双平台产品和 Desktop CI 取证。
 - P02 固定 #249、P02.07B3/普通账户/真实断链/飞秋和 Windows D2c 正例遗留均不变。正式文本默认关闭，不宣布 P02/P03 完成。
+
+## 46. P03.04A2a 实际门禁及 P03.04A2b 共用容量与文本专用队列（2026-12-26）
+
+[PR #143](https://github.com/valuetodays/lanlink/pull/143) 首轮产品 #410 Ubuntu rustfmt 一处测试元组换行拒绝，按实证修正，不调整门禁。最终 head `140228c8d35d34a4fc5a2a43d7e21346882d9233`，[PR 产品 #411](https://github.com/valuetodays/lanlink/actions/runs/51925840092) / [Desktop #123](https://github.com/valuetodays/lanlink/actions/runs/51925840103) 四 jobs success，实际 main `15086bb085f3f27d197a424ffa7805d577ecf1ad` 独立 [Main 产品 #412](https://github.com/valuetodays/lanlink/actions/runs/51926961303) / [Desktop #124](https://github.com/valuetodays/lanlink/actions/runs/51926961312) 四 jobs success。两轮实际日志：
+
+| 平台 | Core | A2a（含于 Core） | Daemon 常规 unit | Network 常规 | E3c1 实际进程 integration | Desktop |
+| --- | --- | --- | --- | --- | --- | --- |
+| Windows Server 2022 | 167/167 | 6/6 | 45 passed / 3 ignored | 61 passed / 2 ignored | 4/4 | 46/46 |
+| Ubuntu 22.04 | 168/168 | 6/6 | 54 passed / 4 ignored | 55 passed / 2 ignored | 4/4 | 46/46 |
+
+常规零失败，Core/Desktop 零忽略。Ubuntu D2a/D2b exact PASS、E3c2a refusal/normal、E3c2b1 revoke、E3c2b2 crash/recover 实际 marker PASS；Windows D2c 两 refusal PASS、私有正例 BLOCKED。A2a 自动化研发门禁完成。
+
+### A2b 实施范围
+
+- 只扩展现有单 owner Core Hub，普通与文本共用总 31 subscriptions、每队列 64 events / 1 MiB（含四字节 framing）限额。普通 fixture/peer 只发 ordinary；文本只发当前 epoch 的 text，明确独立 TextSubscriptionId，旧 pop/unsubscribe/is_subscribed 不读取或处理文本 token。共用 daemon-local 单调 subscription/event ID；类型过滤使单连接事件编号允许有间隔，但不乱序或重放；ID 耗尽沿用 ResourceLimit，不复用旧值。
+- `subscribe_text` 只接受显式非零请求 epoch 与独立 owner 传入的当前 Active epoch 完全匹配；如果仍存旧 epoch text queues 则拒绝新订阅，须先撤销。owner 仍必须独立检查 IPC 权限、明确消费者的真实连接和实际网络授权，不能用客户端声称的 session 代替 owner 状态。本批不提供实际授权入口。
+- `publish_text` 在当前 active epoch 与事件匹配、至少一个未 overflow 的文本订阅存在时才尝试 fan-out；无消费者/不匹配明确 AccessDenied，不分配 event ID，不静默消费为成功。有目标时先验证/编码所有目标的有界帧，再更新状态；非法输入不部分写入或递增 event ID。返回 event_id、实际入队数和本次新 overflow 数；全体溢出时 queued=0 可见，后续无消费者明确拒绝。慢读队列终态 overflow 清除 backlog、需要显式退出/重新订阅，其他连接不受影响。入队数不是 IPC 实际送达、远端 ACK 或历史持久化。
+- `pop_text` 每次重新核对 owner 当前 active epoch 和所属 token，失效后拒绝读取已排队正文。普通/文本取消独立；owner 可撤销全部 text queues（清正文、释放容量、保留 ordinary 和全局 ID），全局失效仍清全部。owner 未来必须关闭对应真实连接和撤销在途帧；Hub 不能撤回已交付的数据。epoch 关闭后终态不保证通知，用户界面不得推断成失败或成功。live 检查不是预留帧容量，B1 必须将接收 admission、授权、队列容量与真实消费者绑定，在 ACK 前校验，不承认已知无法交付的消息。
+- 七项 Core 合成单测覆盖显式 active/拒绝无消费者、共享容量、普通/文本 FIFO 全局 ID 与无历史、非法输入原子性、慢读隔离和终态、精确 framing 字节及最后消费者溢出可见、撤销清理和新 epoch 必须重新订阅。旧 Hub 回归不删不降级；无新运行时入口或真实 IPC/网络行为。未在本地运行 Cargo 或网络，待 PR/Main 双平台产品及 Desktop CI 实证。
+- 下一步 A2c IPC client 有界消费（合成端点）；B/C/D 仍遵守 §42/45。P02 固定 #249 与实机遗留、Windows D2c 正例、正式真实文本仍未验收，默认关闭。
