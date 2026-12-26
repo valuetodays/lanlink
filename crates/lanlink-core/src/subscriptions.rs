@@ -187,6 +187,14 @@ impl Hub {
             .is_some_and(|queue| queue.kind == QueueKind::Text(id.session))
     }
 
+    /// A popped frame must not continue writing after this particular stream
+    /// overflows, even when other consumers of the same epoch remain live.
+    pub fn is_live_text_subscription(&self, id: TextSubscriptionId) -> bool {
+        self.subscriptions
+            .get(&id.id)
+            .is_some_and(|queue| queue.kind == QueueKind::Text(id.session) && !queue.overflow)
+    }
+
     /// Current non-overflowed consumers. This does not reserve capacity or
     /// prove that a transport remains connected; owner rechecks on every use.
     pub fn has_live_text_subscriber(&self, availability: TextAvailability) -> bool {

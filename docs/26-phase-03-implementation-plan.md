@@ -897,3 +897,22 @@ A1a 本批仅 Core typed 状态查询、发送请求及响应；A1b 再处理接
 - poll 或发送受理刷新发现撤销时，同步通知消费者清理相关排队及在途内容。不能按 peer 取消的实现必须使全部文本流失效。stop、abort、错误和 Drop 只关闭已安装消费者一次。已经发出的字节无法收回。消费者必须同步、有界，不得阻塞等待 IPC。
 - 六项 Network 测试使用现有 Fake 传输、临时持久编号与有界测试消费者，覆盖激活拒绝、拒收重试与无重复 FIFO、重复包与 epoch 变化、消费者失效后的入站 ACK、两条撤销路径和关闭/预检失败。尚未本地执行 Cargo，等待双平台产品和 Desktop PR / Main CI。
 - 仅验证 Network 与消费者的调用契约。真实 Hub、连接和在途写清理、终态发布及请求授权留给 B1b3/B2。没有新增启动选项或实际产品文本激活。P02 固定 #249、各项实机遗留和 Windows D2c 正例不变。
+
+## 52. P03.04B1b2 实际门禁及 B1b3 Daemon 文本消费（2026-12-26）
+
+[PR #149](https://github.com/valuetodays/lanlink/pull/149) head `4abe7eca5d0fb25f22410ba09527128a3176a7a3` 的 [产品 #427](https://github.com/valuetodays/lanlink/actions/runs/51944201559) 和 [Desktop #139](https://github.com/valuetodays/lanlink/actions/runs/51944201572) 四项作业通过。合并提交 `9819258d7d9e8974c5120dabc8eab0985c58ae09` 的独立 [Main 产品 #428](https://github.com/valuetodays/lanlink/actions/runs/51944624175) 和 [Desktop #140](https://github.com/valuetodays/lanlink/actions/runs/51944624179) 四项作业通过。两轮实际日志一致。
+
+| 平台 | Core | IPC client | Daemon 常规 unit | Network 常规 | B1b2（含于 Network） | E3c1 实际进程 | Desktop |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Windows Server 2022 | 180/180 | 35/35 | 45 passed / 3 ignored | 74 passed / 2 ignored | 6/6 | 4/4 | 46/46 |
+| Ubuntu 22.04 | 181/181 | 31/31 | 54 passed / 4 ignored | 68 passed / 2 ignored | 6/6 | 4/4 | 46/46 |
+
+常规零失败。Ubuntu D2a、D2b 和 E3c2a 正常与拒绝、E3c2b1 撤销、E3c2b2 强退与恢复均 PASS。Windows 两条 D2c refusal PASS，私有正例 BLOCKED。B1b2 自动化范围完成。
+
+### B1b3 内部消费与发送边界
+
+- 新增 `apps/daemon/src/text_delivery.rs`，随正常 binary 编译。TextOwner 接收已有 DiscoverySession、已有 Hub 和 owner 确认的 epoch，要求已有显式文本订阅，通过 Network 一次性 direct 激活。不得由客户端请求创建 owner 或决定 epoch。普通和文本订阅共用容量及事件 ID。私有 Network 回调与同线程 owner 共享状态，进入 Network 前释放状态锁，禁止回调重入、阻塞写或记录正文。
+- 直接接收仅在 Hub 实际入队后接受。每个连接最多一帧在途，非阻塞写按帧头及 payload 的累计偏移继续。Core 按 token 检查是否溢出，慢连接的在途帧同步清除，其他活跃消费者可继续。最后一个消费者断开或溢出、会话关闭、任一授权 peer 撤销均结束当前文本 epoch，丢弃全部文本队列与在途帧。Hub 编码后无法按 peer 过滤，选择保守中断所有文本流。普通队列保持，已写入的字节无法撤回。
+- 仅已独立授权的本机请求可交给 queue。Daemon 检查 epoch 与活跃消费者，Network 在刷新后再次检查实际消费者和精确 peer，再分配持久编号。避免刷新时另一 peer 撤销导致消费者失效仍受理。受理仅返回 MessageId。每轮 poll 消费有界直接模式 batch，发布前校验整批终态和 epoch。发布失败终止会话，无重放或自动补发。关闭后缺失的结果保持未知。
+- 七项 Daemon 测试覆盖真实 Hub 与 Core 接收、事件编解码、部分写、撤销、溢出隔离、无效批次和错误映射。一项 Network 测试用临时持久编号和合成传输验证拒绝不花费编号。未本地执行 Cargo，待双平台产品和 Desktop 的 PR 与 Main CI。
+- 本批不在启动路径实例化 TextOwner，不接正式 IPC dispatch。B2 仍须处理授权连接、首个显式订阅的建立、平台连接关闭与写期限、实际进程和真实 Network 联合验证。默认文本仍关闭。P02 固定 #249、既有实机遗留与 Windows D2c 正例不变。
