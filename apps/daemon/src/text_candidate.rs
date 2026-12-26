@@ -99,17 +99,40 @@ fn prepare_native(
     config: TextCandidateConfig,
     consumer: DiagnosticConsumer,
 ) -> io::Result<NativeCandidate> {
-    recover_candidate(|numbers| {
-        let source = DiscoverySession::bind_persistent_text(
-            config.selection,
-            config.name.as_bytes(),
-            config.host.as_bytes(),
-            numbers,
-            &config.allowlist,
-        )?;
-        let candidate = CandidateSource::new(source, Some(consumer));
-        Ok(DiscoveryOwner::new(Some(candidate)))
-    })
+    recover_candidate(|numbers| bind_candidate(config, consumer, numbers))
+}
+
+fn bind_candidate(
+    config: TextCandidateConfig,
+    consumer: DiagnosticConsumer,
+    numbers: lanlink_core::packet_journal::PersistentPacketNumbers,
+) -> io::Result<DiscoveryOwner<CandidateSource<DiscoverySession>>> {
+    let source = DiscoverySession::bind_persistent_text(
+        config.selection,
+        config.name.as_bytes(),
+        config.host.as_bytes(),
+        numbers,
+        &config.allowlist,
+    )?;
+    let candidate = CandidateSource::new(source, Some(consumer));
+    Ok(DiscoveryOwner::new(Some(candidate)))
+}
+
+// The Linux test process uses an explicitly provisioned, isolated fixture
+// journal, never the current account's canonical production state directory.
+#[cfg(target_os = "linux")]
+pub(super) fn run_private_fixture(
+    instance: crate::platform::Instance,
+    directory: &std::path::Path,
+    args: &[OsString],
+    stop: &std::sync::atomic::AtomicBool,
+) -> io::Result<()> {
+    let config = TextCandidateConfig::parse(args)
+        .ok_or_else(|| io::Error::other("invalid private text candidate"))?;
+    let owner = crate::packet_state::recover_candidate_at(instance, directory, |numbers| {
+        bind_candidate(config, DiagnosticConsumer::default(), numbers)
+    })?;
+    crate::packet_state::run_candidate_until(owner, stop)
 }
 
 trait PendingSource: Source {
