@@ -772,7 +772,14 @@ impl<T: Transport> Session<T> {
         self.refresh_text(now, &[])
             .map_err(|_| TextQueueError::SessionFault)?;
         let text = self.text.as_mut().ok_or(TextQueueError::SessionFault)?;
-        if !text.policy.has_grant(request.peer) {
+        // Refresh can synchronously revoke the consumer even when this
+        // particular peer remains authorized. Recheck before reserving a number.
+        if !text.policy.has_grant(request.peer)
+            || text
+                .consumer
+                .as_ref()
+                .is_some_and(|sink| !sink.is_live(text.epoch))
+        {
             return Err(TextQueueError::Unauthorized);
         }
         text.send
@@ -1533,6 +1540,25 @@ mod tests {
         assert_eq!(session.transport.text_sent.len(), 2);
         assert_eq!(sink.state().calls, 2);
         assert_eq!(sink.state().queued.take().unwrap().packet_number, 78);
+    }
+
+    #[test]
+    fn direct_queue_rechecks_consumer_before_spending_numbers() {
+        let fixture = JournalFixture::new();
+        let (mut session, sink) = direct_session(&fixture);
+        let peer = key(2);
+        sink.state().live_epoch = None;
+        assert_eq!(
+            session.queue_text(Duration::ZERO, queue_request(&peer)),
+            Err(TextQueueError::Unauthorized)
+        );
+        sink.state().live_epoch = Some(1);
+        let id = session
+            .queue_text(Duration::ZERO, queue_request(&peer))
+            .unwrap();
+        assert_eq!(id.sequence, 1);
+        assert_eq!(send_record(&session, id).packet_number(), 3);
+        assert!(session.transport.text_sent.is_empty());
     }
 
     #[test]
