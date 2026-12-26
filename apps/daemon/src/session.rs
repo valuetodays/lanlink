@@ -1,6 +1,11 @@
 //! Shared nonblocking connection state; at most one incomplete frame per direction.
 use crate::control;
 use lanlink_core::ipc::subscription::{SubscribeOutcome, encode_ack};
+use lanlink_core::ipc::text::subscription::encode_subscribe_response;
+use lanlink_core::ipc::text::{
+    TextAvailability, TextCommand, TextOutcome, TextRequest, encode_send_response,
+    encode_status_response,
+};
 use lanlink_core::ipc::users::{UsersOutcome, encode_response as encode_users_response};
 use lanlink_core::ipc::users_snapshot::{encode_complete, encode_page};
 use lanlink_core::ipc::{self, ErrorCode, Outcome, State};
@@ -146,6 +151,23 @@ impl SnapshotStream {
             Ok(output(payload, deadline, After::Close))
         }
     }
+}
+
+// Neither an ordinary connection nor a visible peer grants text access.
+// No Hub registration, network owner or packet reservation on this path.
+fn disabled_text(request: TextRequest) -> io::Result<Vec<u8>> {
+    let id = &request.request_id;
+    Ok(match request.command {
+        TextCommand::Status => {
+            encode_status_response(id, TextOutcome::Success(TextAvailability::Disabled))?
+        }
+        TextCommand::Send(_) => {
+            encode_send_response(id, TextOutcome::Failure(ErrorCode::AccessDenied))?
+        }
+        TextCommand::Subscribe { .. } => {
+            encode_subscribe_response(id, TextOutcome::Failure(ErrorCode::AccessDenied))?
+        }
+    })
 }
 
 fn output(payload: Vec<u8>, deadline: Instant, after: After) -> Phase {
@@ -299,9 +321,16 @@ impl<T: Transport> Session<T> {
                         *used = 0;
                         *header = false;
                     } else {
-                        let request = ipc::decode_request(bytes)?;
                         let deadline = *deadline;
-                        self.handle_request(request, deadline, hub, users, peers)?;
+                        match ipc::decode_daemon_request(bytes)? {
+                            ipc::DaemonRequest::Control(request) => {
+                                self.handle_request(request, deadline, hub, users, peers)?;
+                            }
+                            ipc::DaemonRequest::Text(request) => {
+                                let response = disabled_text(request)?;
+                                self.phase = output(response, deadline, After::Close);
+                            }
+                        }
                     }
                 }
                 Phase::Write {
@@ -405,6 +434,10 @@ mod tests {
     impl<const DRAIN: bool> Fake<DRAIN> {
         fn request(method: &str) -> Self {
             let payload = ipc::encode_request("r", method).unwrap();
+            Self::payload(payload)
+        }
+
+        fn payload(payload: Vec<u8>) -> Self {
             let mut input = (payload.len() as u32).to_be_bytes().to_vec();
             input.extend(payload);
             Self {
@@ -692,5 +725,56 @@ mod tests {
         let mut session = Session::new(Fake::<false>::request("users"));
         finish(&mut session, &mut hub, &mut disabled, None);
         assert_eq!(read_all(&session.stream.output), UsersRead::Disabled);
+    }
+
+    #[test]
+    fn disabled_text_replies_do_not_consume_slots_or_change_deadlines() {
+        use lanlink_core::ipc::text::subscription::decode_subscribe_response;
+        use lanlink_core::ipc::text::{decode_status_response, encode_text_request};
+        use lanlink_core::subscriptions::MAX_SUBSCRIPTIONS;
+        let mut hub = Hub::default();
+        let mut users = UsersOwner::default();
+        for _ in 0..MAX_SUBSCRIPTIONS {
+            hub.subscribe().unwrap();
+        }
+        let mut status = Session::new(Fake::<false>::request("text_status"));
+        finish(&mut status, &mut hub, &mut users, None);
+        assert_eq!(
+            decode_status_response(&status.stream.output[4..], "r").unwrap(),
+            TextOutcome::Success(TextAvailability::Disabled)
+        );
+        let command = TextCommand::Subscribe { session: 7 };
+        let payload = encode_text_request("r", &command).unwrap();
+        let mut session = Session::new(Fake::<true>::payload(payload));
+        session.stream.blocked = true;
+        let Phase::Read { deadline, .. } = session.phase else {
+            panic!("missing read deadline");
+        };
+        assert!(matches!(
+            session.poll(&mut hub, &mut users, None).unwrap(),
+            Progress::Pending
+        ));
+        assert!(matches!(session.phase, Phase::Write { deadline: end, .. } if end == deadline));
+        session.stream.blocked = false;
+        finish(&mut session, &mut hub, &mut users, None);
+        assert_eq!(
+            decode_subscribe_response(&session.stream.output[4..], "r", 7).unwrap(),
+            TextOutcome::Failure(ErrorCode::AccessDenied)
+        );
+        assert!(session.subscription.is_none());
+        assert!(matches!(session.phase, Phase::Drain { .. }));
+        assert_eq!(hub.subscribe(), Err(ErrorCode::ResourceLimit));
+    }
+
+    #[test]
+    fn malformed_text_request_never_writes_or_transitions_to_stop() {
+        let mut hub = Hub::default();
+        let mut users = UsersOwner::default();
+        for method in ["text_send", "text_subscribe"] {
+            let mut session = Session::new(Fake::<false>::request(method));
+            assert!(session.poll(&mut hub, &mut users, None).is_err());
+            assert!(session.stream.output.is_empty());
+            assert!(session.subscription.is_none());
+        }
     }
 }

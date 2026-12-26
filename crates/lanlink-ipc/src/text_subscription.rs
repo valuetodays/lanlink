@@ -23,12 +23,21 @@ impl TextSubscription {
         session: u64,
         stop: &AtomicBool,
     ) -> Result<Self, ReceiveError> {
+        Self::connect_with(request_id, session, stop, native::subscription_connect)
+    }
+
+    pub(crate) fn connect_with(
+        request_id: &str,
+        session: u64,
+        stop: &AtomicBool,
+        connect: impl FnOnce(Instant) -> Result<native::Connection, ErrorCode>,
+    ) -> Result<Self, ReceiveError> {
         Ok(Self {
             stream: Stream::connect(
                 request_id,
                 session,
                 stop,
-                native::subscription_connect,
+                connect,
                 native::subscription_transfer,
             )?,
         })
