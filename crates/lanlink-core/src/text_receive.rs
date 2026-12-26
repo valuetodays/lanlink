@@ -869,7 +869,14 @@ mod tests {
         .unwrap();
         let never = |_| panic!("invalid or rejected ingress cannot publish");
         assert_eq!(
-            direct_receive(&mut inbox, 0, &p, b"1:7:other:host:288:hello\0", true, never),
+            direct_receive(
+                &mut inbox,
+                0,
+                &p,
+                b"1:7:other:host:288:hello\0",
+                true,
+                never
+            ),
             ReceiveOutcome::without_ack(ReceiveDisposition::Unauthorized)
         );
         assert!(matches!(
@@ -882,7 +889,14 @@ mod tests {
                 .is_some()
         );
         assert_eq!(
-            direct_receive(&mut inbox, 1, &p, b"1:7:user:host:288:changed\0", true, never),
+            direct_receive(
+                &mut inbox,
+                1,
+                &p,
+                b"1:7:user:host:288:changed\0",
+                true,
+                never
+            ),
             ReceiveOutcome::without_ack(ReceiveDisposition::Conflict)
         );
         assert_eq!(
@@ -904,7 +918,9 @@ mod tests {
         let unauthorized = ReceiveOutcome::without_ack(ReceiveDisposition::Unauthorized);
         assert_eq!(inbox_receive(&mut direct, 0, &p, MESSAGE), unauthorized);
         assert_eq!(
-            direct_receive(&mut buffered, 0, &p, MESSAGE, true, |_| panic!("wrong mode")),
+            direct_receive(&mut buffered, 0, &p, MESSAGE, true, |_| panic!(
+                "wrong mode"
+            )),
             unauthorized
         );
         assert!(
