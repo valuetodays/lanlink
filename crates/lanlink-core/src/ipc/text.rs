@@ -216,11 +216,10 @@ pub fn encode_text_request(
 }
 
 pub fn decode_text_request(payload: &[u8]) -> Result<TextRequest, ProtocolError> {
-    let request: RequestIn = object(payload)?;
-    version(request.v)?;
-    if request.kind != "request" || !identifier(&request.request_id) {
-        return Err(ProtocolError::InvalidFrame);
-    }
+    decode_envelope(super::request_envelope(payload)?)
+}
+
+pub(super) fn decode_envelope(request: RequestIn) -> Result<TextRequest, ProtocolError> {
     let command = match request.method.as_str() {
         "text_status" => {
             let _: EmptyParams = object(request.params.get().as_bytes())?;
