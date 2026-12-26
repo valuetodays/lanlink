@@ -103,7 +103,9 @@ fn prepare_native(config: TextCandidateConfig) -> io::Result<NativeCandidate> {
             numbers,
             &config.allowlist,
         )?;
-        Ok(DiscoveryOwner::new(Some(CandidateSource::new(source, false))))
+        Ok(DiscoveryOwner::new(Some(CandidateSource::new(
+            source, false,
+        ))))
     })
 }
 
