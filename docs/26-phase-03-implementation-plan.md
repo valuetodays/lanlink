@@ -1136,3 +1136,15 @@ Ubuntu Desktop 隔离专项单独 1/1，控制器 2.519 秒。日志核对按钮
 3. C2c 用实际 CLI、隔离 Daemon 进程和原生 UDP 验证上述接口、JSON/JSONL、退出码、异常及释放。CLI 不绑定 UDP，不管理持久编号，不记录正文。Windows 无私网条件时仅记录实测范围。
 
 每批以双平台产品及 Desktop PR、独立 Main CI 为门禁，归档真实日志。仅 C2 通过后再评审 §42.2 的 D。普通产品文本继续关闭，不启用旧身份迁移。
+
+## 65. P03.04C2a 实际门禁与 C2b 指定设备发送（2026-12-27）
+
+[PR #162](https://github.com/valuetodays/lanlink/pull/162) 精确头 `54c8a4ec9d4e41460e9bdfa5a0b6625d7c0b7238` 的 [产品 #464](https://github.com/valuetodays/lanlink/actions/runs/51977376067)、[Desktop #176](https://github.com/valuetodays/lanlink/actions/runs/51977376099) 均通过。合并提交 `5599d2e9f397d707588954a17dcf1e328ab981d4` 的独立 Main [产品 #465](https://github.com/valuetodays/lanlink/actions/runs/51977945633)、[Desktop #177](https://github.com/valuetodays/lanlink/actions/runs/51977945639) 均通过。两轮各四项作业成功。Main 日志中 Windows Server 2022 / Ubuntu 22.04 的 CLI 单测各 18/18，Core 186/186、187/187，IPC client 36/36、32/32。Daemon 常规 68、77 通过，分别 3、4 项 ignored。Network 常规 76、70 通过，各 2 项 ignored。Desktop 常规各 70/70，Ubuntu 另有 1 项 ignored 隔离专项独立通过。
+
+新增四项 CLI 单测覆盖独立命令与参数、仅 Pending 取候选、无损 session、收件过滤及多行转义。PR 和 Main 均保留原 CLI、普通订阅和 Desktop 隔离回归。C2a 尚无实际 CLI 激活正例，交 C2c 单独取证。
+
+### C2b 范围
+
+- 显式 --subscribe 与 --stdin，先校验有界 UTF-8，再查 Active 与当前在线设备完整键。只监听已有会话，不取候选。Daemon 在实际排队时重新授权。只提交一次，请求 ACK；发送前建立专用订阅，因此先到的终态由已有有界流承接。其他消息不输出，不改变绝对等待期限。
+- 受理响应携带的 MessageId 是唯一关联依据。受理后按 Core SEND_DEADLINE 等待匹配终态。失去响应保守报告未知，丢失事件、超时、断流或取消不推断送达，不重发。机器输出与退出码见 README。测试含 stdin、精确目标、终态和异常表。
+- 计划以双平台产品、Desktop 的 PR 和 Main 门禁核查。C2c 仍须验证实际进程。普通启动关闭，Windows D2c 正例、实机及固定 #249 不变。

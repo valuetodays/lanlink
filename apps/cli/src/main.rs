@@ -9,6 +9,7 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 mod lifecycle;
+mod sendtext;
 mod start;
 mod subscription;
 mod text;
@@ -29,6 +30,9 @@ Commands:
   receive, /receive [--timeout SECONDS] [--json]  Receive one new event
   /receive /timeout:SECONDS     Windows-style timeout
 
+  sendtext, /sendtext --to KEY --subscribe --stdin [--json]
+      Active session only. KEY = SCOPE/IP:PORT/NAME_HEX/HOST_HEX from users --json.
+      Read UTF-8 to EOF. ACK matching does not prove identity, delivery or reading.
   textstatus, /textstatus [--json]  Check text availability without subscribing
   listentext, /listentext [--jsonl]  Subscribe to all authorized plaintext messages
   receivetext, /receivetext [--timeout SECONDS] [--json]  Subscribe for one message
@@ -46,10 +50,14 @@ enum Command {
     Subscription(subscription::Options),
     Users(bool),
     TextStatus(bool),
+    SendText(sendtext::Options),
     TextStream(subscription::Options),
 }
 
 fn parse(args: &[OsString]) -> Option<Command> {
+    if let Some(options) = sendtext::parse(args) {
+        return Some(Command::SendText(options));
+    }
     if let Some(options) = subscription::parse(args) {
         return Some(Command::Subscription(options));
     }
@@ -110,6 +118,7 @@ fn run(args: &[OsString], out: &mut impl Write, err: &mut impl Write) -> io::Res
         Some(Command::Lifecycle(action, json)) => lifecycle::run(action, json, out, err),
         Some(Command::Subscription(options)) => subscription::run(options, out, err),
         Some(Command::Users(json)) => users::run(json, out, err),
+        Some(Command::SendText(options)) => sendtext::run(options, out, err),
         Some(Command::TextStatus(json)) => text::status(json, out, err),
         Some(Command::TextStream(options)) => text::stream(options, out, err),
         None => {
