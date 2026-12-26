@@ -1,0 +1,119 @@
+//! Driven only by the private Linux candidate controller.
+use super::*;
+use lanlink_ipc::{Method, request, text};
+use std::fs;
+use std::io::{self, Write};
+
+fn private_scope() -> u32 {
+    let role = std::env::var("LANLINK_E3C_SCENARIO").unwrap_or_default();
+    assert!(role == "desktop-client", "private Desktop fixture required");
+    for (kind, expected, host) in [
+        ("net", "LANLINK_E3C_NETNS", "LANLINK_E3C_HOST_NETNS"),
+        ("mnt", "LANLINK_E3C_MNTNS", "LANLINK_E3C_HOST_MNTNS"),
+    ] {
+        let expected = std::env::var(expected).unwrap();
+        assert_ne!(expected, std::env::var(host).unwrap());
+        let current = fs::read_link(format!("/proc/self/ns/{kind}")).unwrap();
+        assert_eq!(current.to_str(), Some(expected.as_str()));
+    }
+    assert_eq!(lanlink_ipc::linux::effective_uid(), 0);
+    let mounts = fs::read_to_string("/proc/self/mountinfo").unwrap();
+    assert!(!mounts.contains(" shared:"));
+    assert!(mounts.lines().any(|line| {
+        line.split_whitespace().nth(4) == Some("/tmp") && line.contains(" - tmpfs ")
+    }));
+    let routes = fs::read_to_string("/proc/net/route").unwrap();
+    for row in routes.lines().skip(1) {
+        assert_ne!(row.split_whitespace().nth(1), Some("00000000"));
+    }
+    let index = std::env::var("LANLINK_C1B2_SCOPE").unwrap();
+    index.parse().unwrap()
+}
+
+fn controls(ctx: &egui::Context, inbox: &mut Inbox, events: Vec<egui::Event>) -> egui::FullOutput {
+    let input = egui::RawInput {
+        events,
+        ..Default::default()
+    };
+    ctx.run(input, |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| inbox.controls(ui, Some(Pending)));
+    })
+}
+
+fn click_receive(ctx: &egui::Context, inbox: &mut Inbox) {
+    let output = controls(ctx, inbox, vec![]);
+    assert!(inbox.worker.is_none());
+    assert_eq!(text::status("passive"), Ok(Pending));
+    let pos = output
+        .shapes
+        .iter()
+        .find_map(|shape| match &shape.shape {
+            egui::Shape::Text(label) if label.galley.text() == "Start receiving" => {
+                Some(label.pos + label.galley.size() * 0.5)
+            }
+            _ => None,
+        })
+        .expect("missing receive button");
+    for pressed in [true, false] {
+        let button = egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let _ = controls(ctx, inbox, vec![egui::Event::PointerMoved(pos), button]);
+    }
+    assert!(inbox.worker.is_some());
+}
+
+fn visible(ctx: &egui::Context, inbox: &Inbox, peer: &PeerKey) -> bool {
+    let output = ctx.run(egui::RawInput::default(), |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| inbox.draw(ui, peer));
+    });
+    output.shapes.iter().any(
+        |s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == "peer-fixture"),
+    )
+}
+
+#[test]
+#[ignore = "requires private network, private tmpfs and the candidate controller"]
+fn receive_and_revoke() {
+    let mut peer = PeerKey {
+        interface_scope: private_scope(),
+        endpoint: "192.0.2.2:2425".parse().unwrap(),
+        sender_name: b"allowed".to_vec(),
+        sender_host: b"host".to_vec(),
+    };
+    let ctx = egui::Context::default();
+    let mut inbox = Inbox::default();
+    assert_eq!(text::status("initial"), Ok(Pending));
+    click_receive(&ctx, &mut inbox);
+    until(&mut inbox, |i| {
+        i.session == Some(1) && text::status("active") == Ok(Active(1))
+    });
+    println!("C1B2_ACTIVE");
+    io::stdout().flush().unwrap();
+
+    until(&mut inbox, |i| i.count(&peer) == 1);
+    assert_eq!(inbox.recent.len(), 1);
+    let item = &inbox.recent[0].message;
+    assert_eq!(item.session, 1);
+    assert_eq!(item.packet_number, 201);
+    assert_eq!(item.encoding, TextEncoding::Ascii);
+    assert!(item.request_ack && item.body == "peer-fixture");
+    assert!(visible(&ctx, &inbox, &peer));
+    peer.sender_host.push(b'x');
+    assert!(!visible(&ctx, &inbox, &peer));
+    peer.sender_host.pop();
+    println!("C1B2_RENDERED");
+    io::stdout().flush().unwrap();
+
+    until(&mut inbox, |i| i.worker.is_none());
+    assert_eq!(inbox.error, Some(ReceiveError::Disconnected));
+    assert!(inbox.session.is_none() && inbox.recent.is_empty());
+    assert!(!visible(&ctx, &inbox, &peer));
+    until(&mut inbox, |_| text::status("closed") == Ok(Closed));
+    let stop = Method::Stop;
+    assert_eq!(request(stop, "finish"), Ok(stop.expected_state()));
+    println!("[PASS] C1b2 explicit click, peer rendering and stream cleanup");
+}
