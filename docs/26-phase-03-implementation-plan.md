@@ -1117,3 +1117,22 @@ Ubuntu Desktop 的独立隔离专项 1/1 通过，Main 控制器耗时 2.369 秒
 - 输入法预编辑单独显示，未确认内容不进入正文和编辑撤销记录。只把确认的文字作为编辑交给原有校验，取消时保留原选区内容。组合期间及收到输入法事件的整帧禁用发送，确认与 Enter 同帧时不依赖两者顺序。失焦或换人清除预编辑。
 - 增加五项 egui 输入测试，扩展 Ubuntu 隔离专项，在按钮发送 4 之后，模拟中文选词确认、换行和独立 Enter，核对第二条报文 5 的完整多行 UTF-8、ACK 及撤销。继续通过双平台产品、Desktop PR/Main CI 和 `python tools/desktop/verify_status.py` 验证，未在本地运行 Cargo。
 - 测试使用合成 egui 事件。Windows 与 Ubuntu 系统输入法、中文字体、实际候选窗口和跨机收发仍需实机验收。普通产品文本入口保持关闭，C2 CLI、D 正式前台另行分批，P02 固定 #249 及实机遗留不变。
+
+## 64. P03.04C1d 实际门禁与 C2 CLI 分批计划（2026-12-27）
+
+[PR #161](https://github.com/valuetodays/lanlink/pull/161) 精确头 `58342d30683370787c386bc247903ae21f34c5f6` 的 [产品 #462](https://github.com/valuetodays/lanlink/actions/runs/51975182782)、[Desktop #174](https://github.com/valuetodays/lanlink/actions/runs/51975182768) 均通过。合并提交 `5ca289c5a3b85efb9a6860f73aafe916a7bec929` 独立 [Main 产品 #463](https://github.com/valuetodays/lanlink/actions/runs/51975734395)、[Desktop #175](https://github.com/valuetodays/lanlink/actions/runs/51975734337) 均通过。两轮各四项作业成功。以下取自 Main 作业日志。
+
+| 平台 | Core | IPC client | Daemon 常规 unit | Network 常规 | Desktop 常规 | C1d 新增（含于常规） |
+| --- | --- | --- | --- | --- | --- | --- |
+| Windows Server 2022 | 186/186 | 36/36 | 68 passed / 3 ignored | 76 passed / 2 ignored | 70/70 | 5/5 |
+| Ubuntu 22.04 | 187/187 | 32/32 | 77 passed / 4 ignored | 70 passed / 2 ignored | 70 passed / 1 ignored | 5/5 |
+
+Ubuntu Desktop 隔离专项单独 1/1，控制器 2.519 秒。日志核对按钮发送 4、中文合成确认、Shift+Enter 换行、独立 Enter 发送多行 UTF-8 报文 5、ACK 匹配、对端退出撤销、排除链路静默、端口释放和持久编号恢复至 4097。合成事件不能代替两平台实际输入法、字体、候选窗口或跨机收发。Windows D2c 私网正例仍 BLOCKED。P02.07B3、普通账户、真实断链及飞秋继续保留固定候选 #249（51605936870，`e1ccdec2707f083abcad0da9c7c93197f1a58e8f`）。实机前重新确认拓扑。
+
+### C2 分批范围与门禁
+
+1. C2a 只读 textstatus、显式 listentext / receivetext。复用原生 typed client、订阅中断与错误码，状态查询不取候选。仅显式接收可请求已有 Pending 候选号。普通 listen / receive 不变。只接收本次订阅的新入站消息，终态不能消耗单次接收或延长等待。
+2. C2b sendtext。目标使用 users 快照的完整 PeerKey，要求已有 Active 会话并显式订阅观察终态，单次提交。区分未受理、已受理、ACK 匹配、明确未提交、结果未知。按 session 和 sequence 关联，超时、断线、撤销及遗漏不重发。ACK 不证明身份、已读或送达。
+3. C2c 用实际 CLI、隔离 Daemon 进程和原生 UDP 验证上述接口、JSON/JSONL、退出码、异常及释放。CLI 不绑定 UDP，不管理持久编号，不记录正文。Windows 无私网条件时仅记录实测范围。
+
+每批以双平台产品及 Desktop PR、独立 Main CI 为门禁，归档真实日志。仅 C2 通过后再评审 §42.2 的 D。普通产品文本继续关闭，不启用旧身份迁移。
