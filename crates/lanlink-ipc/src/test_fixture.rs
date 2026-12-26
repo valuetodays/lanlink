@@ -55,11 +55,7 @@ pub fn text_status(namespace: &str, id: &str) -> Result<TextAvailability, ErrorC
     )
 }
 
-pub fn text_send(
-    namespace: &str,
-    id: &str,
-    send: TextSendRequest,
-) -> Result<MessageId, ErrorCode> {
+pub fn text_send(namespace: &str, id: &str, send: TextSendRequest) -> Result<MessageId, ErrorCode> {
     validate(namespace)?;
     let epoch = send.session;
     text::request_with(
