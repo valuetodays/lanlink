@@ -538,7 +538,12 @@ mod tests {
         assert!(!crate::STOP.load(Ordering::Relaxed));
         crate::platform::prepare(false).unwrap();
         let result = if ipc {
-            private_ipc::serve(instance, &fixture.directory, &args, scenario == "ipc-revoke")
+            private_ipc::serve(
+                instance,
+                &fixture.directory,
+                &args,
+                scenario == "ipc-revoke",
+            )
         } else {
             crate::text_candidate::run_private_fixture(
                 instance,
