@@ -1,5 +1,6 @@
 //! Read-only, complete device observations via the native typed IPC client.
 use crate::device_list::{DeviceList, Filter, Sort};
+use crate::draft::Draft;
 use crate::status::Status;
 use crate::toast::{Toast, ToastKind};
 use eframe::egui;
@@ -290,6 +291,7 @@ pub struct DevicesPanel {
     menu: DeviceMenu,
     clicks: RowClicks,
     conversation: Option<PeerKey>,
+    draft: Draft,
     toast: Toast,
 }
 
@@ -307,6 +309,7 @@ impl Default for DevicesPanel {
             menu: DeviceMenu::default(),
             clicks: RowClicks::default(),
             conversation: None,
+            draft: Draft::default(),
             toast: Toast::default(),
         }
     }
@@ -353,7 +356,7 @@ impl DevicesPanel {
             Err(_) => {
                 self.reading.view = DeviceView::Failed(ErrorCode::Internal);
                 self.selected = None;
-                self.conversation = None;
+                self.close_conversation();
                 false
             }
         }
@@ -365,7 +368,7 @@ impl DevicesPanel {
         self.reading.view = DeviceView::Idle;
         self.list.clear_rows();
         self.selected = None;
-        self.conversation = None;
+        self.close_conversation();
         self.discard_pending = self.pending.is_some();
     }
 
@@ -385,7 +388,7 @@ impl DevicesPanel {
                         self.selected = None;
                     }
                     if self.conversation_row().is_none() {
-                        self.conversation = None;
+                        self.close_conversation();
                     }
                 }
                 self.pending = None;
@@ -399,7 +402,7 @@ impl DevicesPanel {
                     self.reading.view = DeviceView::Failed(ErrorCode::Internal);
                     self.list.clear_rows();
                     self.selected = None;
-                    self.conversation = None;
+                    self.close_conversation();
                 }
                 self.pending = None;
                 self.discard_pending = false;
@@ -466,7 +469,13 @@ impl DevicesPanel {
         }
     }
 
+    fn close_conversation(&mut self) {
+        self.conversation = None;
+        self.draft.discard();
+    }
+
     fn draw_conversation(&mut self, ctx: &egui::Context) {
+        self.draft.bind(ctx, self.conversation.as_ref());
         if self.conversation.is_none() {
             return;
         }
@@ -480,17 +489,19 @@ impl DevicesPanel {
                 if let Some(row) = self.conversation_row() {
                     ui.label("Unauthenticated observation; not a verified identity.");
                     ui.label(format!("Name: {}", row.display_name()));
+                    ui.label(format!("Host: {}", row.display_host()));
                     ui.label(format!("Endpoint: {}", row.key.endpoint));
                     ui.label(format!("Interface scope: {}", row.key.interface_scope));
                     ui.label(format!("State: {}", state_label(row.peer.state)));
+                    ui.separator();
+                    self.draft.draw(ui);
                 } else {
                     ui.label("Refreshing device observation...");
                 }
-                ui.separator();
-                ui.label("Messaging is not available in this build.");
             });
         if !open {
-            self.conversation = None;
+            self.close_conversation();
+            self.draft.bind(ctx, None);
         }
     }
 
