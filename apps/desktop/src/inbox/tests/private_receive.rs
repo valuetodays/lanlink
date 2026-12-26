@@ -122,11 +122,19 @@ fn send_and_match(ctx: &egui::Context, inbox: &mut Inbox, peer: &PeerKey) {
     confirm.push(egui::Event::Ime(egui::ImeEvent::Commit("中文".into())));
     confirm.push(egui::Event::Ime(egui::ImeEvent::Disabled));
     let _ = frame(inbox, confirm);
+    assert!(ack_visible(&frame(inbox, vec![])));
     let _ = frame(inbox, tap(egui::Modifiers::NONE).to_vec());
+    assert!(!ack_visible(&frame(inbox, vec![])));
     wait_for_ack(inbox, &mut frame);
     assert!(draft.text_for(peer) == Some(""));
     println!("[PASS] C1d IME confirmation, multiline Enter send and matched ACK");
     io::stdout().flush().unwrap();
+}
+
+fn ack_visible(output: &egui::FullOutput) -> bool {
+    output.shapes.iter().any(|s| {
+        matches!(&s.shape, egui::Shape::Text(t) if t.galley.text().starts_with("Last send: ACK matched."))
+    })
 }
 
 fn wait_for_ack(
@@ -137,9 +145,7 @@ fn wait_for_ack(
     loop {
         inbox.poll();
         let output = frame(inbox, vec![]);
-        if output.shapes.iter().any(|s| {
-            matches!(&s.shape, egui::Shape::Text(t) if t.galley.text().starts_with("Last send: ACK matched."))
-        }) {
+        if ack_visible(&output) {
             break;
         }
         assert!(Instant::now() < end, "missing matched ACK in conversation");
