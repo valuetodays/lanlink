@@ -632,3 +632,26 @@ Core/Desktop 零失败、零忽略；Ubuntu D2a/D2b exact PASS，Windows D2c 两
 代码检查定位同步缺口：ANSENTRY 在 network poll 内发送，CandidateSource 必须等该 poll 返回并完成显式 readiness、activate、有效 grant 检查和消费之后才可进入稳定 active。实验 peer 以 ANSENTRY 当作 active 屏障，存在同一次 poll 内新文本仍按 pending 处理的竞态可能；此为基于代码及日志的解释，须由后续门禁验证。
 
 修正仅限 test-build 路径和隔离 controller：候选显式配置一次性 active 回调，在成功激活、有效 grant 与消费后输出并 flush 固定 `E3C2A_ACTIVE`；普通 native 准备函数无回调，普通产品 binary 不引入此入口。现有单测扩展验证 pending 无通知、active 仅一次。peer 将 discovery 与 text 两步分离，在有界等待收到实际进程 marker 后仅发送一次原编号文本，保留原 ACK 截止时间、准确 wire 编号、拒绝/隔离/退出/恢复断言，不重试、不 sleep 掩盖、不放宽授权或忽略失败。无新正式产品功能，未本地执行 cargo 或隔离网络；等待修正 PR 双平台及独立 Main 全部门禁通过才推进 E3c2b。
+
+## 40. E3c2a 修复实证及 E3c2b1 全部授权撤销的实际进程验证（2026-12-26）
+
+[PR #137](https://github.com/valuetodays/lanlink/pull/137) head `543003a54d576abee9a661c097fa50bd6baa8fab` 的 [PR 产品 #396](https://github.com/valuetodays/lanlink/actions/runs/51913045420) / [Desktop #110](https://github.com/valuetodays/lanlink/actions/runs/51913045379) 四 jobs success。实际 main `57b8d3f6d04df2c781a7f50cc716cee59a017232` 独立 [Main 产品 #397](https://github.com/valuetodays/lanlink/actions/runs/51913880334) / [Desktop #111](https://github.com/valuetodays/lanlink/actions/runs/51913880340) 四 jobs success。两轮实际日志均含 E3C2A_ACTIVE、真实正常停止和 owner 恢复 PASS、pending refusal / active ACK / EXIT / excluded link quiet PASS；无 opt-in 拒绝门禁 PASS。独立 Main 实际数量：
+
+| 平台 | Core | Daemon 常规 unit | Network 常规 | E3c1 实际进程 integration | Desktop |
+| --- | --- | --- | --- | --- | --- |
+| Windows Server 2022 | 146/146 | 45 passed / 0 failed / 3 ignored | 61 passed / 0 failed / 2 ignored | 4/4 | 46/46 |
+| Ubuntu 22.04 | 147/147 | 54 passed / 0 failed / 4 ignored | 55 passed / 0 failed / 2 ignored | 4/4 | 46/46 |
+
+Core/Desktop 零失败、零忽略；Ubuntu D2a/D2b exact PASS，Windows D2c 两 refusal PASS，私有拓扑正例 BLOCKED。E3c2a 自动化研发门禁完成，§39 失败史保留；不将 test-build 隔离验证当作普通账户或真实物理 LAN 验收。P02 固定 #249 与实机遗留不变。
+
+### E3c2b 分批
+
+- E3c2b1（本批）：真实激活 peer 的 EXIT 导致全部授权撤销，candidate terminal，不自动重新授权、不回退 discovery-only，验证实际进程自行返回、无正常退出报文、原生端口/Instance/journal 释放和恢复。
+- E3c2b2：实际候选进程强制终止后，跨进程重新占用真实资源与继续持久编号的验证。不得将 E3b2 内部 owner 单测或 E3c2b1 同进程恢复等同于该跨进程实证。
+- 后续 E3 收尾依实际门禁及遗留验收边界决定。P03.04 IPC/GUI/CLI 与普通 binary 正式文本入口均不提前。
+
+### E3c2b1 实施（本批）
+
+- 在既有严格 private user/net/mount namespace、tmpfs 与 native topology 门禁之后，同一 exact ignored test-build 入口要求明确 `LANLINK_E3C_SCENARIO=normal|revoke`。controller 分别启动两个实际进程，各自显式初始化新 fixture journal（非 canonical account），不共用编号、peer 状态或 Instance。无 opt-in 拒绝依旧先于任何 provision/bind。
+- 两种场景都保留 pending 无 ACK、ANSENTRY、显式 activation marker、单次文本 ACK、排除网卡静默断言。normal 保留 SIGTERM + EXIT；revoke 不发送外部 STOP 或 signal，允许 peer 发送匹配身份与 endpoint 的实际 EXIT，要求 `run_private_fixture` 返回 terminal “text candidate revoked” 且 STOP flag 仍 false。进程内正常释放后重新 bind UDP 2425、获得同一 Instance、从下一 reservation 分配编号，才输出独立 E3c2b1 marker。终态错误是既有 owner 的通用撤销错误；本批通过 wire 刺激、active 前置条件及终态合证，不单独依据其错误字符串区分所有内部失败原因。
+- controller 必须观测实际子进程自行结束、exact 1 pass、专属恢复 marker，允许链路无多余报文；再发送 ENTRY 与文本，仍需 quiet，排除链路同样 quiet。无重试、不扩大 ACK 时间、不改变授权/生产入口。正常和撤销两个 exact run 均必须通过现有 CI 专项，常规统计不变。本批未本地执行 cargo 或网络，实际以 PR/Main 日志为准。

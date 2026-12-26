@@ -476,6 +476,9 @@ mod tests {
         assert_eq!((chosen.prefix, excluded.prefix), (24, 24));
         assert_ne!(chosen.index, excluded.index);
 
+        let scenario = std::env::var("LANLINK_E3C_SCENARIO").unwrap();
+        assert!(matches!(scenario.as_str(), "normal" | "revoke"));
+
         let fixture = Fixture::new();
         let mut instance = fixture.acquire();
         // This is explicit first-use setup of a new isolated test fixture.
@@ -502,14 +505,19 @@ mod tests {
         .collect();
         assert!(!crate::STOP.load(Ordering::Relaxed));
         crate::platform::prepare(false).unwrap();
-        crate::text_candidate::run_private_fixture(
+        let result = crate::text_candidate::run_private_fixture(
             instance,
             &fixture.directory,
             &args,
             &crate::STOP,
-        )
-        .unwrap();
-        assert!(crate::STOP.load(Ordering::Relaxed));
+        );
+        if scenario == "revoke" {
+            assert_eq!(result.unwrap_err().to_string(), "text candidate revoked");
+            assert!(!crate::STOP.load(Ordering::Relaxed));
+        } else {
+            result.unwrap();
+            assert!(crate::STOP.load(Ordering::Relaxed));
+        }
         // Real port and both owners must be released even though this process
         // remains alive. Reopening the journal must burn the old reservation.
         let port = UdpSocket::bind("0.0.0.0:2425").unwrap();
@@ -517,7 +525,11 @@ mod tests {
         let mut instance = fixture.acquire();
         let mut recovered = PacketOwner::recover(&mut instance, &fixture.directory).unwrap();
         assert_eq!(recovered.allocate().unwrap(), RESERVATION_SIZE + 1);
-        println!("[PASS] E3c2a candidate stopped and owners recovered");
+        if scenario == "revoke" {
+            println!("[PASS] E3c2b1 candidate revoked and owners recovered");
+        } else {
+            println!("[PASS] E3c2a candidate stopped and owners recovered");
+        }
     }
 
     #[test]
