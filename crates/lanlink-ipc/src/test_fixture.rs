@@ -1,7 +1,12 @@
 //! Opt-in test-only namespace client; never targets the canonical product endpoint.
 use crate::subscription::{ReceiveError, Subscription};
-use crate::{native, users};
+use crate::text_subscription::TextSubscription;
+use crate::{native, text, users};
+use lanlink_core::ipc::text::{
+    TextAvailability, TextCommand, TextSendRequest, decode_send_response, decode_status_response,
+};
 use lanlink_core::ipc::{self, ErrorCode};
+use lanlink_core::text_send::MessageId;
 use std::io;
 use std::sync::atomic::AtomicBool;
 use std::time::Instant;
@@ -35,6 +40,44 @@ pub fn subscribe(
 ) -> Result<Subscription, ReceiveError> {
     validate(namespace)?;
     Subscription::connect_with(request_id, stop, |deadline| {
+        native::fixture_connect(namespace, deadline)
+    })
+}
+
+/// Exercise the product exchange and frame budgets on an isolated endpoint.
+pub fn text_status(namespace: &str, id: &str) -> Result<TextAvailability, ErrorCode> {
+    validate(namespace)?;
+    text::request_with(
+        |deadline| native::fixture_connect(namespace, deadline),
+        id,
+        TextCommand::Status,
+        |bytes| decode_status_response(bytes, id),
+    )
+}
+
+pub fn text_send(
+    namespace: &str,
+    id: &str,
+    send: TextSendRequest,
+) -> Result<MessageId, ErrorCode> {
+    validate(namespace)?;
+    let epoch = send.session;
+    text::request_with(
+        |deadline| native::fixture_connect(namespace, deadline),
+        id,
+        TextCommand::Send(send),
+        |bytes| decode_send_response(bytes, id, epoch),
+    )
+}
+
+pub fn text_subscribe(
+    namespace: &str,
+    id: &str,
+    epoch: u64,
+    stop: &AtomicBool,
+) -> Result<TextSubscription, ReceiveError> {
+    validate(namespace)?;
+    TextSubscription::connect_with(id, epoch, stop, |deadline| {
         native::fixture_connect(namespace, deadline)
     })
 }
