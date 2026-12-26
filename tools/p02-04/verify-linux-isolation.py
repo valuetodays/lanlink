@@ -668,7 +668,7 @@ def verify_bound_ipc(binary, env, processes, allowed, denied, scenario):
     server = launch(scenario)
     require(command_line(allowed, "candidate-discover", timeout=8)
             == "CANDIDATE-DISCOVERED", "B2c2 private discovery failed")
-    client = launch(scenario + "-client")
+    client = launch("ipc-client" if scenario == "ipc-kill" else scenario + "-client")
     prefix = candidate_active_prefix(client, marker=b"B2C2_ACTIVE\n")
     require(command_line(denied, "entry") == "SENT", "excluded entry failed")
     require(command_line(denied, "candidate-stimulus") == "SENT", "excluded text failed")
@@ -678,16 +678,36 @@ def verify_bound_ipc(binary, env, processes, allowed, denied, scenario):
                 "B2c2 inbound ACK mismatch")
         require(command_line(allowed, "ipc-outbound", timeout=7) == "IPC-WIRE-PASS",
                 "B2c2 outbound exchange failed")
-    else:
+    elif scenario == "ipc-revoke":
         require(command_line(allowed, "candidate-revoke") == "SENT", "peer EXIT failed")
-    check(client, "[PASS] B2c2 typed IPC client verified", prefix)
+    else:
+        require(scenario == "ipc-kill" and client.poll() is None,
+                "B2c3 missing active client")
+        # Kill only our typed IPC client. Keep the same server running through
+        # both independent checks and the intervening peer stimuli.
+        client.kill()
+        stdout, _ = client.communicate(timeout=5)
+        require(client.returncode == -signal.SIGKILL and "test result:" not in prefix + stdout,
+                "B2c3 client did not terminate via SIGKILL")
+        marker = "[PASS] B2c3 closed, UDP released and old epoch denied, finish="
+        check(launch("ipc-check"), marker + "false")
+        require(command_line(allowed, "entry") == "SENT", "B2c3 reentry failed")
+        require(command_line(allowed, "candidate-stimulus") == "SENT", "B2c3 text failed")
+        require(command_line(allowed, "quiet") == "QUIET", "B2c3 responded after client loss")
+        require(command_line(denied, "quiet") == "QUIET", "B2c3 excluded link leaked")
+        require(server.poll() is None, "B2c3 server exited before IPC stop")
+        check(launch("ipc-finish"), marker + "true")
+    if scenario != "ipc-kill":
+        check(client, "[PASS] B2c2 typed IPC client verified", prefix)
     check(server, f"[PASS] B2c2 {scenario} stopped, port released and journal resumed at 4097")
     require(command_line(allowed, "quiet") == "QUIET", "B2c2 unexpected traffic after stop")
     require(command_line(denied, "quiet") == "QUIET", "B2c2 excluded EXIT leaked")
     if scenario == "ipc":
         print("[PASS] B2c2 native IPC, wire 1-5, matched ACK and excluded link quiet", flush=True)
-    else:
+    elif scenario == "ipc-revoke":
         print("[PASS] B2c2 peer EXIT, stream closed, replay denied and IPC stop", flush=True)
+    else:
+        print("[PASS] B2c3 last client SIGKILL, no reactivation and local stop", flush=True)
 
 
 def verify_candidate(binary, host_ns, host_mount):
@@ -811,7 +831,7 @@ def verify_candidate(binary, host_ns, host_mount):
                 require(command_line(allowed, "quiet") == "QUIET", "recovered EXIT repeated")
                 print("[PASS] E3c2b2 fresh authorization, native wire 4097-4100 and journal reuse",
                       flush=True)
-        for scenario in ("ipc", "ipc-revoke"):
+        for scenario in ("ipc", "ipc-revoke", "ipc-kill"):
             verify_bound_ipc(binary, env, processes, allowed, denied, scenario)
     finally:
         for process in reversed(processes):
