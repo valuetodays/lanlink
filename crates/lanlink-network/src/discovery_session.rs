@@ -1396,6 +1396,225 @@ mod tests {
         session
     }
 
+    #[derive(Default)]
+    struct ConsumerState {
+        live_epoch: Option<u64>,
+        full: bool,
+        calls: usize,
+        queued: Option<ReceivedText>,
+        writing: Option<ReceivedText>,
+        revoked: Vec<(u64, PeerKey)>,
+        closes: usize,
+    }
+
+    #[derive(Clone, Default)]
+    struct TestConsumer(std::sync::Arc<std::sync::Mutex<ConsumerState>>);
+
+    impl TestConsumer {
+        fn state(&self) -> std::sync::MutexGuard<'_, ConsumerState> {
+            self.0.lock().unwrap()
+        }
+    }
+
+    impl TextConsumer for TestConsumer {
+        fn is_live(&self, epoch: u64) -> bool {
+            self.state().live_epoch == Some(epoch)
+        }
+
+        fn accept(&mut self, epoch: u64, item: ReceivedText) -> bool {
+            let mut state = self.state();
+            assert_eq!(state.live_epoch, Some(epoch));
+            state.calls += 1;
+            if state.full || state.queued.is_some() {
+                return false;
+            }
+            state.queued = Some(item);
+            true
+        }
+
+        fn revoke_peer(&mut self, epoch: u64, peer: &PeerKey) {
+            let mut state = self.state();
+            state.revoked.push((epoch, peer.clone()));
+            state.queued = None;
+            state.writing = None;
+        }
+
+        fn close(&mut self) {
+            let mut state = self.state();
+            state.live_epoch = None;
+            state.closes += 1;
+            state.queued = None;
+            state.writing = None;
+        }
+    }
+
+    fn direct_session(fixture: &JournalFixture) -> (Session<Fake>, TestConsumer) {
+        let mut session = pending_session(fixture);
+        let sink = TestConsumer::default();
+        sink.state().live_epoch = Some(1);
+        enqueue(&mut session, packet());
+        session.poll(Duration::ZERO).unwrap();
+        session
+            .activate_text_with(Some(Box::new(sink.clone())))
+            .unwrap();
+        (session, sink)
+    }
+
+    #[test]
+    fn direct_activation_requires_both_current_consumer_and_exact_peer() {
+        for (epoch, observed) in [(None, true), (Some(2), true), (Some(1), false)] {
+            let fixture = JournalFixture::new();
+            let mut session = pending_session(&fixture);
+            let sink = TestConsumer::default();
+            sink.state().live_epoch = epoch;
+            if observed {
+                enqueue(&mut session, packet());
+            }
+            session.poll(Duration::ZERO).unwrap();
+            assert!(
+                session
+                    .activate_text_with(Some(Box::new(sink.clone())))
+                    .is_err()
+            );
+            assert!(session.transport.revoked);
+            assert!(session.text.is_none());
+            assert!(session.activate_text().is_err());
+            assert_eq!(sink.state().closes, 1);
+        }
+    }
+
+    #[test]
+    fn direct_poll_requires_admission_before_ack_and_never_buffers_a_copy() {
+        let fixture = JournalFixture::new();
+        let (mut session, sink) = direct_session(&fixture);
+        sink.state().full = true;
+        enqueue(&mut session, text_packet(3, 77, true));
+        enqueue(&mut session, text_packet(2, 77, true));
+        session.poll(Duration::ZERO).unwrap();
+        assert_eq!(sink.state().calls, 1);
+        assert_eq!(session.transport.preflights, 0);
+        assert!(session.transport.text_sent.is_empty());
+        sink.state().full = false;
+        enqueue(&mut session, text_packet(2, 77, true));
+        session.poll(Duration::from_secs(1)).unwrap();
+        let item = sink.state().queued.take().unwrap();
+        assert_eq!(item.peer, key(2));
+        assert_eq!(item.packet_number, 77);
+        assert_eq!(item.body, "fixture");
+        assert!(session.take_text_batch().unwrap().received.is_empty());
+        assert_eq!(session.transport.text_sent.len(), 1);
+        let ack = TextEnvelope::parse(&session.transport.text_sent[0].2).unwrap();
+        assert_eq!(ack.packet_number, 3);
+        assert_eq!(
+            ack.payload,
+            TextPayload::Ack {
+                original_packet_number: 77
+            }
+        );
+    }
+
+    #[test]
+    fn direct_poll_rechecks_epoch_for_duplicates_and_new_messages() {
+        let fixture = JournalFixture::new();
+        let (mut session, sink) = direct_session(&fixture);
+        enqueue(&mut session, text_packet(2, 77, true));
+        session.poll(Duration::ZERO).unwrap();
+        sink.state().queued = None;
+        sink.state().live_epoch = Some(2);
+        enqueue(&mut session, text_packet(2, 77, true));
+        enqueue(&mut session, text_packet(2, 78, true));
+        session.poll(Duration::from_secs(1)).unwrap();
+        assert_eq!(sink.state().calls, 1);
+        assert_eq!(session.transport.text_sent.len(), 1);
+        sink.state().live_epoch = Some(1);
+        enqueue(&mut session, text_packet(2, 77, true));
+        enqueue(&mut session, text_packet(2, 78, false));
+        session.poll(Duration::from_secs(2)).unwrap();
+        assert_eq!(session.transport.text_sent.len(), 2);
+        assert_eq!(sink.state().calls, 2);
+        assert_eq!(sink.state().queued.take().unwrap().packet_number, 78);
+    }
+
+    #[test]
+    fn direct_inbound_ack_still_completes_send_after_consumer_loss() {
+        let fixture = JournalFixture::new();
+        let (mut session, sink) = direct_session(&fixture);
+        let peer = key(2);
+        let mut request = queue_request(&peer);
+        request.request_ack = true;
+        let id = session.queue_text(Duration::ZERO, request).unwrap();
+        session.poll(Duration::ZERO).unwrap();
+        let original = send_record(&session, id).packet_number();
+        sink.state().live_epoch = None;
+        enqueue(&mut session, ack_packet(2, 80, original));
+        session.poll(Duration::from_millis(10)).unwrap();
+        assert_eq!(sink.state().calls, 0);
+        let batch = session.take_text_batch().unwrap();
+        assert_eq!(batch.completed, vec![(id, SendStatus::AckMatched)]);
+        assert!(batch.received.is_empty());
+        assert!(session.take_text_batch().unwrap().completed.is_empty());
+    }
+
+    #[test]
+    fn direct_revocation_clears_queued_and_writing_on_poll_or_send_refresh() {
+        for via_send in [false, true] {
+            let fixture = JournalFixture::new();
+            let (mut session, sink) = direct_session(&fixture);
+            enqueue(&mut session, text_packet(2, 77, false));
+            session.poll(Duration::ZERO).unwrap();
+            {
+                let mut state = sink.state();
+                state.writing = state.queued.take();
+                assert!(state.writing.is_some());
+            }
+            enqueue(&mut session, text_packet(2, 78, false));
+            session.poll(Duration::from_secs(1)).unwrap();
+            assert!(sink.state().queued.is_some());
+            session.transport.snapshot.clear();
+            let now = Duration::from_secs(2);
+            if via_send {
+                assert_eq!(
+                    session.queue_text(now, queue_request(&key(2))),
+                    Err(TextQueueError::Unauthorized)
+                );
+            } else {
+                session.poll(now).unwrap();
+            }
+            assert_eq!(sink.state().revoked, vec![(1, key(2))]);
+            assert!(sink.state().writing.is_none());
+            assert!(sink.state().queued.is_none());
+            assert_eq!(session.text_authorized_count(), Some(0));
+        }
+    }
+
+    #[test]
+    fn direct_close_invalidates_once_on_stop_drop_and_ack_preflight_failure() {
+        for mode in ["stop", "drop", "fault"] {
+            let fixture = JournalFixture::new();
+            let (mut session, sink) = direct_session(&fixture);
+            session.transport.fail_preflight = mode == "fault";
+            enqueue(&mut session, text_packet(2, 77, true));
+            let result = session.poll(Duration::ZERO);
+            assert_eq!(sink.state().calls, 1);
+            if mode == "fault" {
+                assert!(result.is_err());
+                assert!(session.transport.text_sent.is_empty());
+                assert_eq!(sink.state().closes, 1);
+                session.abort();
+            } else {
+                result.unwrap();
+                assert!(sink.state().queued.is_some());
+                if mode == "stop" {
+                    session.stop(Duration::from_secs(1)).unwrap();
+                    assert_eq!(sink.state().closes, 1);
+                }
+            }
+            drop(session);
+            assert_eq!(sink.state().closes, 1);
+            assert!(sink.state().queued.is_none());
+        }
+    }
+
     fn queue_request(peer: &PeerKey) -> TextQueueRequest<'_> {
         TextQueueRequest {
             session: 1,
