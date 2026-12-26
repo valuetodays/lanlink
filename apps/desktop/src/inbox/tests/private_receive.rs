@@ -70,9 +70,10 @@ fn visible(ctx: &egui::Context, inbox: &Inbox, peer: &PeerKey) -> bool {
     let output = ctx.run(egui::RawInput::default(), |ctx| {
         egui::CentralPanel::default().show(ctx, |ui| inbox.draw(ui, peer));
     });
-    output.shapes.iter().any(
-        |s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == "peer-fixture"),
-    )
+    output
+        .shapes
+        .iter()
+        .any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == "peer-fixture"))
 }
 
 #[test]
