@@ -11,6 +11,7 @@ use std::time::Instant;
 mod lifecycle;
 mod start;
 mod subscription;
+mod text;
 mod users;
 
 const HELP: &str = "\
@@ -28,7 +29,12 @@ Commands:
   receive, /receive [--timeout SECONDS] [--json]  Receive one new event
   /receive /timeout:SECONDS     Windows-style timeout
 
-Discovery is disabled by default. Message/file transfer is not implemented yet.
+  textstatus, /textstatus [--json]  Check text availability without subscribing
+  listentext, /listentext [--jsonl]  Subscribe to all authorized plaintext messages
+  receivetext, /receivetext [--timeout SECONDS] [--json]  Subscribe for one message
+
+Discovery and text are off by default. File transfer is not implemented yet.
+Text subscriptions may activate a prepared session. No history or automatic reconnect.
 ";
 
 #[derive(Debug, PartialEq, Eq)]
@@ -39,11 +45,23 @@ enum Command {
     Lifecycle(lifecycle::Action, bool),
     Subscription(subscription::Options),
     Users(bool),
+    TextStatus(bool),
+    TextStream(subscription::Options),
 }
 
 fn parse(args: &[OsString]) -> Option<Command> {
     if let Some(options) = subscription::parse(args) {
         return Some(Command::Subscription(options));
+    }
+    if let Some((name, rest)) = args.split_first() {
+        let receive = match name.to_str()? {
+            "listentext" | "/listentext" => Some(false),
+            "receivetext" | "/receivetext" => Some(true),
+            _ => None,
+        };
+        if let Some(once) = receive {
+            return subscription::parse_options(rest, once).map(Command::TextStream);
+        }
     }
     match args {
         [] => Some(Command::Help),
@@ -57,6 +75,7 @@ fn parse(args: &[OsString]) -> Option<Command> {
             }
             Some("stop" | "/stop") => Some(Command::Lifecycle(lifecycle::Action::Stop, false)),
             Some("users" | "/users") => Some(Command::Users(false)),
+            Some("textstatus" | "/textstatus") => Some(Command::TextStatus(false)),
             _ => None,
         },
         [arg, format] if format == "--json" => match arg.to_str() {
@@ -64,6 +83,7 @@ fn parse(args: &[OsString]) -> Option<Command> {
             Some("status" | "/status") => Some(Command::Lifecycle(lifecycle::Action::Status, true)),
             Some("stop" | "/stop") => Some(Command::Lifecycle(lifecycle::Action::Stop, true)),
             Some("users" | "/users") => Some(Command::Users(true)),
+            Some("textstatus" | "/textstatus") => Some(Command::TextStatus(true)),
             _ => None,
         },
         _ => None,
@@ -90,6 +110,8 @@ fn run(args: &[OsString], out: &mut impl Write, err: &mut impl Write) -> io::Res
         Some(Command::Lifecycle(action, json)) => lifecycle::run(action, json, out, err),
         Some(Command::Subscription(options)) => subscription::run(options, out, err),
         Some(Command::Users(json)) => users::run(json, out, err),
+        Some(Command::TextStatus(json)) => text::status(json, out, err),
+        Some(Command::TextStream(options)) => text::stream(options, out, err),
         None => {
             // Do not echo user input: arguments may contain private messages or paths.
             writeln!(
