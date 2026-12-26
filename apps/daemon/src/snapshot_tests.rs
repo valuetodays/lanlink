@@ -83,7 +83,7 @@ fn native_snapshot_child() {
         assert_eq!(total, 0);
         println!("SNAPSHOT_READY");
         io::stdout().flush().unwrap();
-        return text_delivery::service::run_fixture(instance).unwrap();
+        return text_delivery::service::run_fixture(instance, Vec::new).unwrap();
     }
     instance.install_snapshot_fixture(fixture_table(total));
     println!("SNAPSHOT_READY");
@@ -376,6 +376,27 @@ fn native_peer_child() {
     });
     println!("PEER_READY");
     io::stdout().flush().unwrap();
+    if namespace.ends_with("-text-pressure") {
+        let mut number = 0;
+        return text_delivery::service::run_fixture(instance, || {
+            let count = match rx.try_recv() {
+                Ok(command) if command == "burst" => TEXT_BATCH,
+                Ok(command) if command == "witness" => 1,
+                Err(mpsc::TryRecvError::Empty) => return Vec::new(),
+                _ => panic!("invalid text fixture command or closed input"),
+            };
+            let batch = (0..count)
+                .map(|_| {
+                    number += 1;
+                    pressure_event(number)
+                })
+                .collect();
+            println!("PEER_DONE");
+            io::stdout().flush().unwrap();
+            batch
+        })
+        .unwrap();
+    }
     let deadline = Instant::now() + Duration::from_secs(90);
     run_until(&STOP, || {
         assert!(Instant::now() < deadline, "peer fixture deadline");
@@ -787,6 +808,99 @@ fn native_text_process_handshake_event_and_last_disconnect() {
         Err(ReceiveError::Protocol(ErrorCode::AccessDenied))
     ));
     control(&namespace, "status", State::Running);
+    control(&namespace, "stop", State::Stopping);
+    child.wait();
+}
+
+const TEXT_BATCH: u32 = 32;
+
+fn pressure_event(packet_number: u32) -> lanlink_core::ipc::text::events::TextEventData {
+    use lanlink_core::ipc::text::events::{TextEventData, TextReceivedEvent};
+    use lanlink_core::ipmsg_text::TextEncoding;
+    use lanlink_core::peer_table::PeerKey;
+
+    TextEventData::Received(TextReceivedEvent {
+        session: 7,
+        peer: PeerKey {
+            interface_scope: 1,
+            endpoint: "192.0.2.2:2425".parse().unwrap(),
+            sender_name: b"allowed".to_vec(),
+            sender_host: b"host".to_vec(),
+        },
+        packet_number,
+        encoding: TextEncoding::Ascii,
+        body: "\t".repeat(8000),
+        request_ack: false,
+    })
+}
+
+#[test]
+fn native_text_pressure_reclaims_only_the_unread_stream() {
+    use lanlink_core::ipc::text::TextAvailability;
+    use lanlink_core::ipc::text::events::{TextEvent, TextEventData};
+    use lanlink_ipc::test_fixture::{text_status, text_subscribe};
+
+    let namespace = format!("test-peers-{}-text-pressure", std::process::id());
+    let (mut child, signals) = peer_fixture(&namespace);
+    let stop = AtomicBool::new(false);
+    let deadline = || Some(Instant::now() + Duration::from_secs(5));
+    let mut fast = text_subscribe(&namespace, "fast", 7, &stop).unwrap();
+    let first = fast.receive_next(deadline(), &stop).unwrap();
+    assert!(matches!(first.data, TextEventData::SendStatus(_)));
+    assert_eq!(first.event_id, "e-1");
+    let mut slow = text_subscribe(&namespace, "slow", 7, &stop).unwrap();
+    control(&namespace, "status", State::Running);
+
+    let verify = |event: TextEvent, number| {
+        assert_eq!(event.event_id, format!("e-{}", number + 1));
+        assert!(event.data == pressure_event(number));
+    };
+    // Only advance after the fast reader has consumed the entire prior batch.
+    // The second client keeps its handle open without reading any events.
+    let total = 4 * TEXT_BATCH;
+    for batch in 0..4 {
+        step(&mut child, &signals, "burst");
+        for offset in 1..=TEXT_BATCH {
+            let event = fast.receive_next(deadline(), &stop).unwrap();
+            verify(event, batch * TEXT_BATCH + offset);
+        }
+        assert_eq!(
+            text_status(&namespace, "state"),
+            Ok(TextAvailability::Active(7))
+        );
+    }
+
+    // Fill every remaining shared slot before touching the stalled handle.
+    let mut others = Vec::new();
+    for index in 1..MAX_SUBSCRIPTIONS {
+        let id = format!("other-{index}");
+        others.push(text_subscribe(&namespace, &id, 7, &stop).unwrap());
+    }
+    assert!(matches!(
+        text_subscribe(&namespace, "excess", 7, &stop),
+        Err(ReceiveError::Protocol(ErrorCode::ResourceLimit))
+    ));
+    control(&namespace, "status", State::Running);
+
+    let end = deadline();
+    let mut prefix = 0;
+    loop {
+        match slow.receive_next(end, &stop) {
+            Ok(event) => {
+                prefix += 1;
+                assert!(prefix < total);
+                verify(event, prefix);
+            }
+            Err(ReceiveError::Disconnected) => break,
+            Err(error) => panic!("unexpected slow text reader result: {error:?}"),
+        }
+    }
+    let mut late = others.pop().unwrap();
+    drop(others);
+    control(&namespace, "status", State::Running);
+    step(&mut child, &signals, "witness");
+    verify(fast.receive_next(deadline(), &stop).unwrap(), total + 1);
+    verify(late.receive_next(deadline(), &stop).unwrap(), total + 1);
     control(&namespace, "stop", State::Stopping);
     child.wait();
 }
