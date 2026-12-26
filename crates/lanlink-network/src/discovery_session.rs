@@ -466,6 +466,11 @@ impl<T: Transport> Session<T> {
         Ok(())
     }
 
+    fn text_authorized_count(&self) -> Option<usize> {
+        self.scheduler.as_ref()?;
+        Some(self.text.as_ref()?.policy.authorized_count())
+    }
+
     fn take_text_batch(&mut self) -> Option<TextBatch> {
         self.scheduler.as_ref()?;
         let text = self.text.as_mut()?;
@@ -874,6 +879,12 @@ impl DiscoverySession {
     /// On any error the entire session is revoked.
     pub fn activate_text(&mut self) -> io::Result<()> {
         self.inner.activate_text()
+    }
+
+    /// Current explicit grant count after a successful poll. None for
+    /// discovery-only, pending, or terminated sessions. No I/O or grant.
+    pub fn text_authorized_count(&self) -> Option<usize> {
+        self.inner.text_authorized_count()
     }
 
     /// Transfer a bounded batch of already admitted state after a successful
@@ -1856,12 +1867,14 @@ mod tests {
     #[test]
     fn revoked_peer_in_live_session_exposes_only_send_terminals() {
         let mut session = text_session(&[2], 100);
+        assert_eq!(session.text_authorized_count(), Some(1));
         let waiting = submitted(&mut session, 2, 0, true);
         enqueue(&mut session, text_packet(2, 77, false));
         session.poll(Duration::ZERO).unwrap();
         let queued = queued_for_close(&mut session, &key(2));
         session.transport.snapshot.clear();
         session.poll(Duration::from_secs(1)).unwrap();
+        assert_eq!(session.text_authorized_count(), Some(0));
         assert!(session.take_closed_text_results().is_none());
         let batch = session.take_text_batch().unwrap();
         assert!(batch.received.is_empty());
@@ -1873,12 +1886,14 @@ mod tests {
             ]
         );
         session.abort();
+        assert_eq!(session.text_authorized_count(), None);
         assert!(session.take_closed_text_results().unwrap().is_empty());
     }
 
     #[test]
     fn discovery_only_never_admits_text_or_acknowledges() {
         let mut session = session();
+        assert_eq!(session.text_authorized_count(), None);
         enqueue(&mut session, packet());
         enqueue(&mut session, text_packet(2, 77, true));
         session.poll(Duration::ZERO).unwrap();

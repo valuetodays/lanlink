@@ -565,3 +565,21 @@ Core/Desktop 零失败、零忽略；Ubuntu D2a/D2b exact PASS，Windows D2c 两
 - 复用 SendState::close 原终态映射：Queued -> CancelledUnsent，Submitting/WaitingForAck -> OutcomeUnknown，既有终态原样保留，已由活跃 batch 消费的结果不重复出现。原缓存最多为既有发送记录容量；重复 stop/abort 不追加已释放结果。终止同时清空 inbox、grant、retry_cursor、retry_first 和 last_poll，保持持久编号 owner close，未消费终态仍仅为 process-local 元数据。关闭后活跃 batch 永不可用。
 - 单 peer/scope 文本授权撤销仍按原 Network 语义清除对应 inbox 和 grant、终结对应待发记录但不擅自改变 discovery session lifecycle；存活时只经 E3a1 活跃 batch 消费终态，不允许关闭缓存接口。Daemon 全部撤销处理及进程收尾留 E3b2。ACK 匹配不代表已读或可靠交付。
 - 新增 Network 5 项常规测试：从未激活/活跃/关闭区分；正常 stop 保留未消费终态且清除正文和 retry 状态；33 项分批及重复 abort/失败 poll 无重放；poll 与 EXIT 失败保留终态并禁止再次发送；存活 session peer 撤销的活跃消费与关闭缓存隔离。合成 transport/journal fixture，未本地运行 cargo。预计 Network Win61/Ubuntu55（各2 ignored），Core/Daemon/Desktop 不变；精确测试结果以 PR/Main CI 为准。不开放生产文本候选启动/IPC/GUI/CLI；Windows private 正例仍 blocked。
+
+## 36. P03.03E3b1 实证及 E3b2 Daemon 撤销与关闭清理（2026-12-26）
+
+[PR #133](https://github.com/valuetodays/lanlink/pull/133) head `1cedca1800482f38d1efa203cfdf15ce117a5a69` [PR 产品 #387](https://github.com/valuetodays/lanlink/actions/runs/51899544285) / [Desktop #101](https://github.com/valuetodays/lanlink/actions/runs/51899544262) success。实际 main `df5eb6f1091bb791df6d3e8169e338e76ad32fad` 独立 [Main 产品 #388](https://github.com/valuetodays/lanlink/actions/runs/51901937443) / [Desktop #102](https://github.com/valuetodays/lanlink/actions/runs/51901937433) 四 jobs success。实际 Main 日志：
+
+| 平台 | Core | Daemon 常规 | Network 常规 | E3b1 Network 新增 | Desktop |
+| --- | --- | --- | --- | --- | --- |
+| Windows Server 2022 | 146/146 | 41 passed / 0 failed / 3 ignored | 61 passed / 0 failed / 2 ignored | 5/5 | 46/46 |
+| Ubuntu 22.04 | 147/147 | 50 passed / 0 failed / 3 ignored | 55 passed / 0 failed / 2 ignored | 5/5 | 46/46 |
+
+Core/Desktop 零失败、零忽略；Ubuntu D2a/D2b PASS，Windows D2c refusal PASS，私有拓扑正例 BLOCKED。E3b1 独立门禁完成；P02 固定 #249 与实机遗留不变。
+
+### E3b2 实施（本批）
+
+- Network 增加只读当前显式 grant 数量，None 表示未激活或关闭、Some(0) 表示活跃 session 已无授权；不发包、不查询外部状态、不授予权限。Daemon 在成功 poll 后取 live batch 前检查，部分撤销仍按 Network 清理剩余授权状态，全部撤销或缺失 grant count 立即 terminal abort，不重新 activate，不隐式降级。
+- CandidateSource 正常 stop 或异常 abort 先永久关闭源（包括 persistent number owner），随后仅在此前 active 时消费原 E3b1 closed_results，不再读取活跃 inbox。每批最多 32 项、总数最多 MAX_SEND_RECORDS（1024）、最多 33 次调用（含空 sentinel），拒绝非终态、超限、缺失序列或计数溢出。沿用有损 DiagnosticConsumer，关闭后丢弃计数，不保留正文、身份、报文号或用户消息历史。未激活者无关闭缓存读取。
+- 正常 stop 保留源错误，即使 EXIT 失败也尝试清理；若源停止成功则传播关闭消费错误。abort/Drop 为无返回值路径，保留原 poll/publication 错误，次级诊断消费失败不复活或重试；有界未消费元数据随 owner 析构丢弃。原 Instance 所有权释放顺序不变，不添加新的线程、端口或 journal 写入路径。
+- 扩展 Network 既有测试检查 grant count；新增 Daemon 4 项：多批 stop 一次性耗尽、stop 错误仍清理、部分/全部撤销、非法/不受限结果拒绝；既有等待/异常 poll 测试补充关闭读取顺序与次数断言。预计 Daemon Win45/Ubuntu54（各3 ignored），其他数量不变。未本地执行 cargo，以实际 PR/Main CI 为准；仍仅 test-build 内部候选，不公开 Startup。E3c 实际 binary 授权隔离验证以及 P03.04 正式文本 IPC/GUI/CLI 均未提前。

@@ -7,7 +7,7 @@ use crate::packet_state::{CandidateOwner, recover_candidate};
 use lanlink_core::discovery_policy::{InterfaceSelection, Subnet};
 use lanlink_core::peer_table::{PeerChange, PeerKey, PeerTable};
 use lanlink_core::text_policy::MAX_AUTHORIZED_PEERS;
-use lanlink_core::text_send::SendStatus;
+use lanlink_core::text_send::{MAX_SEND_RECORDS, MessageId, SendStatus};
 use lanlink_network::discovery_session::{DiscoverySession, MAX_TEXT_CONSUME_BATCH, TextBatch};
 use std::collections::BTreeSet;
 use std::ffi::OsString;
@@ -116,6 +116,8 @@ trait PendingSource: Source {
     fn pending_ready(&mut self) -> io::Result<bool>;
     fn activate(&mut self) -> io::Result<()>;
     fn take_batch(&mut self) -> Option<TextBatch>;
+    fn active_grants(&self) -> Option<usize>;
+    fn take_closed_results(&mut self) -> Option<Vec<(MessageId, SendStatus)>>;
 }
 
 impl PendingSource for DiscoverySession {
@@ -129,6 +131,14 @@ impl PendingSource for DiscoverySession {
 
     fn take_batch(&mut self) -> Option<TextBatch> {
         self.take_text_batch()
+    }
+
+    fn active_grants(&self) -> Option<usize> {
+        self.text_authorized_count()
+    }
+
+    fn take_closed_results(&mut self) -> Option<Vec<(MessageId, SendStatus)>> {
+        self.take_closed_text_results()
     }
 }
 
@@ -214,6 +224,9 @@ impl<S: PendingSource> CandidateSource<S> {
             self.stage = Stage::Active;
         }
         if self.stage == Stage::Active {
+            if self.source.active_grants().unwrap_or(0) == 0 {
+                return Err(io::Error::other("text candidate authorization lost"));
+            }
             let consumer = self
                 .consumer
                 .as_mut()
@@ -225,6 +238,38 @@ impl<S: PendingSource> CandidateSource<S> {
             consumer.consume(batch)?;
         }
         Ok(changes)
+    }
+
+    // After transport and packet owner are closed, drain only terminal metadata.
+    // The original cache is bounded by MAX_SEND_RECORDS; require its empty
+    // sentinel, even at full capacity. Never consume a live inbox on exit.
+    fn finish_closed(&mut self, was_active: bool) -> io::Result<()> {
+        let consumer = self.consumer.take();
+        if !was_active {
+            return Ok(());
+        }
+        let mut consumer = consumer.ok_or_else(|| io::Error::other("text consumer unavailable"))?;
+        let mut total = 0;
+        for _ in 0..=MAX_SEND_RECORDS.div_ceil(MAX_TEXT_CONSUME_BATCH) {
+            let completed = self
+                .source
+                .take_closed_results()
+                .ok_or_else(|| io::Error::other("closed text results unavailable"))?;
+            if completed.is_empty() {
+                return Ok(());
+            }
+            if completed.len() > MAX_TEXT_CONSUME_BATCH
+                || completed.len() > MAX_SEND_RECORDS - total
+            {
+                return Err(io::Error::other("closed text result limit exceeded"));
+            }
+            total += completed.len();
+            consumer.consume(TextBatch {
+                received: Vec::new(),
+                completed,
+            })?;
+        }
+        Err(io::Error::other("closed text results not exhausted"))
     }
 }
 
@@ -248,16 +293,21 @@ impl<S: PendingSource> Source for CandidateSource<S> {
         if self.stage == Stage::Closed {
             return Ok(());
         }
+        let was_active = self.stage == Stage::Active;
         self.stage = Stage::Closed;
-        self.consumer = None;
-        self.source.stop(now)
+        let stopped = self.source.stop(now);
+        let drained = self.finish_closed(was_active);
+        stopped.and(drained)
     }
 
     fn abort(&mut self) {
         if self.stage != Stage::Closed {
+            let was_active = self.stage == Stage::Active;
             self.stage = Stage::Closed;
-            self.consumer = None;
             self.source.abort();
+            // Preserve the original poll/publication error. Abort is also used
+            // by Drop; cleanup failure cannot reactivate or retry the source.
+            let _ = self.finish_closed(was_active);
         }
     }
 }
@@ -270,7 +320,7 @@ mod tests {
     use lanlink_core::ipmsg_text::{TextEncoding, TextEnvelope, TextPayload};
     use lanlink_core::peer_table::PeerPolicy;
     use lanlink_core::text_receive::{ReceiveDisposition, ReceivePolicy, TextInbox};
-    use lanlink_core::text_send::MessageId;
+    use std::collections::VecDeque;
     use std::net::Ipv4Addr;
     use std::sync::atomic::AtomicBool;
 
@@ -281,6 +331,7 @@ mod tests {
         Readiness,
         Activation,
         BatchMissing,
+        Stop,
     }
 
     struct Fake {
@@ -292,6 +343,9 @@ mod tests {
         activations: usize,
         batch_reads: usize,
         batch: Option<TextBatch>,
+        grants: usize,
+        closed_batches: VecDeque<Vec<(MessageId, SendStatus)>>,
+        closed_reads: usize,
         stops: usize,
         aborts: usize,
     }
@@ -307,6 +361,9 @@ mod tests {
                 activations: 0,
                 batch_reads: 0,
                 batch: None,
+                grants: 1,
+                closed_batches: VecDeque::new(),
+                closed_reads: 0,
                 stops: 0,
                 aborts: 0,
             }
@@ -329,6 +386,9 @@ mod tests {
         fn stop(&mut self, _: Duration) -> io::Result<()> {
             self.stops += 1;
             self.batch = None;
+            if self.failure == Failure::Stop {
+                return Err(io::Error::other("synthetic stop failure"));
+            }
             Ok(())
         }
 
@@ -367,6 +427,17 @@ mod tests {
                 completed: Vec::new(),
             }))
         }
+
+        fn active_grants(&self) -> Option<usize> {
+            Some(self.grants)
+        }
+
+        fn take_closed_results(&mut self) -> Option<Vec<(MessageId, SendStatus)>> {
+            assert_eq!(self.activations, 1);
+            assert_eq!(self.stops + self.aborts, 1);
+            self.closed_reads += 1;
+            Some(self.closed_batches.pop_front().unwrap_or_default())
+        }
     }
 
     #[test]
@@ -390,6 +461,7 @@ mod tests {
         candidate.stop(Duration::from_secs(3)).unwrap();
         assert!(candidate.peers().is_none());
         assert_eq!(candidate.source.stops, 1);
+        assert_eq!(candidate.source.closed_reads, 0);
     }
 
     #[test]
@@ -431,6 +503,7 @@ mod tests {
             assert!(candidate.consumer.is_none());
             assert_eq!(candidate.source.aborts, 1);
             assert_eq!(candidate.source.stops, 0);
+            assert_eq!(candidate.source.closed_reads, 0);
         }
     }
 
@@ -545,12 +618,111 @@ mod tests {
         candidate.poll(Duration::ZERO).unwrap();
         candidate.source.batch = Some(fixture_batch());
         candidate.source.failure = Failure::Poll;
-        assert!(candidate.poll(Duration::from_secs(1)).is_err());
+        candidate
+            .source
+            .closed_batches
+            .push_back(vec![(message_id(1), SendStatus::OutcomeUnknown)]);
+        let error = candidate.poll(Duration::from_secs(1)).unwrap_err();
+        assert_eq!(error.to_string(), "synthetic poll failure");
+        assert_eq!(candidate.source.closed_reads, 2);
         assert_eq!(candidate.source.batch_reads, 1);
         assert!(candidate.source.batch.is_none());
         assert!(candidate.consumer.is_none());
         assert_eq!(candidate.source.aborts, 1);
         assert!(candidate.peers().is_none());
+    }
+
+    #[test]
+    fn active_stop_drains_multiple_closed_batches_once() {
+        let mut candidate = CandidateSource::new(
+            Fake::new(true, Failure::None),
+            Some(DiagnosticConsumer::default()),
+        );
+        candidate.poll(Duration::ZERO).unwrap();
+        for chunk in [1..=32, 33..=33] {
+            candidate.source.closed_batches.push_back(
+                chunk
+                    .map(|id| (message_id(id), SendStatus::CancelledUnsent))
+                    .collect(),
+            );
+        }
+        candidate.stop(Duration::from_secs(1)).unwrap();
+        assert_eq!(candidate.source.closed_reads, 3);
+        assert!(candidate.source.closed_batches.is_empty());
+        assert!(candidate.consumer.is_none());
+        candidate.stop(Duration::from_secs(2)).unwrap();
+        candidate.abort();
+        assert_eq!(candidate.source.closed_reads, 3);
+        assert_eq!(candidate.source.stops, 1);
+    }
+
+    #[test]
+    fn stop_failure_still_drains_closed_results_and_preserves_error() {
+        let mut candidate = CandidateSource::new(
+            Fake::new(true, Failure::Stop),
+            Some(DiagnosticConsumer::default()),
+        );
+        candidate.poll(Duration::ZERO).unwrap();
+        candidate
+            .source
+            .closed_batches
+            .push_back(vec![(message_id(1), SendStatus::OutcomeUnknown)]);
+        let error = candidate.stop(Duration::from_secs(1)).unwrap_err();
+        assert_eq!(error.to_string(), "synthetic stop failure");
+        assert_eq!(candidate.source.closed_reads, 2);
+        assert!(candidate.consumer.is_none());
+        assert!(candidate.peers().is_none());
+    }
+
+    #[test]
+    fn partial_revocation_continues_but_total_revocation_aborts_before_live_read() {
+        let mut source = Fake::new(true, Failure::None);
+        source.grants = 2;
+        let mut candidate = CandidateSource::new(source, Some(DiagnosticConsumer::default()));
+        candidate.poll(Duration::ZERO).unwrap();
+        candidate.source.grants = 1;
+        candidate.poll(Duration::from_secs(1)).unwrap();
+        candidate.source.grants = 0;
+        candidate.source.batch = Some(fixture_batch());
+        candidate
+            .source
+            .closed_batches
+            .push_back(vec![(message_id(1), SendStatus::OutcomeUnknown)]);
+        let error = candidate.poll(Duration::from_secs(2)).unwrap_err();
+        assert_eq!(error.to_string(), "text candidate authorization lost");
+        assert_eq!(candidate.source.batch_reads, 2);
+        assert_eq!(candidate.source.closed_reads, 2);
+        assert_eq!(candidate.source.aborts, 1);
+        assert!(candidate.source.batch.is_none());
+        assert!(candidate.consumer.is_none());
+        assert!(candidate.peers().is_none());
+        assert!(candidate.poll(Duration::from_secs(3)).is_err());
+        assert_eq!(candidate.source.activations, 1);
+    }
+
+    #[test]
+    fn closed_drain_rejects_invalid_status_and_unbounded_results() {
+        for batch in [
+            vec![(message_id(1), SendStatus::WaitingForAck)],
+            vec![(message_id(1), SendStatus::AckMatched); MAX_TEXT_CONSUME_BATCH + 1],
+            vec![(message_id(1), SendStatus::AckMatched); MAX_TEXT_CONSUME_BATCH],
+        ] {
+            let mut source = Fake::new(true, Failure::None);
+            let expected_reads = if batch.len() == MAX_TEXT_CONSUME_BATCH {
+                MAX_SEND_RECORDS.div_ceil(MAX_TEXT_CONSUME_BATCH) + 1
+            } else {
+                1
+            };
+            source.closed_batches = VecDeque::from(vec![batch; expected_reads]);
+            let mut candidate = CandidateSource::new(source, Some(DiagnosticConsumer::default()));
+            candidate.poll(Duration::ZERO).unwrap();
+            assert!(candidate.stop(Duration::from_secs(1)).is_err());
+            assert_eq!(candidate.source.closed_reads, expected_reads);
+            assert!(candidate.consumer.is_none());
+            assert!(candidate.peers().is_none());
+            candidate.abort();
+            assert_eq!(candidate.source.closed_reads, expected_reads);
+        }
     }
 
     fn args(values: &[&str]) -> Vec<OsString> {
