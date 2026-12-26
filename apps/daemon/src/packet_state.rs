@@ -76,9 +76,9 @@ impl<'a> PacketOwner<'a> {
 // source without releasing the very same Instance. No binary dispatch yet.
 // Rust drops fields in declaration order: source (journal) before Instance.
 #[cfg(test)]
-struct CandidateOwner<S> {
+pub(super) struct CandidateOwner<S> {
     source: S,
-    _instance: Instance,
+    instance: Instance,
 }
 
 #[cfg(test)]
@@ -92,10 +92,34 @@ fn recover_candidate_at<S>(
         _instance: _,
     } = PacketOwner::recover(&mut instance, directory)?;
     let source = bind(numbers)?;
-    Ok(CandidateOwner {
-        source,
-        _instance: instance,
-    })
+    Ok(CandidateOwner { source, instance })
+}
+
+// The internal native path always uses the canonical owner and verified
+// directory, never an externally supplied path or automatic initialization.
+#[cfg(test)]
+pub(super) fn recover_candidate<S>(
+    bind: impl FnOnce(PersistentPacketNumbers) -> io::Result<S>,
+) -> io::Result<CandidateOwner<S>> {
+    let instance = Instance::acquire("v1")?;
+    let directory = native::verify_packet_state_directory()?;
+    recover_candidate_at(instance, &directory, bind)
+}
+
+// Consume the owner so every return (including IPC failure) drops the source
+// before Instance. A revoked explicit candidate is terminal, not fallback.
+#[cfg(test)]
+pub(super) fn run_candidate_until<S: crate::discovery::Source>(
+    mut owner: CandidateOwner<crate::discovery::DiscoveryOwner<S>>,
+    stop: &std::sync::atomic::AtomicBool,
+) -> io::Result<()> {
+    crate::run_until(stop, || {
+        if owner.instance.poll_discovery(&mut owner.source)? {
+            return Err(io::Error::other("text candidate revoked"));
+        }
+        Ok(())
+    })?;
+    owner.source.stop()
 }
 
 pub fn execute(action: Action) -> io::Result<()> {
@@ -308,6 +332,74 @@ mod tests {
         assert!(!invoked);
         assert!(!fixture.journal().exists());
         drop(fixture.acquire());
+    }
+
+    #[test]
+    fn candidate_loop_stops_or_aborts_same_owned_source_and_releases_history() {
+        use crate::discovery::{DiscoveryOwner, Source};
+        use lanlink_core::peer_table::{PeerChange, PeerPolicy, PeerTable};
+        use std::cell::Cell;
+        use std::sync::atomic::AtomicBool;
+
+        struct LoopProbe<'a> {
+            numbers: PersistentPacketNumbers,
+            table: PeerTable,
+            stop: &'a AtomicBool,
+            fail: bool,
+            stops: &'a Cell<usize>,
+            aborts: &'a Cell<usize>,
+        }
+
+        impl Source for LoopProbe<'_> {
+            fn poll(&mut self, _: Duration) -> io::Result<Vec<PeerChange>> {
+                assert_eq!(self.numbers.allocate().unwrap(), 1);
+                if self.fail {
+                    return Err(io::Error::other("synthetic poll failure"));
+                }
+                self.stop.store(true, Ordering::Relaxed);
+                Ok(Vec::new())
+            }
+
+            fn peers(&self) -> Option<&PeerTable> {
+                Some(&self.table)
+            }
+
+            fn stop(&mut self, _: Duration) -> io::Result<()> {
+                self.stops.set(self.stops.get() + 1);
+                Ok(())
+            }
+
+            fn abort(&mut self) {
+                self.aborts.set(self.aborts.get() + 1);
+            }
+        }
+
+        for (cancel_before_poll, fail) in [(true, false), (false, false), (false, true)] {
+            let fixture = Fixture::new();
+            let mut instance = fixture.acquire();
+            provision_at(&mut instance, &fixture.directory).unwrap();
+            let stop = AtomicBool::new(cancel_before_poll);
+            let stops = Cell::new(0);
+            let aborts = Cell::new(0);
+            let owner = recover_candidate_at(instance, &fixture.directory, |numbers| {
+                let source = LoopProbe {
+                    numbers,
+                    table: PeerTable::new(PeerPolicy::default()).unwrap(),
+                    stop: &stop,
+                    fail,
+                    stops: &stops,
+                    aborts: &aborts,
+                };
+                Ok(DiscoveryOwner::new(Some(source)))
+            })
+            .unwrap();
+            assert_eq!(run_candidate_until(owner, &stop).is_err(), fail);
+            assert_eq!(stops.get(), usize::from(!cancel_before_poll && !fail));
+            assert_eq!(aborts.get(), usize::from(cancel_before_poll || fail));
+            let mut instance = fixture.acquire();
+            let mut recovered = PacketOwner::recover(&mut instance, &fixture.directory).unwrap();
+            assert_eq!(recovered.allocate().unwrap(), RESERVATION_SIZE + 1);
+        }
     }
 
     #[test]
