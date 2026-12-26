@@ -125,7 +125,9 @@ fn independent_fifo_no_history_and_global_event_order() {
     assert_eq!((outcome.queued, outcome.overflowed), (2, 0));
     let fixture = hub.pop(ordinary).unwrap().unwrap();
     assert_eq!(
-        decode_event(&fixture, &ordinary.wire_id()).unwrap().event_id,
+        decode_event(&fixture, &ordinary.wire_id())
+            .unwrap()
+            .event_id,
         "e-1"
     );
     let observation = hub.pop(ordinary).unwrap().unwrap();
@@ -166,7 +168,10 @@ fn malformed_text_does_not_partially_publish_or_advance_id() {
         assert_eq!(hub.pop_text(id, ACTIVE), Ok(None));
     }
     assert_eq!(hub.pop(ordinary), Ok(None));
-    assert_eq!(hub.publish_text(ACTIVE, &received()).unwrap().event_id, "e-1");
+    assert_eq!(
+        hub.publish_text(ACTIVE, &received()).unwrap().event_id,
+        "e-1"
+    );
 }
 
 #[test]
