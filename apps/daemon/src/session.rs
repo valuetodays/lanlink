@@ -60,7 +60,9 @@ pub struct Session<T> {
     stream: T,
     phase: Phase,
     subscription: Option<(SubscriptionId, String)>,
-    text: Option<Lease>,
+    // Only text subscribers allocate a lease. Keep ordinary Windows pipe
+    // slots compact, including the reserved control connection.
+    text: Option<Box<Lease>>,
     users: Option<SnapshotStream>,
 }
 
@@ -353,7 +355,7 @@ impl<T: Transport> Session<T> {
                                 } else {
                                     After::Close
                                 };
-                                self.text = lease;
+                                self.text = lease.map(Box::new);
                                 self.phase = output(response, deadline, after);
                             }
                         }
