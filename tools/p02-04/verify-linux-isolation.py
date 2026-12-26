@@ -199,6 +199,38 @@ def peer(network, name, host_ns):
                     print("SESSION-FAULTS-PASS", flush=True)
                 else:
                     raise RuntimeError("D2b unexpected traffic after revocation")
+            elif command == "candidate-exchange":
+                def expect(expected):
+                    data, source = receive_peer(sock, network, name, 3)
+                    require(source == (network + ".1", PORT) and data == expected,
+                            "E3c2a unexpected candidate wire sequence")
+
+                expect(b"1:1:fixture:host:1:")
+                text = b"1:201:allowed:host:288:peer-fixture\0"
+                sock.sendto(text, (network + ".1", PORT))
+                try:
+                    receive_peer(sock, network, name, 0.4)
+                except TimeoutError:
+                    pass
+                else:
+                    raise RuntimeError("E3c2a pending candidate acknowledged text")
+                sock.sendto(b"1:1:allowed:host:1:", (network + ".255", PORT))
+                expect(b"1:2:fixture:host:3:")
+                # The same packet must be admitted only after exact discovery.
+                sock.sendto(text, (network + ".1", PORT))
+                expect(b"1:3:fixture:host:33:201\0")
+                print("CANDIDATE-ACK-PASS", flush=True)
+            elif command == "candidate-stimulus":
+                sock.sendto(
+                    ("1:201:" + name + ":host:288:peer-fixture\0").encode(),
+                    (network + ".1", PORT),
+                )
+                print("SENT", flush=True)
+            elif command == "candidate-exit":
+                data, source = receive_peer(sock, network, name, 3)
+                require(source == (network + ".1", PORT)
+                        and data == b"1:4:fixture:host:2:", "candidate EXIT mismatch")
+                print("CANDIDATE-EXIT-PASS", flush=True)
             elif command == "text-negative":
                 sock.sendto(b"1:203:allowed:host:32:broadcast\0", (network + ".255", PORT))
                 sock.sendto(b"x" * 65000, (network + ".1", PORT))
@@ -574,19 +606,84 @@ def verify_daemon(release, host_ns, host_mount):
             cleanup(process)
 
 
-def isolated_run(binary, daemon=False, session=False, faults=False):
+def verify_candidate(binary, host_ns, host_mount):
+    require(namespace() != host_ns, "host networking refused")
+    require(os.readlink("/proc/self/ns/mnt") != host_mount, "host mounts refused")
+    require(os.geteuid() == 0, "mapped root required")
+    empty_namespace()
+    require(not any(str(path).startswith("/tmp/") for path in (SCRIPT, binary)),
+            "fixture binaries must be outside private tmpfs")
+    require(not any("shared:" in line.split(" - ", 1)[0]
+                    for line in Path("/proc/self/mountinfo").read_text().splitlines()),
+            "shared mount propagation refused")
+    before = os.stat("/tmp")
+    run("mount", "-t", "tmpfs", "-o", "mode=1777,nosuid,nodev", "tmpfs", "/tmp")
+    after = os.stat("/tmp")
+    require((before.st_dev, before.st_ino) != (after.st_dev, after.st_ino)
+            and after.st_uid == 0 and after.st_mode & 0o7777 == 0o1777
+            and not Path("/tmp/lanlink-0").exists(), "IPC namespace not fresh")
+    env = {key: value for key, value in os.environ.items() if not key.startswith("LANLINK_")}
+    env.update({
+        "TMPDIR": "/tmp",
+        "LANLINK_E3C_NETNS": namespace(),
+        "LANLINK_E3C_HOST_NETNS": host_ns,
+        "LANLINK_E3C_MNTNS": os.readlink("/proc/self/ns/mnt"),
+        "LANLINK_E3C_HOST_MNTNS": host_mount,
+    })
+    processes = []
+    try:
+        ip("link", "set", "lo", "up")
+        allowed = add_peer(processes, "chosen", "192.0.2", "allowed", host_ns)
+        denied = add_peer(processes, "excluded", "198.51.100", "excluded", host_ns)
+        require(not json.loads(ip("-j", "-4", "route", "show", "default")),
+                "default route refused")
+        child = subprocess.Popen(
+            [str(binary), "--exact",
+             "packet_state::tests::native_candidate_process_in_private_namespace",
+             "--ignored", "--nocapture"],
+            env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE, text=True,
+        )
+        processes.append(child)
+        require(command_line(allowed, "candidate-exchange", timeout=8)
+                == "CANDIDATE-ACK-PASS", "candidate text exchange failed")
+        require(command_line(denied, "entry") == "SENT", "excluded ENTRY stimulus failed")
+        require(command_line(denied, "candidate-stimulus") == "SENT",
+                "excluded text stimulus failed")
+        require(command_line(denied, "quiet") == "QUIET", "excluded candidate traffic leaked")
+        require(child.poll() is None, "candidate exited before requested stop")
+        child.terminate()
+        require(command_line(allowed, "candidate-exit") == "CANDIDATE-EXIT-PASS",
+                "candidate EXIT not observed")
+        stdout, stderr = child.communicate(timeout=8)
+        print(stdout, end="", flush=True)
+        if stderr:
+            print(stderr, end="", file=sys.stderr, flush=True)
+        require(child.returncode == 0 and "1 passed; 0 failed; 0 ignored" in stdout
+                and "[PASS] E3c2a candidate stopped and owners recovered" in stdout,
+                "exact E3c2a process did not pass")
+        require(command_line(denied, "quiet") == "QUIET", "candidate EXIT leaked")
+        print("[PASS] E3c2a pending refusal, active ACK, EXIT and excluded link quiet",
+              flush=True)
+    finally:
+        for process in reversed(processes):
+            cleanup(process)
+
+
+def isolated_run(binary, daemon=False, session=False, faults=False, candidate=False):
     args = ["unshare", "--user", "--map-root-user", "--net"]
-    if daemon:
+    if daemon or candidate:
         args += ["--mount", "--propagation", "private"]
     args += ["--", sys.executable, str(SCRIPT),
-             ("--daemon-inside" if daemon else "--session-fault-inside" if faults else
+             ("--candidate-inside" if candidate else "--daemon-inside" if daemon else
+              "--session-fault-inside" if faults else
               "--session-inside" if session else "--inside"),
              str(binary), namespace()]
-    if daemon:
+    if daemon or candidate:
         args += [os.readlink("/proc/self/ns/mnt")]
     child = subprocess.Popen(args, start_new_session=True)
     try:
-        return child.wait(timeout=60 if daemon else 40)
+        return child.wait(timeout=60 if daemon or candidate else 40)
     finally:
         # Kill only the private process group, including remaining peer helpers.
         try:
@@ -601,6 +698,8 @@ def main():
     parser.add_argument("--peer", nargs=3)
     parser.add_argument("--inside", nargs=2)
     parser.add_argument("--daemon-inside", nargs=3)
+    parser.add_argument("--candidate-inside", nargs=3)
+    parser.add_argument("--candidate-test", type=Path)
     parser.add_argument("--session-inside", nargs=2)
     parser.add_argument("--session-test", type=Path)
     parser.add_argument("--session-fault-inside", nargs=2)
@@ -614,10 +713,26 @@ def main():
         verify(Path(args.inside[0]), args.inside[1])
     elif args.daemon_inside:
         verify_daemon(Path(args.daemon_inside[0]), *args.daemon_inside[1:])
+    elif args.candidate_inside:
+        verify_candidate(Path(args.candidate_inside[0]), *args.candidate_inside[1:])
     elif args.session_inside:
         verify_session(Path(args.session_inside[0]), args.session_inside[1])
     elif args.session_fault_inside:
         verify_session(Path(args.session_fault_inside[0]), args.session_fault_inside[1], faults=True)
+    elif args.candidate_test:
+        require(args.binary is None and args.release_dir is None
+                and args.session_test is None and args.session_fault_test is None,
+                "candidate-only fixture required")
+        binary = args.candidate_test.resolve(strict=True)
+        started = time.monotonic()
+        result = 1
+        print("[START]", datetime.datetime.now(datetime.timezone.utc).isoformat(), flush=True)
+        try:
+            result = isolated_run(binary, candidate=True)
+        finally:
+            print("[END]", datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                  f"elapsed={time.monotonic() - started:.3f}s exit={result}", flush=True)
+        sys.exit(result)
     elif args.session_test or args.session_fault_test:
         require(args.binary is None and args.release_dir is None, "session-only fixture required")
         require(not (args.session_test and args.session_fault_test), "select one session fixture")

@@ -605,3 +605,22 @@ Core/Desktop 零失败、零忽略；Ubuntu D2a/D2b exact PASS，Windows D2c 两
 - 新增 Daemon integration test `apps/daemon/tests/text_candidate_refusal.rs`，直接启动 Cargo 提供的实际普通 binary（CARGO_BIN_EXE_lanlink-daemon），而非调用内部 parser 或伪造进程。正常 workspace all-targets/all-features CI 已包含该测试，不改 CI 门禁和产品代码。
 - 四项测试：完整单/多 peer 候选仍拒绝；缺失确认、截断或后台候选拒绝；旧 discovery 或维护模式混用拒绝；help 不公布候选参数。使用合成 TEST-NET-1 地址和显式假名，仅传递参数，不允许实际网络访问。每个子进程固定 5 秒截止，Guard 在异常时 kill/wait，正常断言退出码 2、stdout 空（无 READY）、固定 stderr，help 正常退出；独立临时目录断言未启动文件日志。以上与原 main 参数 dispatch 的控制流合证，不把日志未创建单独当作网络隔离证据。
 - 新增独立 integration target 4 项，Daemon 常规 unit 数量不变，Core/Network/Desktop 不变。未本地运行 cargo，以实际 PR/Main CI 日志为准。本批未执行真实 native text bind/activate，不宣布 E3c 整体完成；P03.04 IPC/GUI/CLI 未提前。
+
+## 38. P03.03E3c1 实证及 E3c2a Linux 隔离候选进程正常路径（2026-12-26）
+
+[PR #135](https://github.com/valuetodays/lanlink/pull/135) head `da7594c0434adc0e70efc11990f8b09da0ce0bf6` 的 [PR 产品 #392](https://github.com/valuetodays/lanlink/actions/runs/51909982422) / [Desktop #106](https://github.com/valuetodays/lanlink/actions/runs/51909982366) 四 jobs success。实际 main `4ebbcaf31fc3ac76d86a40b2f97f9e58abcca8a0` 独立 [Main 产品 #393](https://github.com/valuetodays/lanlink/actions/runs/51911096288) / [Desktop #107](https://github.com/valuetodays/lanlink/actions/runs/51911096304) 四 jobs success。实际独立 Main 日志：
+
+| 平台 | Core | Daemon 常规 unit | Network 常规 | E3c1 独立实际进程 integration | Desktop |
+| --- | --- | --- | --- | --- | --- |
+| Windows Server 2022 | 146/146 | 45 passed / 0 failed / 3 ignored | 61 passed / 0 failed / 2 ignored | 4/4 | 46/46 |
+| Ubuntu 22.04 | 147/147 | 54 passed / 0 failed / 3 ignored | 55 passed / 0 failed / 2 ignored | 4/4 | 46/46 |
+
+Core/Desktop 零失败、零忽略；Ubuntu D2a/D2b exact PASS，Windows D2c 两 refusal PASS，私有拓扑正例 BLOCKED。E3c1 独立门禁完成；P02 固定 #249 与实机遗留不变。
+
+### E3c2a（本批）
+
+- Linux 跨进程正例：独立 test-build Daemon exact ignored 入口，与既有 native 准备函数共用实际 binder（不是 mock transport），使用同一真实 Instance、verified persistent journal 和 CandidateSource/DiscoveryOwner/run_candidate_until，原普通 binary 不编译该入口。采用独立 tmpfs 内显式初建的 fixture journal 和实验 Instance namespace，**不是**实际账户 canonical journal 路径或 v1 IPC endpoint 的验收；候选恢复函数不自动 provision。
+- 复用 P02/D2 隔离 controller，unshare user/net/mount 且 private propagation，空网络、无 IPv4 default route、独立 /tmp tmpfs、严格三个合成 IPv4 地址及不同网卡，Rust 再独立检查 namespace/私有挂载/地址。普通 Linux CI 先故意在无 opt-in 的进程执行 exact ignored test 并要求拒绝（exit 101、固定 marker、0 passed / 1 failed）；随后必须实际执行隔离正例，不将拒绝当作正例成功。
+- 独立 peer 对端验证实际 wire：持久编号 ENTRY=1，pending SENDMSG 无 ACK，显式 peer ENTRY 后 ANSENTRY=2，重复使用原消息编号验证活跃授权后 ACK=3；另一隔离链路发送 discovery/text，保持 quiet。SIGTERM 经原 signal/STOP/owner 停止路径，要求 EXIT=4、进程成功退出、实际 UDP 端口和 Instance 可再占有、journal 重开从下一预留段分配。只有运行时 marker 与 exact 1 passed / 0 failed / 0 ignored、peer 验证及排除链路 quiet 一并满足才通过；不公布实际私有数据，不添加正式 IPC/GUI/CLI 功能。
+- CI 新增 Linux 2 分钟专门 step，普通 Linux Daemon 单测仍预计 54 passed，ignored 由 3 增至 4（该新增用例在独立 step 执行）；Windows、Core、Network、Desktop、E3c1 常规数量不变。未本地执行 cargo 或隔离网络，实际以 PR/Main CI 为准。
+- 后续 E3c2b 单独验证实际进程全部撤销/异常终止、journal 恢复；canonical account 路径及真实 Windows 私有正例保留独立验收，不将 Linux test fixture 结果推广到物理 LAN 或正式入口。E3 未整体完成，P03.04 不提前。
