@@ -1,6 +1,7 @@
 //! Read-only, complete device observations via the native typed IPC client.
 use crate::device_list::{DeviceList, Filter, Sort};
 use crate::draft::Draft;
+use crate::inbox::Inbox;
 use crate::status::Status;
 use crate::toast::{Toast, ToastKind};
 use eframe::egui;
@@ -292,6 +293,7 @@ pub struct DevicesPanel {
     clicks: RowClicks,
     conversation: Option<PeerKey>,
     draft: Draft,
+    pub inbox: Inbox,
     toast: Toast,
 }
 
@@ -310,6 +312,7 @@ impl Default for DevicesPanel {
             clicks: RowClicks::default(),
             conversation: None,
             draft: Draft::default(),
+            inbox: Inbox::default(),
             toast: Toast::default(),
         }
     }
@@ -363,6 +366,7 @@ impl DevicesPanel {
     }
 
     pub fn invalidate(&mut self) {
+        self.inbox.reset();
         self.menu.invalidate();
         self.clicks.cancel();
         self.reading.view = DeviceView::Idle;
@@ -494,6 +498,7 @@ impl DevicesPanel {
                     ui.label(format!("Interface scope: {}", row.key.interface_scope));
                     ui.label(format!("State: {}", state_label(row.peer.state)));
                     ui.separator();
+                    self.inbox.draw(ui, &row.key);
                     self.draft.draw(ui);
                 } else {
                     ui.label("Refreshing device observation...");
@@ -577,7 +582,11 @@ impl DevicesPanel {
             egui::ScrollArea::vertical().show_rows(ui, row_height, indices.len(), |ui, range| {
                 for index in range {
                     let row = &snapshot.rows()[indices[index]];
-                    let text = row_text(row);
+                    let mut text = row_text(row);
+                    let received = self.inbox.count(&row.key);
+                    if received > 0 {
+                        text = format!("[{received} received] {text}");
+                    }
                     // Stable widget identity across filter/sort/refresh, including
                     // peers sharing an endpoint or display name.
                     let response = ui
