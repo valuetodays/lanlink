@@ -154,8 +154,8 @@ impl<S: PendingSource> CandidateSource<S> {
         }
         // Recheck readiness immediately after a successful poll; never
         // activate on an old observation or if consumption is not prepared.
-        if self.stage == Stage::Waiting && self.source.pending_ready()? && self.activation_prepared
-        {
+        let ready = self.stage == Stage::Waiting && self.source.pending_ready()?;
+        if ready && self.activation_prepared {
             self.source.activate()?;
             self.stage = Stage::Active;
         }
