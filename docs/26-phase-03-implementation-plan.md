@@ -500,3 +500,26 @@ Core/Desktop 零失败、零忽略；Ubuntu D2a/D2b native exact marker PASS，W
 - CandidateSource 复用 DiscoveryOwner / Source / Instance::poll_discovery 与现有 run_until，不添加线程或监听端口。成功 poll 后立即检查 peer table、pending readiness；未准备消费（真实 native 构造固定 false）绝不 activate，仍受 Network E2b1 10 秒单调截止门禁。合成 source 测试显式预备路径：仅当本轮成功 poll 且 readiness true 才调用一次 activate；已 active 不再查询 pending 或重复激活；poll/readiness/activation 失败终止并 abort，不接受再次 poll 或回退。布尔值只用于内部门禁测试，不是产品授权/消费证明。E3 须建立真实有限消费并显式准备后才能开放实际授权；不在 E2b2b 公开启动参数。
 - 循环消费 CandidateOwner，正常停止沿既有 DiscoveryOwner::stop；源或 publication 撤销以错误返回，不继续作为普通 disabled discovery 运行；IPC 错误 unwind 及取消保证先 drop DiscoveryOwner/source，再 drop Instance。真实本机 isolated fixture 测试预取消、poll 后停止及 poll 失败三分支，使用合成 source 与实际 verified journal，重开烧掉旧预留段。
 - 预计新增 Daemon 5 项（四 candidate tests 加一 owner loop）；Windows 37、Ubuntu 46 passed，仍各3 ignored；Core/Network/Desktop 数量不变。未本地执行 cargo，实际以精确 PR/Main CI 为准。后续 E3 有界状态消费、终止撤销及实际 binary 正负例；P03.04 正式文本 IPC/CLI/GUI 不提前。
+
+## 33. P03.03E2b2b 实证及 E3a1 Network 有界状态消费（2026-12-26）
+
+[PR #130](https://github.com/valuetodays/lanlink/pull/130) 首轮产品 #380（51890227872）双平台 fmt 失败，按日志修复 text_candidate.rs 换行，不绕过门禁。最终 head `4705be335f55ccbfa87f2e7511f24981f36a45aa` 的 [PR 产品 #381](https://github.com/valuetodays/lanlink/actions/runs/51890336087) / [Desktop #95](https://github.com/valuetodays/lanlink/actions/runs/51890336079) 四 jobs success。实际 main `7e85eb748cb795109ac1c8a393842fbe3946c0f4` 独立 [Main 产品 #382](https://github.com/valuetodays/lanlink/actions/runs/51891089556) / [Desktop #96](https://github.com/valuetodays/lanlink/actions/runs/51891089587) 四 jobs success，实际日志：
+
+| 平台 | Core | Daemon 常规 | Network 常规 | E2b2b Daemon 新增 | Desktop |
+| --- | --- | --- | --- | --- | --- |
+| Windows Server 2022 | 145/145 | 37 passed / 0 failed / 3 ignored | 53 passed / 0 failed / 2 ignored | 5/5 | 46/46 |
+| Ubuntu 22.04 | 146/146 | 46 passed / 0 failed / 3 ignored | 47 passed / 0 failed / 2 ignored | 5/5 | 46/46 |
+
+Core/Desktop 零失败、零忽略；Ubuntu D2a/D2b exact PASS，Windows D2c 两 refusal PASS，私有拓扑正例 BLOCKED。E2b2b 独立门禁完成；P02 固定 #249 与实机遗留不变。
+
+### E3 分批边界
+
+- E3a1：Core 终态有界消费，Network 同一 owner 的已激活 session 提供有限 volatile batch，不启用实际 Daemon 入口。
+- E3a2：Daemon 在同一 owner 成功 poll 后接入有限消费，明确消费失效/容量和隐私边界；不提前公开生产参数，不实施正式文本 IPC。
+- E3b：撤销、异常终止清理与未消费终态的处理；E3c：授权隔离实际 binary 正负例、P02 回归、P03.04 交接。Windows 私有正例仍按 D2c 条件阻塞。
+
+### E3a1 实施（本批）
+
+- Core SendState::take_terminal(limit) 按稳定 MessageId 顺序取走最多 limit 个终态；不移动、删除 pending record，不返回正文/datagram，不重置本地序号与 wire packet watermark。limit=0 不改变任何状态；已匹配 ACK 只表示未认证的匹配 claim，不是送达或已读。
+- Network DiscoverySession::take_text_batch() 只在尚存活且已激活的 session 内从原 TextInbox FIFO 与 SendState 各消费最多 32 项；无第二套队列、无 wire 行为、无隐式授权，不删除去重历史。None 表示 disabled/pending/terminated，Some 空批表示有效会话暂时无状态。调用者在成功 poll 后同步消费 volatile batch，不得跨撤销保留正文。关闭时的终态缓存与异常清理仍由 E3b 处理。
+- 新增 Core 1 项与 Network 3 项常规测试（含合成 transport 和隔离 journal fixture，不执行实际 native text bind）。预计 Core Win146/Ubuntu147，Network Win56/Ubuntu50（各 2 ignored）；Daemon/Desktop 不变。未本地运行 cargo，实际以 PR/Main CI 日志为准；不启用新的 public Startup 参数、IPC、GUI、CLI。
