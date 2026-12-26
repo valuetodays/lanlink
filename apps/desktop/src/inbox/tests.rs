@@ -112,6 +112,8 @@ fn no_message_before_handshake_or_across_epochs_and_no_status_echo() {
         status: SendStatus::AckMatched,
     });
     receive::forward(&tx, data).unwrap();
+    assert!(inbox.apply(rx.try_recv().unwrap()));
+    assert_eq!(inbox.count(&key()), 0);
     assert!(matches!(rx.try_recv(), Err(TryRecvError::Empty)));
 }
 
