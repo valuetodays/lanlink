@@ -11,6 +11,8 @@ use crate::text_send::MessageId;
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 
+pub mod events;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TextAvailability {
     Disabled,
@@ -142,16 +144,18 @@ fn counter_string(value: u64) -> Result<String, ProtocolError> {
     Ok(value.to_string())
 }
 
-fn validate_send(send: &TextSendRequest) -> Result<(), ProtocolError> {
+fn valid_text_peer(peer: &PeerKey) -> bool {
     let identity = |bytes: &[u8]| {
         std::str::from_utf8(bytes).is_ok_and(|name| !name.chars().any(char::is_control))
     };
-    if send.session == 0
-        || send.peer.interface_scope == 0
-        || !valid_key(&send.peer)
-        || !identity(&send.peer.sender_name)
-        || !identity(&send.peer.sender_host)
-    {
+    peer.interface_scope != 0
+        && valid_key(peer)
+        && identity(&peer.sender_name)
+        && identity(&peer.sender_host)
+}
+
+fn validate_send(send: &TextSendRequest) -> Result<(), ProtocolError> {
+    if send.session == 0 || !valid_text_peer(&send.peer) {
         return Err(ProtocolError::InvalidFrame);
     }
     // This bounds the body only; the complete outgoing UDP envelope must
