@@ -95,21 +95,62 @@ fn send_and_match(ctx: &egui::Context, inbox: &mut Inbox, peer: &PeerKey) {
     click(&output, "Send", |events| {
         let _ = frame(inbox, events);
     });
+    wait_for_ack(inbox, &mut frame);
+    println!("C1C_ACK_MATCHED");
+    io::stdout().flush().unwrap();
+
+    // The first Enter confirms a candidate. Only the final Enter may send.
+    let tap = |modifiers| {
+        [true, false].map(|pressed| egui::Event::Key {
+            key: egui::Key::Enter,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers,
+        })
+    };
+    let _ = frame(inbox, vec![egui::Event::Text("第二条".into())]);
+    let _ = frame(inbox, tap(egui::Modifiers::SHIFT).to_vec());
+    let _ = frame(
+        inbox,
+        vec![
+            egui::Event::Ime(egui::ImeEvent::Enabled),
+            egui::Event::Ime(egui::ImeEvent::Preedit("zhongwen".into())),
+        ],
+    );
+    let mut confirm = tap(egui::Modifiers::NONE).to_vec();
+    confirm.push(egui::Event::Ime(egui::ImeEvent::Commit("中文".into())));
+    confirm.push(egui::Event::Ime(egui::ImeEvent::Disabled));
+    let _ = frame(inbox, confirm);
+    assert!(ack_visible(&frame(inbox, vec![])));
+    let _ = frame(inbox, tap(egui::Modifiers::NONE).to_vec());
+    assert!(!ack_visible(&frame(inbox, vec![])));
+    wait_for_ack(inbox, &mut frame);
+    assert!(draft.text_for(peer) == Some(""));
+    println!("[PASS] C1d IME confirmation, multiline Enter send and matched ACK");
+    io::stdout().flush().unwrap();
+}
+
+fn ack_visible(output: &egui::FullOutput) -> bool {
+    output.shapes.iter().any(|s| {
+        matches!(&s.shape, egui::Shape::Text(t) if t.galley.text().starts_with("Last send: ACK matched."))
+    })
+}
+
+fn wait_for_ack(
+    inbox: &mut Inbox,
+    frame: &mut impl FnMut(&mut Inbox, Vec<egui::Event>) -> egui::FullOutput,
+) {
     let end = Instant::now() + Duration::from_secs(5);
     loop {
         inbox.poll();
         let output = frame(inbox, vec![]);
-        if output.shapes.iter().any(|s| {
-            matches!(&s.shape, egui::Shape::Text(t) if t.galley.text().starts_with("Last send: ACK matched."))
-        }) {
+        if ack_visible(&output) {
             break;
         }
         assert!(Instant::now() < end, "missing matched ACK in conversation");
         thread::sleep(Duration::from_millis(10));
     }
-    assert!(draft.text_for(peer) == Some(""));
-    println!("C1C_ACK_MATCHED");
-    io::stdout().flush().unwrap();
 }
 
 fn visible(ctx: &egui::Context, inbox: &Inbox, peer: &PeerKey) -> bool {

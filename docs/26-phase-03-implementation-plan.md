@@ -1099,3 +1099,21 @@ Ubuntu Main 隔离控制器耗时 2.319 秒。无控制器直接执行在 IPC �
 - 按 MessageId 的 session 和 sequence 关联，受理只表示 Daemon 接受。终态可能先于请求响应，最多暂存 32 条同会话终态，满后淘汰最早项。受理后最多等待 Core 的 SEND_DEADLINE，再无匹配则显示结果未知。明确拒绝、明确未提交、ACK 匹配分别展示，匹配不证明身份、送达或已读。
 - 新增六项状态测试。延伸 Linux 专项，在收到合成入站后向 egui 粘贴中文并点击 Send，检查线编号 4、来源、UTF-8 与请求确认标志、完整字节和 ACK 匹配绘制，之后执行原撤销清理。沿用双平台产品和 Desktop PR/Main CI，包括 locked Cargo 测试与 `python tools/desktop/verify_status.py`。尚未本地执行 Cargo。
 - 普通产品文本入口继续关闭。后续单独推进输入法和快捷键、CLI、正式前台入口及实机验收。固定 P02 #249 不变。
+
+## 63. P03.04C1c 实际门禁及 C1d 输入法与发送快捷键（2026-12-27）
+
+[PR #160](https://github.com/valuetodays/lanlink/pull/160) 精确头 `228e1c33b59d54042ee6aa49c1d49f611b93cfb2` 的 [PR 产品 #460](https://github.com/valuetodays/lanlink/actions/runs/51973438198)、[Desktop #172](https://github.com/valuetodays/lanlink/actions/runs/51973438189) 均通过。合并提交 `45ab1e35b5ab21d8c275b4bce0557e4f7cdb2def` 的独立 [Main 产品 #461](https://github.com/valuetodays/lanlink/actions/runs/51974010004)、[Desktop #173](https://github.com/valuetodays/lanlink/actions/runs/51974010013) 均通过。两轮各四项作业成功。
+
+| 平台 | Core | IPC client | Daemon 常规 unit | Network 常规 | E3c1 进程 | Desktop 常规 | C1c 新增（含于常规） |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Windows Server 2022 | 186/186 | 36/36 | 68 passed / 3 ignored | 76 passed / 2 ignored | 4/4 | 65/65 | 6/6 |
+| Ubuntu 22.04 | 187/187 | 32/32 | 77 passed / 4 ignored | 70 passed / 2 ignored | 4/4 | 65 passed / 1 ignored | 6/6 |
+
+Ubuntu Desktop 的独立隔离专项 1/1 通过，Main 控制器耗时 2.369 秒。验证了实际点击发送、UTF-8 线报文 4、ACK 匹配绘制和原 C1b2 接收、撤销、端口与编号恢复。Linux 实际窗口和双平台 watch、live 探针通过。Windows D2c 拒绝通过，私网正例仍 BLOCKED。
+
+### C1d 实施范围
+
+- 按 [Desktop 计划 C04](25-parallel-development-and-desktop-plan.md)，当前会话编辑框获得焦点时，Enter 请求发送，Shift+Enter 换行。按住 Enter 重复事件或其他组合键不触发发送。按钮和快捷键共用 C1c 的目标、订阅、权限与单一在途限制，未满足条件不缓存发送意图。启动成功清空草稿与撤销记录，焦点留在编辑框。
+- 输入法预编辑单独显示，未确认内容不进入正文和编辑撤销记录。只把确认的文字作为编辑交给原有校验，取消时保留原选区内容。组合期间及收到输入法事件的整帧禁用发送，确认与 Enter 同帧时不依赖两者顺序。失焦或换人清除预编辑。
+- 增加五项 egui 输入测试，扩展 Ubuntu 隔离专项，在按钮发送 4 之后，模拟中文选词确认、换行和独立 Enter，核对第二条报文 5 的完整多行 UTF-8、ACK 及撤销。继续通过双平台产品、Desktop PR/Main CI 和 `python tools/desktop/verify_status.py` 验证，未在本地运行 Cargo。
+- 测试使用合成 egui 事件。Windows 与 Ubuntu 系统输入法、中文字体、实际候选窗口和跨机收发仍需实机验收。普通产品文本入口保持关闭，C2 CLI、D 正式前台另行分批，P02 固定 #249 及实机遗留不变。

@@ -5,6 +5,8 @@ use lanlink_core::ipmsg_text::{TextEncoding, message};
 use lanlink_core::peer_table::PeerKey;
 use std::ops::Range;
 
+mod input;
+
 #[derive(Default)]
 struct Body {
     text: String,
@@ -48,6 +50,7 @@ impl TextBuffer for Body {
 pub struct Draft {
     peer: Option<PeerKey>,
     body: Body,
+    input: input::Input,
     reset: bool,
     warning: Option<&'static str>,
 }
@@ -65,6 +68,7 @@ fn reset_editor(ctx: &egui::Context) {
 impl Draft {
     pub fn discard(&mut self) {
         self.peer = None;
+        self.input = input::Input::default();
         self.body = Body::default();
         self.warning = None;
         self.reset = true;
@@ -95,19 +99,28 @@ impl Draft {
         true
     }
 
+    pub fn submitted(&mut self, ctx: &egui::Context) {
+        self.body = Body::default();
+        self.warning = None;
+        self.input = input::Input::default();
+        reset_editor(ctx);
+        ctx.memory_mut(|memory| memory.request_focus(editor_id()));
+    }
+
     pub fn text_for(&self, peer: &PeerKey) -> Option<&str> {
-        if self.peer.as_ref() != Some(peer) || self.warning.is_some() {
+        if self.peer.as_ref() != Some(peer) || self.warning.is_some() || self.input.blocked {
             return None;
         }
         Some(&self.body.text)
     }
 
-    pub fn draw(&mut self, ui: &mut egui::Ui) {
+    pub fn draw(&mut self, ui: &mut egui::Ui) -> bool {
         if self.peer.is_none() {
-            return;
+            return false;
         }
-        ui.label("Draft · Enter inserts a new line");
+        ui.label("Draft · Enter to send · Shift+Enter for a new line");
         ui.small("Closing, switching devices or losing the connection clears this draft.");
+        let enter = self.input.prepare(ui);
         let before = self.body.text.clone();
         egui::ScrollArea::vertical()
             .max_height(160.0)
@@ -115,11 +128,16 @@ impl Draft {
                 ui.add(
                     egui::TextEdit::multiline(&mut self.body)
                         .id(editor_id())
+                        .return_key(egui::KeyboardShortcut::new(
+                            egui::Modifiers::SHIFT,
+                            egui::Key::Enter,
+                        ))
                         .desired_rows(4)
                         .desired_width(f32::INFINITY)
                         .hint_text("Type a draft here"),
                 );
             });
+        self.input.preview(ui);
         if !self.finish_edit(before) {
             reset_editor(ui.ctx());
         }
@@ -137,6 +155,7 @@ impl Draft {
         if let Some(reason) = self.warning {
             ui.label(reason);
         }
+        enter && ui.memory(|m| m.has_focus(editor_id()))
     }
 }
 
