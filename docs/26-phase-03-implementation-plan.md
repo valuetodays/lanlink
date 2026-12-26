@@ -624,3 +624,11 @@ Core/Desktop 零失败、零忽略；Ubuntu D2a/D2b exact PASS，Windows D2c 两
 - 独立 peer 对端验证实际 wire：持久编号 ENTRY=1，pending SENDMSG 无 ACK，显式 peer ENTRY 后 ANSENTRY=2，重复使用原消息编号验证活跃授权后 ACK=3；另一隔离链路发送 discovery/text，保持 quiet。SIGTERM 经原 signal/STOP/owner 停止路径，要求 EXIT=4、进程成功退出、实际 UDP 端口和 Instance 可再占有、journal 重开从下一预留段分配。只有运行时 marker 与 exact 1 passed / 0 failed / 0 ignored、peer 验证及排除链路 quiet 一并满足才通过；不公布实际私有数据，不添加正式 IPC/GUI/CLI 功能。
 - CI 新增 Linux 2 分钟专门 step，普通 Linux Daemon 单测仍预计 54 passed，ignored 由 3 增至 4（该新增用例在独立 step 执行）；Windows、Core、Network、Desktop、E3c1 常规数量不变。未本地执行 cargo 或隔离网络，实际以 PR/Main CI 为准。
 - 后续 E3c2b 单独验证实际进程全部撤销/异常终止、journal 恢复；canonical account 路径及真实 Windows 私有正例保留独立验收，不将 Linux test fixture 结果推广到物理 LAN 或正式入口。E3 未整体完成，P03.04 不提前。
+
+## 39. E3c2a 独立 Main 门禁失败与实验同步修正（2026-12-26）
+
+[PR #136](https://github.com/valuetodays/lanlink/pull/136) head `485f74db0b8af95ea64005fbea6d546e862622a1` 的 [PR 产品 #394](https://github.com/valuetodays/lanlink/actions/runs/51912053912) / [Desktop #108](https://github.com/valuetodays/lanlink/actions/runs/51912053944) 四 jobs success，Ubuntu 实际隔离进程 pending 拒绝、active ACK、EXIT、排除链路 quiet 与 owner 恢复均 PASS。合并 main `01b64624da807779f0824b6815901a2d622379ea` 后，[Main 产品 #395](https://github.com/valuetodays/lanlink/actions/runs/51912482463) Windows success、Ubuntu **failure**，[Desktop #109](https://github.com/valuetodays/lanlink/actions/runs/51912482474) 双平台 success。Ubuntu D2a/D2b 与 E3c2a 无 opt-in 拒绝 PASS；E3c2a 隔离正例收到 ENTRY 与 ANSENTRY、pending 无 ACK，但发送允许文本后等待 ACK 超时，未通过正常停止与恢复的完整门禁。不可据 PR 的成功覆盖独立 Main 的失败。
+
+代码检查定位同步缺口：ANSENTRY 在 network poll 内发送，CandidateSource 必须等该 poll 返回并完成显式 readiness、activate、有效 grant 检查和消费之后才可进入稳定 active。实验 peer 以 ANSENTRY 当作 active 屏障，存在同一次 poll 内新文本仍按 pending 处理的竞态可能；此为基于代码及日志的解释，须由后续门禁验证。
+
+修正仅限 test-build 路径和隔离 controller：候选显式配置一次性 active 回调，在成功激活、有效 grant 与消费后输出并 flush 固定 `E3C2A_ACTIVE`；普通 native 准备函数无回调，普通产品 binary 不引入此入口。现有单测扩展验证 pending 无通知、active 仅一次。peer 将 discovery 与 text 两步分离，在有界等待收到实际进程 marker 后仅发送一次原编号文本，保留原 ACK 截止时间、准确 wire 编号、拒绝/隔离/退出/恢复断言，不重试、不 sleep 掩盖、不放宽授权或忽略失败。无新正式产品功能，未本地执行 cargo 或隔离网络；等待修正 PR 双平台及独立 Main 全部门禁通过才推进 E3c2b。
