@@ -15,6 +15,8 @@ mod platform;
 mod session;
 #[cfg(test)]
 mod snapshot_tests;
+#[cfg(test)]
+mod text_candidate;
 
 static STOP: AtomicBool = AtomicBool::new(false);
 

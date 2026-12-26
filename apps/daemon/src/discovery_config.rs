@@ -20,7 +20,7 @@ pub struct DiscoveryConfig {
     host: String,
 }
 
-fn alias(value: &OsStr) -> Option<String> {
+pub(super) fn alias(value: &OsStr) -> Option<String> {
     let value = value.to_str()?;
     if value.is_empty()
         || value.len() > MAX_ALIAS_BYTES
@@ -33,7 +33,7 @@ fn alias(value: &OsStr) -> Option<String> {
     Some(value.to_owned())
 }
 
-fn selection(index: &OsStr, cidr: &OsStr) -> Option<InterfaceSelection> {
+pub(super) fn selection(index: &OsStr, cidr: &OsStr) -> Option<InterfaceSelection> {
     let index_text = index.to_str()?;
     let index = index_text.parse::<u32>().ok()?;
     let (address, prefix_text) = cidr.to_str()?.split_once('/')?;

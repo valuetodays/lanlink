@@ -72,6 +72,32 @@ impl<'a> PacketOwner<'a> {
     }
 }
 
+// Internal test seam for transferring the recovered journal to a candidate
+// source without releasing the very same Instance. No binary dispatch yet.
+// Rust drops fields in declaration order: source (journal) before Instance.
+#[cfg(test)]
+struct CandidateOwner<S> {
+    source: S,
+    _instance: Instance,
+}
+
+#[cfg(test)]
+fn recover_candidate_at<S>(
+    mut instance: Instance,
+    directory: &Path,
+    bind: impl FnOnce(PersistentPacketNumbers) -> io::Result<S>,
+) -> io::Result<CandidateOwner<S>> {
+    let PacketOwner {
+        numbers,
+        _instance: _,
+    } = PacketOwner::recover(&mut instance, directory)?;
+    let source = bind(numbers)?;
+    Ok(CandidateOwner {
+        source,
+        _instance: instance,
+    })
+}
+
 pub fn execute(action: Action) -> io::Result<()> {
     // Exactly the production IPC ownership namespace, even though maintenance
     // itself is local and does not start the server polling loop.
@@ -210,6 +236,78 @@ mod tests {
         assert!(Instance::acquire(&fixture.namespace).is_err());
         let mut next = PacketOwner::recover(_instance, &fixture.directory).unwrap();
         assert_eq!(next.allocate().unwrap(), RESERVATION_SIZE + 1);
+    }
+
+    #[test]
+    fn candidate_handoff_keeps_same_instance_and_journal_until_source_drop() {
+        use std::cell::Cell;
+        use std::rc::Rc;
+
+        struct SourceProbe {
+            numbers: PersistentPacketNumbers,
+            namespace: String,
+            held_on_drop: Rc<Cell<bool>>,
+        }
+
+        impl Drop for SourceProbe {
+            fn drop(&mut self) {
+                self.held_on_drop
+                    .set(Instance::acquire(&self.namespace).is_err());
+            }
+        }
+
+        let fixture = Fixture::new();
+        let mut instance = fixture.acquire();
+        provision_at(&mut instance, &fixture.directory).unwrap();
+        let held_on_drop = Rc::new(Cell::new(false));
+        let mut candidate = recover_candidate_at(instance, &fixture.directory, |numbers| {
+            assert!(Instance::acquire(&fixture.namespace).is_err());
+            Ok(SourceProbe {
+                numbers,
+                namespace: fixture.namespace.clone(),
+                held_on_drop: Rc::clone(&held_on_drop),
+            })
+        })
+        .unwrap();
+        assert_eq!(candidate.source.numbers.allocate().unwrap(), 1);
+        assert!(Instance::acquire(&fixture.namespace).is_err());
+        assert!(PersistentPacketNumbers::open(&fixture.journal()).is_err());
+        drop(candidate);
+        assert!(held_on_drop.get());
+        let mut instance = fixture.acquire();
+        let mut recovered = PacketOwner::recover(&mut instance, &fixture.directory).unwrap();
+        assert_eq!(recovered.allocate().unwrap(), RESERVATION_SIZE + 1);
+    }
+
+    #[test]
+    fn candidate_bind_failure_burns_reservation_and_releases_instance() {
+        let fixture = Fixture::new();
+        let mut instance = fixture.acquire();
+        provision_at(&mut instance, &fixture.directory).unwrap();
+        let result = recover_candidate_at(instance, &fixture.directory, |mut numbers| {
+            assert!(Instance::acquire(&fixture.namespace).is_err());
+            assert_eq!(numbers.allocate().unwrap(), 1);
+            Err::<(), _>(io::Error::other("synthetic bind failure"))
+        });
+        assert!(result.is_err());
+        let mut instance = fixture.acquire();
+        let mut recovered = PacketOwner::recover(&mut instance, &fixture.directory).unwrap();
+        assert_eq!(recovered.allocate().unwrap(), RESERVATION_SIZE + 1);
+    }
+
+    #[test]
+    fn candidate_missing_history_never_provisions_or_invokes_binder() {
+        let fixture = Fixture::new();
+        let instance = fixture.acquire();
+        let mut invoked = false;
+        let result = recover_candidate_at(instance, &fixture.directory, |_| {
+            invoked = true;
+            Ok(())
+        });
+        assert!(result.is_err());
+        assert!(!invoked);
+        assert!(!fixture.journal().exists());
+        drop(fixture.acquire());
     }
 
     #[test]
