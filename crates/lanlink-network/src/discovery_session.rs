@@ -332,7 +332,26 @@ fn queue_error(error: SendError) -> TextQueueError {
     }
 }
 
+/// One consumer owned by one explicit activation. Calls are synchronous on
+/// the session owner: do not block on IPC, re-enter the owner or log payloads.
+/// A consumer must check the supplied epoch against its current subscriptions.
+pub trait TextConsumer: Send {
+    fn is_live(&self, epoch: u64) -> bool;
+
+    /// Return true only after bounded admission to at least one live consumer.
+    fn accept(&mut self, epoch: u64, item: ReceivedText) -> bool;
+
+    /// Invalidate queued and in-flight delivery for this peer before returning.
+    /// A consumer without per-peer cancellation must invalidate all text streams.
+    fn revoke_peer(&mut self, epoch: u64, peer: &PeerKey);
+
+    /// Invalidate this consumer's queues and in-flight delivery, including on
+    /// failed activation. Bytes already delivered cannot be recalled.
+    fn close(&mut self);
+}
+
 struct TextReceiver {
+    consumer: Option<Box<dyn TextConsumer>>,
     selection: InterfaceSelection,
     policy: TextPolicy,
     inbox: TextInbox,
@@ -383,6 +402,9 @@ impl<T: Transport> Session<T> {
         self.pending_text = None;
         self.last_poll = None;
         if let Some(text) = self.text.as_mut() {
+            if let Some(mut consumer) = text.consumer.take() {
+                consumer.close();
+            }
             text.policy.close();
             text.inbox.close();
             text.retry_cursor = None;
@@ -454,14 +476,27 @@ impl<T: Transport> Session<T> {
     }
 
     fn activate_text(&mut self) -> io::Result<()> {
-        let result = self.activate_text_inner();
+        self.activate_text_with(None)
+    }
+
+    fn activate_text_with(
+        &mut self,
+        mut consumer: Option<Box<dyn TextConsumer>>,
+    ) -> io::Result<()> {
+        let result = self.activate_text_inner(&mut consumer);
         if result.is_err() {
+            if let Some(mut rejected) = consumer {
+                rejected.close();
+            }
             self.abort();
         }
         result
     }
 
-    fn activate_text_inner(&mut self) -> io::Result<()> {
+    fn activate_text_inner(
+        &mut self,
+        consumer: &mut Option<Box<dyn TextConsumer>>,
+    ) -> io::Result<()> {
         let pending = self
             .pending_text
             .take()
@@ -483,13 +518,24 @@ impl<T: Transport> Session<T> {
         }
         let policy = TextPolicy::new(now, &snapshot, pending.selection, &pending.allowlist, table)
             .map_err(|_| invalid("text candidate not currently authorized"))?;
+        let inbox = match consumer.as_ref() {
+            Some(sink) => {
+                if !sink.is_live(pending.epoch) {
+                    return Err(invalid("text consumer unavailable for current epoch"));
+                }
+                TextInbox::new_direct(ReceivePolicy::default())
+            }
+            None => TextInbox::new(ReceivePolicy::default()),
+        }
+        .map_err(|_| invalid("invalid text receive policy"))?;
+        let send = SendState::new(pending.epoch).map_err(|_| invalid("invalid text send epoch"))?;
         self.text = Some(TextReceiver {
+            consumer: consumer.take(),
             selection: pending.selection,
             policy,
-            inbox: TextInbox::new(ReceivePolicy::default())
-                .map_err(|_| invalid("invalid text receive policy"))?,
+            inbox,
             epoch: pending.epoch,
-            send: SendState::new(pending.epoch).map_err(|_| invalid("invalid text send epoch"))?,
+            send,
             retry_cursor: None,
             retry_first: false,
             closed_results: Vec::new(),
@@ -538,6 +584,9 @@ impl<T: Transport> Session<T> {
             .refresh(now, &snapshot, table, changes)
             .map_err(|_| invalid("text authorization refresh failed"))?;
         for peer in text.policy.take_revoked() {
+            if let Some(consumer) = text.consumer.as_mut() {
+                consumer.revoke_peer(text.epoch, &peer);
+            }
             text.inbox.revoke_peer(&peer);
             text.send.invalidate_peer(&peer);
         }
@@ -573,10 +622,18 @@ impl<T: Transport> Session<T> {
         let Some(peer) = peer else {
             return Ok(());
         };
-        let outcome = text
-            .inbox
-            .receive(now, ingress, Some(&peer), bytes)
-            .map_err(|_| invalid("text inbox admission failed"))?;
+        let outcome = match text.consumer.as_mut() {
+            Some(consumer) => {
+                let epoch = text.epoch;
+                let live = consumer.is_live(epoch);
+                text.inbox
+                    .receive_to(now, ingress, Some(&peer), bytes, live, |item| {
+                        consumer.accept(epoch, item)
+                    })
+            }
+            None => text.inbox.receive(now, ingress, Some(&peer), bytes),
+        }
+        .map_err(|_| invalid("text inbox admission failed"))?;
         if outcome.disposition == ReceiveDisposition::IncomingAck {
             text.send.receive_ack(
                 text.epoch,
@@ -989,6 +1046,14 @@ impl DiscoverySession {
         self.inner.activate_text()
     }
 
+    /// Same one-shot grant checks as activate_text, plus a live consumer
+    /// for the persistent epoch. No fallback to buffered reception. On error
+    /// the candidate consumer is closed and the entire session is revoked.
+    /// On success the owner retains the consumer until stop, abort or drop.
+    pub fn activate_text_direct(&mut self, consumer: Box<dyn TextConsumer>) -> io::Result<()> {
+        self.inner.activate_text_with(Some(consumer))
+    }
+
     /// Current explicit grant count after a successful poll. None for
     /// discovery-only, pending, or terminated sessions. No I/O or grant.
     pub fn text_authorized_count(&self) -> Option<usize> {
@@ -1013,6 +1078,8 @@ impl DiscoverySession {
     /// poll. None for discovery-only, pending, or terminated sessions.
     /// Does not poll, grant, send, acknowledge, or remove dedup records.
     /// The caller owns this volatile batch and must discard it on revocation.
+    /// Direct mode delivers synchronously during poll, so received is empty
+    /// and this method still transfers terminal send statuses.
     /// Terminal send status is not proof of delivery or user reading.
     pub fn take_text_batch(&mut self) -> Option<TextBatch> {
         self.inner.take_text_batch()
@@ -1236,6 +1303,7 @@ mod tests {
         )
         .unwrap();
         session.text = Some(TextReceiver {
+            consumer: None,
             selection: selection(),
             policy,
             inbox: TextInbox::new(ReceivePolicy::default()).unwrap(),
@@ -2739,6 +2807,7 @@ mod tests {
         )
         .unwrap();
         session.text = Some(TextReceiver {
+            consumer: None,
             selection: selected,
             policy,
             inbox: TextInbox::new(ReceivePolicy::default()).unwrap(),
