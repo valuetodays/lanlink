@@ -3,6 +3,7 @@ use crate::discovery::{DiscoveryOwner, Source};
 #[cfg(test)]
 use crate::session::PeerFixture;
 use crate::session::{Progress, Session, Transport, UsersOwner};
+use crate::text_delivery::connection::Endpoint;
 use lanlink_core::peer_table::PeerTable;
 use lanlink_core::subscriptions::Hub;
 use lanlink_ipc::linux::{
@@ -216,7 +217,7 @@ impl Drop for OwnershipLock {
 pub struct Instance {
     // Close connections and listener before removing socket and releasing lock.
     sessions: Vec<Session<UnixStream>>,
-    hub: Hub,
+    pub(super) hub: Hub,
     users: UsersOwner,
     #[cfg(test)]
     peer_fixture: PeerFixture,
@@ -287,7 +288,7 @@ impl Instance {
 
     #[cfg(test)]
     pub fn poll(&mut self) -> io::Result<()> {
-        self.poll_sessions(None)
+        self.poll_sessions(None, None)
     }
 
     pub fn poll_discovery(
@@ -298,11 +299,21 @@ impl Instance {
             return Ok(false);
         }
         let revoked = discovery.poll(&mut self.hub);
-        self.poll_sessions(discovery.peers())?;
+        self.poll_sessions(discovery.peers(), None)?;
         Ok(revoked)
     }
 
-    fn poll_sessions(&mut self, peers: Option<&PeerTable>) -> io::Result<()> {
+    pub(super) fn probe_text(&mut self) {
+        for session in &mut self.sessions {
+            session.probe_text();
+        }
+    }
+
+    pub(super) fn poll_sessions(
+        &mut self,
+        peers: Option<&PeerTable>,
+        bound: Option<Endpoint<'_>>,
+    ) -> io::Result<()> {
         // Bound accept work, including rejected peers, to one batch per tick.
         for _ in 0..MAX_CONNECTIONS {
             if self.sessions.len() >= MAX_CONNECTIONS {
@@ -316,7 +327,8 @@ impl Instance {
                 Err(error) => return Err(error),
             }
         }
-        if let Some(next) = self.fixture_tick
+        if bound.is_none()
+            && let Some(next) = self.fixture_tick
             && Instant::now() >= next
         {
             // Explicitly enabled test source, fixed synthetic body, no catch-up
@@ -328,19 +340,20 @@ impl Instance {
         }
         #[cfg(test)]
         let peers = peers.or_else(|| self.peer_fixture.peers());
+        let mut endpoint = bound.unwrap_or(Endpoint::Ordinary(&mut self.hub, peers));
         let mut index = 0;
         while index < self.sessions.len() {
             if STOP.load(Ordering::Relaxed) {
                 break;
             }
-            match self.sessions[index].poll(&mut self.hub, &mut self.users, peers) {
+            match self.sessions[index].poll_using(&mut endpoint, &mut self.users) {
                 Ok(Progress::Pending) => index += 1,
                 Ok(Progress::Stop) => {
                     STOP.store(true, Ordering::Relaxed);
                     break;
                 }
                 Ok(Progress::Close) | Err(_) => {
-                    self.sessions.swap_remove(index).unsubscribe(&mut self.hub);
+                    endpoint.release(self.sessions.swap_remove(index))?;
                 }
             }
         }
