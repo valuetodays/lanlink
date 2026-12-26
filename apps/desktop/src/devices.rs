@@ -498,8 +498,10 @@ impl DevicesPanel {
                     ui.label(format!("Interface scope: {}", row.key.interface_scope));
                     ui.label(format!("State: {}", state_label(row.peer.state)));
                     ui.separator();
-                    self.inbox.draw(ui, &row.key);
-                    self.draft.draw(ui);
+                    let key = row.key.clone();
+                    let online = row.peer.state == PeerState::Online;
+                    self.inbox.draw(ui, &key);
+                    self.inbox.compose(ui, &key, online, &mut self.draft);
                 } else {
                     ui.label("Refreshing device observation...");
                 }
