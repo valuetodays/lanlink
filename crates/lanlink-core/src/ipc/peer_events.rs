@@ -40,7 +40,7 @@ fn parse_kind(value: &str) -> Result<ChangeKind, ProtocolError> {
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct KeyWire {
+pub(super) struct KeyWire {
     interface_scope: u32,
     ipv4: String,
     port: u16,
@@ -61,7 +61,7 @@ impl From<&PeerKey> for KeyWire {
 }
 
 impl KeyWire {
-    fn into_key(self) -> Result<PeerKey, ProtocolError> {
+    pub(super) fn into_key(self) -> Result<PeerKey, ProtocolError> {
         let ip: Ipv4Addr = self.ipv4.parse().map_err(|_| ProtocolError::InvalidFrame)?;
         if ip.to_string() != self.ipv4 {
             return Err(ProtocolError::InvalidFrame);
