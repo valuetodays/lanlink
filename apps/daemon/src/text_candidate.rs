@@ -46,19 +46,13 @@ impl TextCandidateConfig {
         let name = alias(name)?;
         let host = alias(host)?;
         let subnet = Subnet::new(selection.address, selection.prefix).ok()?;
-        let peers = args.get(9..)?;
-        if peers.is_empty()
-            || !peers.len().is_multiple_of(4)
-            || peers.len() / 4 > MAX_AUTHORIZED_PEERS
-        {
+        let (peers, remainder) = args.get(9..)?.as_chunks::<4>();
+        if peers.is_empty() || !remainder.is_empty() || peers.len() > MAX_AUTHORIZED_PEERS {
             return None;
         }
         let mut unique = BTreeSet::new();
         let mut allowlist = Vec::new();
-        for chunk in peers.chunks_exact(4) {
-            let [flag, endpoint, sender, remote_host] = chunk else {
-                return None;
-            };
+        for [flag, endpoint, sender, remote_host] in peers {
             if flag != "--peer" {
                 return None;
             }
