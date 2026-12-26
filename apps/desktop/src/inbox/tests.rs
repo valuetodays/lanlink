@@ -5,6 +5,9 @@ use lanlink_core::ipmsg_text::TextEncoding;
 use lanlink_core::text_send::{MessageId, SendStatus};
 use std::time::{Duration, Instant};
 
+#[cfg(target_os = "linux")]
+mod private_receive;
+
 fn key() -> PeerKey {
     PeerKey {
         interface_scope: 1,
