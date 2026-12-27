@@ -26,7 +26,7 @@
 | P03 | F01 文本收发 | 跨平台及飞秋双向文本，确认、去重、超时 | in-progress（[P03 §68](26-phase-03-implementation-plan.md)，Windows D2c 和实机待验收） |
 | P04 | F02 图片收发 | 目标飞秋实际扩展研究，双向图片消息、格式/大小限制、接收内容验证 | planned |
 | P05 | F03 文件收发 | 跨平台及飞秋双向文件、进度、取消、完整性验证及路径保护；近期里程碑 | planned |
-| P06 | 跨平台 Desktop | 框架实测选型、聊天界面、托盘、中文输入、皮肤与高 DPI；复用 Daemon | in-progress（[Desktop 06A～06C 设计与验证](27-desktop-06a-conversation.md)，实机暂缓） |
+| P06 | 跨平台 Desktop | 框架实测选型、聊天界面、托盘、中文输入、皮肤与高 DPI；复用 Daemon | in-progress（[Desktop 06A～06C 设计与验证](27-desktop-06a-conversation.md)、[02D](28-desktop-02d-window.md)，实机暂缓） |
 | P07 | 可观测性与性能 | 可关闭 Prometheus、Grafana、资源与吞吐基线、长时稳定性测试 | planned |
 | P08 | 正式发布 | 安全门槛、Windows/Linux 实机与兼容性验收、打包及发布 | planned |
 

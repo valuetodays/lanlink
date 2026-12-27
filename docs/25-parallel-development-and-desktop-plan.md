@@ -2,7 +2,7 @@
 
 确认：2026-12-25（北京时间），维护者批准。状态：in-progress（第一批启动），不是 P02 完成或 Desktop 验收。基线 main `35327b3b9a240aebbdc20e5a539088fa58821168`，[PR #86](https://github.com/valuetodays/lanlink/pull/86)，[main CI #263](https://github.com/valuetodays/lanlink/actions/runs/51697425162) Windows/Ubuntu jobs 及 P02.07A 单测与下载预检均 success。
 
-2026-12-27 续订顺序见 [Desktop 06A～06C 会话与后续研发顺序](27-desktop-06a-conversation.md)。06A～06C 的自动化证据见 §7、§9、§11。当前采用单窗口多草稿切换，应用内提示和窗口关注请求已接入。多窗口、原生通知中心及真实系统体验未验收。下一步为 02D。原功能编号与验收边界保留。
+2026-12-27 续订顺序见 [Desktop 06A～06C 会话与后续研发顺序](27-desktop-06a-conversation.md)。06A～06C 的自动化证据见 §7、§9、§11。当前采用单窗口多草稿切换，应用内提示和窗口关注请求已接入。多窗口、原生通知中心及真实系统体验未验收。[Desktop 02D 窗口及托盘](28-desktop-02d-window.md) 自动化门禁已通过，真实托盘及多屏缩放等待集中验收。下一步为 04A。原功能编号与验收边界保留。
 
 ## 0. 2026-12-25 产品入口与优先级澄清（维护者最新决定，覆盖下文旧批次顺序）
 
