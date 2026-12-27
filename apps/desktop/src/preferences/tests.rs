@@ -155,6 +155,10 @@ mod settings {
             self.frame(vec![]);
             self.frame(vec![]);
             let output = self.frame(vec![]);
+            let visible = output.shapes.iter().any(|shape| {
+                matches!(&shape.shape, egui::Shape::Text(t) if t.galley.text() == label)
+            });
+            assert!(visible, "missing settings control {label}");
             click(&output, label, |events| {
                 self.frame(events);
             });
@@ -257,13 +261,19 @@ mod settings {
         assert_eq!(window.session.error, Some(Failure::Changed));
         assert_eq!(window.draft().nickname, "local");
         assert!(!window.alerts && window.session.current.value.nickname.is_empty());
-        window.press("Save settings");
+        let output = window.frame(vec![]);
+        assert!(!output.shapes.iter().any(|shape| {
+            matches!(&shape.shape, egui::Shape::Text(t) if t.galley.text() == "Save settings")
+        }));
+        window.session.start(false, true);
         assert!(window.session.work.is_none());
+        assert!(window.session.editing(), "conflict closed the editor");
+        assert_eq!(window.draft().nickname, "local");
         assert_eq!(
             Document::load(&directory).unwrap().value.nickname,
             "external"
         );
-        window.press("Discard edits and reload from disk");
+        window.press("Reload from disk");
         window.finish();
         assert!(window.alerts && !window.session.editing());
         assert_eq!(window.session.current.value.nickname, "external");

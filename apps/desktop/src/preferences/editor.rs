@@ -80,18 +80,19 @@ impl Editor {
         }
         if let Some(reason) = error {
             ui.label(reason.label());
-            if ui.button("Discard edits and reload from disk").clicked() {
-                return Action::Reload;
-            }
+            ui.small("Reloading will discard your edits.");
         }
         let invalid = self.draft.invalid_name();
         if let Some(message) = invalid {
             ui.label(message);
         }
         ui.horizontal_wrapped(|ui| {
-            let valid = invalid.is_none() && error.is_none();
-            if ui
-                .add_enabled(valid, egui::Button::new("Save settings"))
+            if error.is_some() {
+                if ui.button("Reload from disk").clicked() {
+                    return Action::Reload;
+                }
+            } else if ui
+                .add_enabled(invalid.is_none(), egui::Button::new("Save settings"))
                 .clicked()
             {
                 return Action::Save;
