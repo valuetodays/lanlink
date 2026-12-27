@@ -72,3 +72,16 @@ GUI 是主入口，CLI 供调试、自动化和无桌面环境使用。只由 Da
 - A2 的会话为 1。Desktop 序列 1、CLI 序列 2 分别对应包号 4、5。先确认 5，CLI 单条 JSON 返回 ack_matched，退出 0。后续入站 203 收到包号 6 的 ACK，Desktop 仍等待 4，只有确认 4 后自己的发送记录才终结。随后收到对端 EXIT，关闭、清空并验证同 journal 后续编号。CLI 日志检查未发现合成正文、目标地址和名称编码。
 - A3 不发这两个 ACK。对端观测两条原字节重试后仅 SIGKILL 自有 Daemon。CLI 退出 12，stderr 为 DISCONNECTED，stdout 保留已受理 ID 和 outcome_unknown。Desktop 清空会话和记录，标记发送中断并请求清理草稿。端口可重新绑定，两条链路观察期安静。此用例没有在空目录重建身份。
 - [产品 #533 Ubuntu 日志](https://github.com/valuetodays/lanlink/actions/runs/52116853496/job/161152353412) 保留 D2b 队列溢出、迟到 ACK 与撤销，E3c2b2 原 journal 强退后新授权与线号 4097～4100。原有 C1b2/C2c/D 正式前台路径仍各自运行。客户端断线清理与普通事件重连分开验收。此处没有真实窗口跨机体验或 Windows 文本正例。
+
+## 6. A4 实际构建与独立 P03 候选
+
+[PR #190](https://github.com/valuetodays/lanlink/pull/190) head `efba103b90f55a9a9d041d7e78624097d0303c5d`，产品 [#534](https://github.com/valuetodays/lanlink/actions/runs/52116910864)、Desktop [#223](https://github.com/valuetodays/lanlink/actions/runs/52116910847)。独立 main `c2137ac7ddfc38d650c863189b18857a2f91a764`，产品 [#535](https://github.com/valuetodays/lanlink/actions/runs/52117552382)、Desktop [#224](https://github.com/valuetodays/lanlink/actions/runs/52117552414)。两轮 Windows 和 Ubuntu 均成功。
+
+固定上述 main push 为 P03 首个综合验收候选，版本 0.1.0-dev、标签 none、两次运行均 attempt 1。产品保留 [schema 2，Desktop 另有配套归档](14-build-provenance.md#8-p0305a4-独立-desktop-配套归档)。表中链接为 GitHub 原始 ZIP，须有下载权限。完整 SHA-256 和运行标识见 [固定清单](../tools/p03-05/candidate.json)。
+
+| 平台 | 产品 #535 | Desktop #224 |
+| --- | --- | --- |
+| Windows x64 | [17978579301](https://github.com/valuetodays/lanlink/actions/runs/52117552382/artifacts/17978579301) | [17979846607](https://github.com/valuetodays/lanlink/actions/runs/52117552414/artifacts/17979846607) |
+| Ubuntu x64 | [17979148940](https://github.com/valuetodays/lanlink/actions/runs/52117552382/artifacts/17979148940) | [17980040644](https://github.com/valuetodays/lanlink/actions/runs/52117552414/artifacts/17980040644) |
+
+GitHub 返回四包到期日均为 2027-01-26 UTC。已核对两个 workflow 的提交、分支、ID、摘要、各自下载验证和离线构建身份。两平台分别运行四项 Desktop 归档测试，覆盖校验和、缺失、重复、越界和身份混用。独立候选只用于验收，未签名或发布，未做字节级独立重建。配套复验和脱敏报告按 [A5 操作说明](../tools/p03-05/README.md) 执行。P02 #249 固定值不变。
