@@ -310,6 +310,31 @@ def private_receive():
         env=env, check=True, timeout=80,
     )
 
+    verify_send_timing(env)
+
+
+def verify_send_timing(env):
+    # Only the last crate gets the cfg. Keep the normal Release artifacts untouched.
+    with tempfile.TemporaryDirectory(prefix="lanlink-send-timing-") as path:
+        root = Path(path).resolve()
+        target = root / "target"
+        options = ["--locked", "--offline", "--release", "-p", "lanlink", "--bin", "lanlink",
+                   "--target-dir", str(target), "--", "--cfg", "lanlink_ci_timing"]
+        subprocess.run(["cargo", "clippy", *options, "-D", "warnings"], check=True, timeout=180)
+        subprocess.run(["cargo", "rustc", *options], check=True, timeout=180)
+        timed = (target / "release/lanlink").resolve(strict=True)
+        require(not timed.samefile(CLI), "timing and product binaries must be separate")
+        with_logs = dict(env, LANLINK_LOG_DIR=str(root))
+        info = subprocess.check_output([CLI, "--build-info"], env=with_logs, timeout=5)
+        require(info and info == subprocess.check_output(
+            [timed, "--build-info"], env=with_logs, timeout=5,
+        ), "timing build metadata mismatch")
+        subprocess.run(
+            [sys.executable, "tools/p02-04/verify-linux-isolation.py",
+             "--candidate-test", DAEMON.resolve(strict=True), "--timed-cli", timed],
+            env=env, check=True, timeout=80,
+        )
+
 
 def main():
     start = time.monotonic()
