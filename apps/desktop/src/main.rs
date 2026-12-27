@@ -46,7 +46,7 @@ impl eframe::App for Desktop {
             egui::Popup::close_all(ctx);
         }
         egui::CentralPanel::default().show(ctx, |ui| {
-            if self.exit_dialog.pending() {
+            if self.exit_dialog.pending() || self.preferences.editing() {
                 ui.disable();
             }
             ui.heading("LanLink");
@@ -69,10 +69,14 @@ impl eframe::App for Desktop {
             }
             ui.separator();
             self.preferences.draw(ui, self.devices.message_alerts());
-            self.devices.draw(ui);
+            if !self.preferences.editing() {
+                self.devices.draw(ui);
+            }
         });
         if self.exit_dialog.pending() {
             self.exit_dialog.draw(ctx);
+        } else if self.preferences.editing() {
+            self.preferences.dialog(ctx);
         } else {
             if !self.status_dialog.is_open() && !egui::Popup::is_any_open(ctx) {
                 self.devices.draw_toast(ctx);

@@ -8,7 +8,7 @@ pub(super) const LIMIT: usize = 16 * 1024;
 
 #[derive(Clone, Copy, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
-enum Theme {
+pub(super) enum Theme {
     #[default]
     Light,
     Dark,
@@ -31,14 +31,14 @@ enum LogLevel {
 pub(super) struct Preferences {
     version: u32,
     #[serde(default)]
-    nickname: String,
+    pub(super) nickname: String,
     #[serde(default)]
-    device_alias: String,
+    pub(super) device_alias: String,
     #[serde(default)]
     interface_hint: String,
     #[serde(default)]
-    theme: Theme,
-    font_size: Option<u8>,
+    pub(super) theme: Theme,
+    pub(super) font_size: Option<u8>,
     #[serde(default)]
     pub(super) message_alerts: bool,
     log_level: Option<LogLevel>,
@@ -85,12 +85,21 @@ fn local_directory(value: &str) -> bool {
 }
 
 impl Preferences {
+    pub(super) fn invalid_name(&self) -> Option<&'static str> {
+        if !clean(&self.nickname, 64) {
+            return Some("Check the nickname on the Profile tab.");
+        }
+        if !clean(&self.device_alias, 64) {
+            return Some("Check the device name on the Profile tab.");
+        }
+        None
+    }
+
     fn validate(&self) -> Result<(), Failure> {
         if self.version != 1 {
             return Err(Failure::Version);
         }
-        if !clean(&self.nickname, 64)
-            || !clean(&self.device_alias, 64)
+        if self.invalid_name().is_some()
             || !clean(&self.interface_hint, 128)
             || self.font_size.is_some_and(|n| !(12..=24).contains(&n))
             || self
