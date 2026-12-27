@@ -311,6 +311,9 @@ def private_receive():
     )
 
     verify_send_timing(env)
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "p03-05"))
+    from poll_comparison import compare
+    compare(DAEMON.resolve(strict=True), CLI.resolve(strict=True), env)
 
 
 def verify_send_timing(env):

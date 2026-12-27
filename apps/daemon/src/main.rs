@@ -27,7 +27,14 @@ static STOP: AtomicBool = AtomicBool::new(false);
 fn run_until(stop: &AtomicBool, mut poll: impl FnMut() -> io::Result<()>) -> io::Result<()> {
     while !stop.load(Ordering::Relaxed) {
         poll()?;
-        let interval = if cfg!(windows) { 10 } else { 50 };
+        // The Linux comparison sets this cfg only on disposable CI binaries.
+        let interval = if cfg!(windows) || cfg!(lanlink_ci_poll_ms = "10") {
+            10
+        } else if cfg!(lanlink_ci_poll_ms = "20") {
+            20
+        } else {
+            50
+        };
         thread::sleep(Duration::from_millis(interval));
     }
     Ok(())
