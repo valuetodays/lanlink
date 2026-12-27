@@ -78,3 +78,12 @@ Actions ZIP 不保留 executable bit，Linux 需 chmod。测试机器不需要�
 Desktop 是独立 Cargo 包。Settings → About 的复制请求及离线 `lanlink-desktop --build-info` 复用 §1 字段顺序。产品名和版本取自 apps/desktop/Cargo.toml，其余四项取自 Core 编译期常量。查询在创建窗口、托盘、日志和 IPC 前返回。
 
 Desktop CI 在编译前核对 checkout HEAD 和 GITHUB_SHA。pull_request 的实际检出可为合成合并提交，不能用分支末次提交替代。分支构建注入 none，手动按标签运行时核对标签指向。两平台执行 Release 文件并逐行验证结果，见 [04B6 实测](30-desktop-04b-settings.md)。本批保留 §6 双程序归档，未将 Desktop 加入产品 ZIP，未创建发布标签或签名。
+
+## 8. P03.05A4 独立 Desktop 配套归档
+
+延续 §6 的产品 schema 2。Desktop 工作流另上传 `lanlink-desktop-<runner.os>-<checkout SHA>-<attempt>`，保留 30 天。每个系统按同一次 main push 的提交配套使用两个 ZIP。Desktop 只提供 Release，构建命令为 `cargo build --manifest-path apps/desktop/Cargo.toml --release --locked`，使用仓库固定的 Rust 与独立 Cargo.lock。产品仍按原工作流和根 Cargo.lock 构建。
+
+- Desktop ZIP 仅含平台对应的 lanlink-desktop 或 lanlink-desktop.exe、build-info.txt、DESKTOP-MANIFEST.txt、LICENSE 和 SHA256SUMS。清单固定 schema 1，记录提交、工作流 run 和 attempt、触发事件、标签、版本、目标、profile 和命令。SHA256SUMS 覆盖其余四项。
+- tools/desktop/candidate.py 复用 tools/ci/download_artifact.py 的下载流程。先核对上传步骤输出的 ZIP SHA-256，再检查文件集合、大小上限、内部校验和及预期身份，只写出白名单内的可执行文件，在独立目录运行 --build-info。禁止回退构建目录、解压任意路径或将下载凭据传给 binary。
+- 仅使用核对通过的独立 main 产品和 Desktop 运行。两个 run ID 不同，两个 attempt 独立取值，提交、版本、目标及标签须相符。PR 合成提交只验证流程。归档过期或缺失时停止，不能用同名文件替代。允许离线保留原始 ZIP 并按固定摘要复验。
+- 复核范围为源码、锁文件、工具链、命令、归档字节和报告，未验证跨主机重新构建字节完全一致。无签名、正式发布或 P02 候选变更。选择和测试证据见 [综合验收](31-phase-03-integrated-acceptance.md)。
