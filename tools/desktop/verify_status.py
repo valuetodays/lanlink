@@ -127,7 +127,24 @@ def cycle(root, env):
         print("[PASS] actual Linux window and independent daemon lifecycle", flush=True)
 
 
-def watch_cycle(root, env, mode):
+def verify_disabled_text(env):
+    status = [str(CLI), "textstatus", "--json"]
+    disabled = '{"ok":true,"state":"disabled","session":null}\n'
+    denied = '{"ok":false,"error":"ACCESS_DENIED"}\n'
+    invoke(status, env, 0, disabled, timeout=6)
+    invoke([str(CLI), "receivetext", "--timeout", "1", "--json"],
+           env, 4, stderr=denied, timeout=6)
+    target = "1/192.0.2.2:2425/616c6c6f776564/686f7374"
+    result = subprocess.run(
+        [str(CLI), "sendtext", "--subscribe", "--stdin", "--json", "--to", target],
+        env=env, input="private-disabled-body", text=True, capture_output=True, timeout=6,
+    )
+    require(result.returncode == 4 and not result.stdout and result.stderr == denied,
+            "disabled send did not fail closed")
+    invoke(status, env, 0, disabled, timeout=6)
+
+
+def watch_cycle(root, env, mode, *, crash=False):
     # Separate from the manual query log-count checks. No LAN or fixture source.
     invoke([str(CLI), "status"], env, 3, stderr="Error: NOT_RUNNING\n")
     prefix = mode[2:]
@@ -166,8 +183,15 @@ def watch_cycle(root, env, mode):
                     require(watch.wait(timeout=10) == 0, "subscription probe exit failed")
                 require(proc.poll() is None, "watch unexpectedly stopped daemon")
                 invoke([str(CLI), "status"], env, 0, "running\n")
-                invoke([str(CLI), "stop"], env, 0, "stopped\n")
-                require(proc.wait(timeout=10) == 0, "watch daemon exit failed")
+                if crash:
+                    verify_disabled_text(env)
+                if crash and index == 1:
+                    require(watch.poll() is None and proc.poll() is None, "lost owner before kill")
+                    proc.kill()
+                    require(proc.wait(timeout=10) != 0, "expected abnormal daemon exit")
+                else:
+                    invoke([str(CLI), "stop"], env, 0, "stopped\n")
+                    require(proc.wait(timeout=10) == 0, "watch daemon exit failed")
             finally:
                 if proc.poll() is None:
                     proc.kill()
@@ -194,7 +218,16 @@ def watch_cycle(root, env, mode):
         require(logs.count("event=devices_checked") - before.count("event=devices_checked") == 2,
                 "expected a fresh device query after both connections")
     require(str(root) not in logs, "log path leaked")
-    print(f"[PASS] {prefix}: absent, connect, daemon exit, reconnect; independent daemon", flush=True)
+    if crash:
+        invoke([str(CLI), "status"], env, 3, stderr="Error: NOT_RUNNING\n")
+        records = b"".join(path.read_bytes() for path in root.glob("*.log"))
+        require(b"command_completed" in records and b"private-disabled-body" not in records
+                and b"192.0.2." not in records and b"616c6c6f776564" not in records,
+                "missing CLI log or leaked private values")
+        print("[PASS] P03.05A1 owned daemon killed, Desktop reconnected, "
+              "CLI text denied before and after restart, private logs", flush=True)
+    else:
+        print(f"[PASS] {prefix}: absent, connect, daemon exit, reconnect; independent daemon", flush=True)
 
 
 def test_binary(name, *selection):
@@ -281,6 +314,10 @@ def main():
             cycle(root, env)
             watch_cycle(root, env, "--watch-probe")
             watch_cycle(root, env, "--live-probe")
+            recovery = root / "recovery"
+            recovery.mkdir(mode=0o700)
+            watch_cycle(recovery, dict(env, LANLINK_LOG_DIR=str(recovery)), "--live-probe",
+                        crash=True)
         if sys.platform == "linux":
             private_receive()
         code = 0
