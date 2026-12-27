@@ -16,12 +16,14 @@ mod dialogs;
 mod draft;
 mod inbox;
 mod live_devices;
+mod shell;
 mod status;
 mod text_status;
 mod toast;
 mod watch;
 
 struct Desktop {
+    shell: shell::Shell,
     panel: StatusPanel,
     devices: LiveDevices,
     status_dialog: dialogs::StatusDialog,
@@ -35,6 +37,7 @@ impl eframe::App for Desktop {
         self.panel.poll();
         self.devices.poll();
         self.exit_dialog.intercept_close(ctx);
+        self.shell.update(ctx, &mut self.exit_dialog);
         if self.exit_dialog.pending() {
             self.status_dialog.dismiss();
             egui::Popup::close_all(ctx);
@@ -44,6 +47,9 @@ impl eframe::App for Desktop {
                 ui.disable();
             }
             ui.heading("LanLink");
+            if self.shell.tray_unavailable() {
+                ui.small("Tray unavailable. Use the taskbar or launch LanLink again to restore.");
+            }
             ui.separator();
             ui.label(self.panel.reading.status.label());
             if self.panel.reading.log_failed {
@@ -92,6 +98,9 @@ impl eframe::App for Desktop {
 }
 
 fn native(smoke: bool) -> Result<(), String> {
+    let Some(mut shell) = shell::Shell::launch(smoke)? else {
+        return Ok(());
+    };
     let done = smoke.then(|| Arc::new(AtomicBool::new(false)));
     let app_done = done.clone();
     eframe::run_native(
@@ -101,11 +110,13 @@ fn native(smoke: bool) -> Result<(), String> {
             ..Default::default()
         },
         Box::new(move |cc| {
+            shell.connect(&cc.egui_ctx)?;
             cc.egui_ctx.set_visuals(egui::Visuals::light());
             let mut panel = StatusPanel::default();
             panel.refresh();
             let devices = LiveDevices::start();
             Ok(Box::new(Desktop {
+                shell,
                 panel,
                 devices,
                 status_dialog: dialogs::StatusDialog::default(),

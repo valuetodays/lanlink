@@ -167,6 +167,10 @@ def private_receive():
     desktop = test_binary("lanlink-desktop", "--manifest-path", "apps/desktop/Cargo.toml")
     daemon = test_binary("lanlink-daemon", "-p", "lanlink-daemon")
     env = {k: v for k, v in os.environ.items() if not k.startswith("LANLINK_")}
+    subprocess.run(
+        ["dbus-run-session", "--", "/usr/bin/python3", "tools/desktop/verify_tray.py", desktop],
+        env={**env, "LANLINK_TEST_TRAY": "private"}, check=True, timeout=25,
+    )
     refused = subprocess.run(
         [desktop, "--ignored", "--exact", "inbox::tests::private_receive::receive_and_revoke"],
         env=env, capture_output=True, text=True, timeout=10,
@@ -206,6 +210,11 @@ def main():
                 env.pop(key, None)
             env.update(LANLINK_LOG_DIR=str(root), LANLINK_LOG_LEVEL="INFO",
                        LIBGL_ALWAYS_SOFTWARE="1")
+            if sys.platform == "linux":
+                subprocess.run(
+                    ["xvfb-run", "-a", sys.executable, "tools/desktop/verify_window.py", DESKTOP],
+                    env=env, timeout=40, check=True,
+                )
             cycle(root, env)
             watch_cycle(root, env, "--watch-probe")
             watch_cycle(root, env, "--live-probe")
