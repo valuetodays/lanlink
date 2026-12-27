@@ -33,7 +33,7 @@ impl DeviceView {
         }
     }
 
-    fn summary(&self) -> String {
+    pub(crate) fn summary(&self) -> String {
         match self {
             Self::Idle => "Devices not checked".to_owned(),
             Self::Checking => "Checking devices...".to_owned(),

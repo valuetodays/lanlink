@@ -178,6 +178,16 @@ impl LiveDevices {
         self.panel.draw(ui);
     }
 
+    pub fn discovery_status(&self) -> String {
+        if self.schedule.link != Link::Connected {
+            return self.link_label().to_owned();
+        }
+        if self.schedule.queued || self.panel.busy() {
+            return "Checking discovery...".to_owned();
+        }
+        self.panel.reading.view.summary()
+    }
+
     pub fn ready_disabled(&self) -> bool {
         self.schedule.link == Link::Connected
             && self.text.disabled()

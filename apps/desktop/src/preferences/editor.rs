@@ -2,6 +2,7 @@
 use super::Failure;
 use super::logging::Overrides;
 use super::model::{LogLevel, Preferences, Theme};
+use super::network::Network;
 use eframe::egui;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -10,6 +11,7 @@ enum Page {
     Appearance,
     Notifications,
     Logging,
+    Network,
 }
 
 pub(super) enum Action {
@@ -39,6 +41,7 @@ impl Editor {
         ctx: &egui::Context,
         busy: bool,
         error: Option<Failure>,
+        network: &mut Network,
     ) -> Action {
         let size = ctx.content_rect().size();
         let result = egui::Modal::new(self.id).show(ctx, |ui| {
@@ -48,7 +51,7 @@ impl Editor {
             ui.set_height(height);
             egui::ScrollArea::vertical()
                 .max_height(height)
-                .show(ui, |ui| self.contents(ui, busy, error))
+                .show(ui, |ui| self.contents(ui, busy, error, network))
                 .inner
         });
         if busy {
@@ -60,7 +63,13 @@ impl Editor {
         result.inner
     }
 
-    fn contents(&mut self, ui: &mut egui::Ui, busy: bool, error: Option<Failure>) -> Action {
+    fn contents(
+        &mut self,
+        ui: &mut egui::Ui,
+        busy: bool,
+        error: Option<Failure>,
+        network: &mut Network,
+    ) -> Action {
         ui.heading("Settings");
         ui.add_enabled_ui(!busy, |ui| {
             ui.horizontal_wrapped(|ui| {
@@ -68,9 +77,14 @@ impl Editor {
                 ui.selectable_value(&mut self.page, Page::Appearance, "Appearance");
                 ui.selectable_value(&mut self.page, Page::Notifications, "Notifications");
                 ui.selectable_value(&mut self.page, Page::Logging, "Logging");
+                ui.selectable_value(&mut self.page, Page::Network, "Network");
             });
             ui.separator();
+            if self.page != Page::Network {
+                network.clear();
+            }
             match self.page {
+                Page::Network => network.draw(ui),
                 Page::Profile => self.profile(ui),
                 Page::Appearance => self.appearance(ui),
                 Page::Logging => self.logging(ui),
