@@ -137,7 +137,9 @@ mod tests {
             assert!(corner.x <= monitor.x && corner.y <= monitor.y);
         }
         let old = Geometry::parse("v1 650 440 12 25").unwrap();
-        assert_eq!(old.fit(egui::vec2(960.0, 540.0)), Some(old));
+        let bounded = Geometry::parse("v1 650 440 12 20").unwrap();
+        assert_eq!(old.fit(egui::vec2(960.0, 540.0)), Some(bounded));
+        assert_eq!(old.fit(egui::vec2(960.0, 550.0)), Some(old));
     }
 
     #[test]

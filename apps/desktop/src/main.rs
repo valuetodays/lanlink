@@ -47,6 +47,9 @@ impl eframe::App for Desktop {
                 ui.disable();
             }
             ui.heading("LanLink");
+            if self.shell.tray_unavailable() {
+                ui.small("Tray unavailable. Use the taskbar or launch LanLink again to restore.");
+            }
             ui.separator();
             ui.label(self.panel.reading.status.label());
             if self.panel.reading.log_failed {

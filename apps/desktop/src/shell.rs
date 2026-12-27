@@ -1,6 +1,7 @@
 //! Desktop-only lifetime. Never controls the daemon or network authorization.
 mod geometry;
 mod instance;
+mod tray;
 
 use crate::dialogs::ExitDialog;
 use eframe::egui::{self, ViewportCommand};
@@ -45,6 +46,7 @@ struct Watcher {
 }
 
 pub struct Shell {
+    tray: Option<tray_icon::TrayIcon>,
     owner: Option<instance::Owner>,
     restore: Option<Geometry>,
     normal: Option<Geometry>,
@@ -65,6 +67,7 @@ impl Shell {
         };
         let restore = owner.as_ref().and_then(|o| Geometry::load(&o.directory));
         Ok(Some(Self {
+            tray: None,
             owner,
             restore,
             normal: None,
@@ -91,8 +94,13 @@ impl Shell {
                     }
                 })?;
             self.watcher = Some(Watcher { stop, worker });
+            self.tray = tray::install(ctx, &self.actions);
         }
         Ok(())
+    }
+
+    pub fn tray_unavailable(&self) -> bool {
+        self.owner.is_some() && self.tray.is_none()
     }
 
     pub fn update(&mut self, ctx: &egui::Context, exit: &mut ExitDialog) {
