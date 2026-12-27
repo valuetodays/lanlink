@@ -210,6 +210,11 @@ def main():
                 env.pop(key, None)
             env.update(LANLINK_LOG_DIR=str(root), LANLINK_LOG_LEVEL="INFO",
                        LIBGL_ALWAYS_SOFTWARE="1")
+            if sys.platform == "linux":
+                subprocess.run(
+                    ["xvfb-run", "-a", sys.executable, "tools/desktop/verify_window.py", DESKTOP],
+                    env=env, timeout=40, check=True,
+                )
             cycle(root, env)
             watch_cycle(root, env, "--watch-probe")
             watch_cycle(root, env, "--live-probe")
