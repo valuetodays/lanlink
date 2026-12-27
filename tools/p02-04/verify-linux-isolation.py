@@ -734,8 +734,10 @@ def candidate_active_prefix(child, timeout=5, marker=b"E3C2A_ACTIVE\n"):
     return prefix.decode("utf-8")
 
 
-def measure_text(client, scope, env, processes, allowed, denied, root, launch, stopped, run_checked):
+def measure_text(client, scope, env, processes, allowed, denied, root, launch, stopped, run_checked,
+                 *, timed):
     sys.path.insert(0, str(SCRIPT.parents[1] / "p03-05"))
+    from send_timing import breakdown, decode
     from stability_stats import summary
 
     def read_state():
@@ -752,11 +754,12 @@ def measure_text(client, scope, env, processes, allowed, denied, root, launch, s
         reply = command_line(allowed, f"sample-{direction}:{batch}:{index}", timeout=6)
         require(reply == "MATCH", "latency peer check failed")
 
-    inbox, outbox = [], []
+    label = "P03.05C" if timed else "P03.05B2"
+    inbox, outbox_ns, rows = [], [], []
     target = f"{scope}/192.0.2.2:2425/616c6c6f776564/686f7374"
     start = time.monotonic()
     result = dict(start_utc=datetime.datetime.now(datetime.timezone.utc).isoformat(), exit=1)
-    print("[START] P03.05B2", result["start_utc"], flush=True)
+    print("[START]", label, result["start_utc"], flush=True)
     try:
         for batch in range(3):
             # Each journal reopen advances the epoch by one, unlike the packet range.
@@ -771,7 +774,7 @@ def measure_text(client, scope, env, processes, allowed, denied, root, launch, s
                 require(listener.poll() is None and time.monotonic() < deadline,
                         "latency listener activation failed")
                 time.sleep(0.02)
-            print(f"[PASS] P03.05B2 epoch={epoch} first_packet={1 + 4096 * batch}", flush=True)
+            print(f"[PASS] {label} epoch={epoch} first_packet={1 + 4096 * batch}", flush=True)
             require(command_line(denied, "candidate-stimulus") == "SENT"
                     and command_line(denied, "quiet") == "QUIET", "excluded traffic")
             for index in range(11):
@@ -785,18 +788,25 @@ def measure_text(client, scope, env, processes, allowed, denied, root, launch, s
                 if index:
                     inbox.append(time.monotonic() - tick)
 
-                before = time.monotonic()
+                before = time.monotonic_ns()
                 sender = spawn("sendtext", "--subscribe", "--stdin", "--json", "--to", target)
                 sender.stdin.write(f"测量-{index}".encode())
                 sender.stdin.close()
                 wire("out", batch, index)
-                require(sender.wait(timeout=5) == 0 and not sender.stderr.read()
+                require(sender.wait(timeout=5) == 0, "send process failed")
+                diagnostic = sender.stderr.read()
+                require((timed or not diagnostic)
                         and json.loads(sender.stdout.read()) == {
                             "accepted": True, "session": epoch, "sequence": str(index + 1),
                             "status": "ack_matched",
                         }, "outbound mismatch")
+                elapsed_ns = time.monotonic_ns() - before
+                if timed:
+                    row = decode(diagnostic, elapsed_ns)
+                    if index:
+                        rows.append(row)
                 if index:
-                    outbox.append(time.monotonic() - before)
+                    outbox_ns.append(elapsed_ns)
                 # Never make up missed slots. ACKs and sends share the original peer budget.
                 time.sleep(max(0, tick + 0.60 - time.monotonic()))
             require(command_line(allowed, "candidate-revoke") == "SENT", "missing revocation")
@@ -811,13 +821,16 @@ def measure_text(client, scope, env, processes, allowed, denied, root, launch, s
         require(b"text_revoked" in logs and b"command_completed" in logs
                 and b"probe-in-" not in logs and "测量-".encode() not in logs
                 and b"192.0.2." not in logs and b"616c6c6f776564" not in logs, "log privacy")
-        require(len(inbox) == len(outbox) == 30, "incomplete sample")
-        result.update(inbound=summary(inbox), outbound=summary(outbox), exit=0)
+        require(len(inbox) == len(outbox_ns) == 30, "incomplete sample")
+        if timed:
+            result.update(breakdown(rows, outbox_ns))
+        result.update(inbound=summary(inbox), outbound=summary(v / 1_000_000_000 for v in outbox_ns),
+                      exit=0)
     finally:
-        result.update(inbound_completed=len(inbox), outbound_completed=len(outbox),
+        result.update(inbound_completed=len(inbox), outbound_completed=len(outbox_ns),
                       end_utc=datetime.datetime.now(datetime.timezone.utc).isoformat(),
                       elapsed_seconds=round(time.monotonic() - start, 3))
-        print("[END] P03.05B2", json.dumps(result, sort_keys=True), flush=True)
+        print("[END]", label, json.dumps(result, sort_keys=True), flush=True)
 
 
 def verify_foreground(daemon, cli, env, processes, allowed, denied, latency=False):
@@ -878,7 +891,8 @@ def verify_foreground(daemon, cli, env, processes, allowed, denied, latency=Fals
     run_checked(initialize)
     run_checked(initialize, 1)
     if latency:
-        measure_text(client, scope, env, processes, allowed, denied, root, launch, stopped, run_checked)
+        measure_text(client, scope, env, processes, allowed, denied, root, launch, stopped, run_checked,
+                     timed=latency == "--timed-cli")
         return
     first = launch()
     require(command_line(allowed, "candidate-discover") == "CANDIDATE-DISCOVERED",
@@ -1270,7 +1284,7 @@ def verify_desktop_discovery(daemon, desktop, env, processes, allowed, denied):
 
 
 def verify_candidate(binary, host_ns, host_mount, desktop=None, cli=None, foreground=False,
-                     shared=None, latency=False):
+                     shared=None, latency=None):
     require(namespace() != host_ns, "host networking refused")
     require(os.readlink("/proc/self/ns/mnt") != host_mount, "host mounts refused")
     require(os.geteuid() == 0, "mapped root required")
@@ -1414,7 +1428,7 @@ def verify_candidate(binary, host_ns, host_mount, desktop=None, cli=None, foregr
 
 
 def isolated_run(binary, daemon=False, session=False, faults=False, candidate=False, desktop=None, cli=None,
-                 foreground=False, shared=None, latency=False):
+                 foreground=False, shared=None, latency=None):
     args = ["unshare", "--user", "--map-root-user", "--net"]
     if daemon or candidate:
         args += ["--mount", "--propagation", "private"]
@@ -1431,7 +1445,7 @@ def isolated_run(binary, daemon=False, session=False, faults=False, candidate=Fa
     elif desktop is not None:
         args += ["--discovery-desktop" if foreground else "--desktop-test", str(desktop)]
     elif latency:
-        args += ["--latency-cli", str(cli)]
+        args += [latency, str(cli)]
     elif cli is not None:
         args += ["--foreground-cli" if foreground else "--cli-test", str(cli)]
     child = subprocess.Popen(args, start_new_session=True)
@@ -1459,6 +1473,7 @@ def main():
     client.add_argument("--cli-test", type=Path)
     client.add_argument("--foreground-cli", type=Path)
     client.add_argument("--latency-cli", type=Path)
+    client.add_argument("--timed-cli", type=Path)
     client.add_argument("--shared-clients", nargs=2, type=Path)
     client.add_argument("--shared-crash", nargs=2, type=Path)
     parser.add_argument("--session-inside", nargs=2)
@@ -1470,8 +1485,12 @@ def main():
     args = parser.parse_args()
     desktop = None
     cli = None
-    latency = args.latency_cli is not None
-    foreground = latency or args.foreground_cli is not None or args.discovery_desktop is not None
+    latency = None
+    if args.latency_cli:
+        latency = "--latency-cli"
+    elif args.timed_cli:
+        latency = "--timed-cli"
+    foreground = latency is not None or args.foreground_cli is not None or args.discovery_desktop is not None
     pair = args.shared_clients or args.shared_crash
     shared = None
     if args.desktop_test or args.cli_test or foreground or pair:
@@ -1485,7 +1504,7 @@ def main():
         elif args.desktop_test or args.discovery_desktop:
             desktop = (args.desktop_test or args.discovery_desktop).resolve(strict=True)
         else:
-            cli = (args.foreground_cli or args.latency_cli or args.cli_test).resolve(strict=True)
+            cli = (args.foreground_cli or args.latency_cli or args.timed_cli or args.cli_test).resolve(strict=True)
     if args.peer:
         peer(*args.peer)
     elif args.inside:
