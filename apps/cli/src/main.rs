@@ -9,6 +9,8 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 mod lifecycle;
+#[cfg(lanlink_ci_timing)]
+mod send_timing;
 mod sendtext;
 mod start;
 mod subscription;
@@ -176,6 +178,10 @@ fn main() -> ExitCode {
         .is_err()
     {
         let _ = writeln!(err, "Error: unable to write diagnostic log.");
+        return ExitCode::FAILURE;
+    }
+    #[cfg(lanlink_ci_timing)]
+    if code == 0 && send_timing::report(start, &mut err).is_err() {
         return ExitCode::FAILURE;
     }
     ExitCode::from(code)
