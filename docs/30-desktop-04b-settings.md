@@ -120,7 +120,7 @@ Windows D2c 私有网络正例、普通账户、真实断链、兼容性、跨�
 1. 手选后点击 Recheck selection，完整快照一致才可输入两个临时、非秘密的线上别名。展示所选编号、IPv4/前缀、子网、定向广播、明文无认证及进程生命周期。勾选授权与风险确认后，单独点击启动。改动范围、重新枚举、编辑别名或离开分类须重新确认。普通保存、设置恢复、订阅和重连都不能触发启动。
 2. 后台工作线程先用 typed status 检查，仅 NotRunning 继续。重新枚举并复核原始快照，再使用独立参数启动同目录子进程。已有实例或其他检查失败均不发送 stop。若有并发竞争，由 Daemon 的唯一 IPC 所有权决定，不能把其他实例返回的 running 当作本次成功。
 3. 子进程专用前台参数为 `--foreground --desktop-discovery-v1 INDEX IPV4/PREFIX NAME HOST --ack-plaintext`，沿用既有格式和限制。别名、IP 和编号可能被本机进程查看。stdin 匿名管道先传 4 字节大端长度及不超过 256 KiB 的完整复核数据，限时 5 秒。按固定顺序编码各行的编号、IPv4、前缀、启用与广播标志、标识长度和原生标识，仅在进程内存和管道中使用。Daemon 在创建 UDP 前对实际授权基线作逐字节比较。不解析不可信快照来构造授权。截断、超时、不符或无授权均拒绝。无需新依赖。
-4. 本次子进程 stdout 的 READY 表示本机绑定完成。启动等待有界，失败只清理本次子进程。撤销发送 REVOKED，保留禁用发现的本机控制服务。停止按钮仅向原子进程的 stdin 发送单字节 S，等待进程退出后再报告结果。不按 PID 搜索进程，不向当前公共 IPC 端点发 stop。正常退出桌面关闭管道但不停止已启动的 Daemon，必要时复核后使用 lanlink stop。关闭设置只丢弃编辑，不能撤回已明确提交的启动。
+4. 本次子进程 stdout 的 READY 表示本机绑定完成。启动等待有界，失败只清理本次子进程。撤销发送 REVOKED，保留禁用发现的本机控制服务。停止按钮仅向本次启动的子进程的 stdin 发送单字节 S，等待进程退出后再报告结果。不按 PID 搜索进程，不向当前公共 IPC 端点发 stop。正常退出桌面关闭管道但不停止已启动的 Daemon，必要时复核后使用 lanlink stop。关闭设置只丢弃编辑，不能撤回已明确提交的启动。
 5. 只启动明文设备发现，不启用文本、初始化持久编号或复用本地 Profile。按两平台产品及 Desktop 的 PR 和独立 Main 门禁验证参数、管道边界、快照变化、控件与进程归属。真实隔离网络正例留给 04B5c。实机继续暂缓。
 
 ### 7.4 04B5b 自动化证据
@@ -141,3 +141,23 @@ Windows D2c 私有网络正例、普通账户、真实断链、兼容性、跨�
 ### 7.5 04B5c 隔离进程计划
 
 在专用 Ubuntu CI 用户的全新网络和挂载命名空间、私有 tmpfs 及无默认路由的两条测试链路中，使用 Desktop 测试二进制的实际 egui 控件及后台启动器，并将配套 Release Daemon 放在同一临时目录。拒绝脱离隔离条件的直接运行。核查确认前静默、UDP 端口冲突、限定链路 ENTRY 和应答、typed users 与文本关闭、自有子进程停止、接口失效撤销及端口回收。只修改测试和控制器，不为产品添加测试开关。Windows 不在普通 Runner 上发送真实广播。
+
+### 7.6 04B5c 隔离进程自动化证据
+
+[PR #184](https://github.com/valuetodays/lanlink/pull/184) 的 `2ab8b5612da09cae34fa6447e7a6c38348253b4a` 通过 [PR 产品 #522](https://github.com/valuetodays/lanlink/actions/runs/52108373491) 和 [Desktop #215](https://github.com/valuetodays/lanlink/actions/runs/52108373483)。合并提交 `2b7e0287b55d9859cef9667d28d291d9ea5af6ce` 的独立 [Main 产品 #523](https://github.com/valuetodays/lanlink/actions/runs/52109173520) 与 [Desktop #216](https://github.com/valuetodays/lanlink/actions/runs/52109173419) 均通过。常规测试通过数量同 §7.4，Windows Desktop 为 126 passed、0 ignored，Ubuntu Desktop 为 127 passed、3 ignored。Ubuntu 新增一项只在隔离控制器下运行的测试。
+
+| Ubuntu 控制器 | PR #215 | Main #216 |
+| --- | ---: | ---: |
+| 04B5c 发现 | 4.027 秒 | 3.924 秒 |
+| 桌面文本 | 2.972 秒 | 2.920 秒 |
+| CLI 文本 | 4.026 秒 | 4.023 秒 |
+| 前台文本双进程 | 6.231 秒 | 6.177 秒 |
+
+[Ubuntu Main 日志](https://github.com/valuetodays/lanlink/actions/runs/52109173419/job/161127905900) 中，私有托盘、发现、桌面文本分别独立执行通过。CI 在专用账户完成 Release 构建后执行 `python tools/desktop/verify_status.py`。控制器解析 Cargo 实际构建的桌面测试二进制，先核对直接运行发现正例在 IPC 前被拒绝，再通过 `tools/p02-04/verify-linux-isolation.py` 的 --candidate-test 与 --discovery-desktop 组合在全新网络和挂载命名空间运行。外层只清理本次隔离进程组。
+
+1. 将测试程序与 Release Daemon 放进同一个临时目录。egui 模拟点击列举、手选、复核、未确认启动、勾选、启动及停止。合成别名直接写入临时表单。未同意时本机无 Daemon，两条链路都未观察到发现流量。
+2. 占用 UDP/2425 后明确启动，收到端口不可用并回收本地 IPC，未出现发现报文。释放端口并重新确认，所选链路收到 ENTRY 和 ANSENTRY，未选链路发出刺激后仍无应答。typed users 返回一条观察，文本状态保持 Disabled。
+3. 桌面端启动的子进程收到专用停止请求，所选链路收到 EXIT，进程退出，IPC 端点消失并能重新绑定 UDP/2425。再次手选复核并启动后关闭所选接口，桌面观察到撤销，typed users 返回 Disabled，仍能停止本次子进程。复查端点、端口及日志，存在撤销事件且未记录受查合成别名或测试网段。
+4. [Windows Main 日志](https://github.com/valuetodays/lanlink/actions/runs/52109173419/job/161127906622) 覆盖常规单测和实际 Release 拒绝场景。双链路正例只在 Ubuntu 隔离环境执行，使用真实 egui 控件和启动器、配套 Release Daemon 以及原生 IPC 和 UDP。尚未验收发布版原生窗口的人工操作、Windows 多网卡发现授权正例或真实跨设备兼容性。Windows 文本 D2c 仍待私有网络验收。
+
+04B5 自动化范围到此结束。下一批 04B6 关于与构建信息。所有实机遗留继续暂缓，P02 候选仍为 #249，P02、P03 均未整体关闭。
