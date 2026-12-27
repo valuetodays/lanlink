@@ -17,6 +17,7 @@ on:
       - 'tools/p01-06/verify.py'
       - 'tools/p02-07/verify.py'
       - 'tools/p03-05/**'
+      - 'tools/p01-04/**'
       - '.github/workflows/desktop.yml'
   push:
     branches: [main]
@@ -36,8 +37,14 @@ on:
       - 'tools/p01-06/verify.py'
       - 'tools/p02-07/verify.py'
       - 'tools/p03-05/**'
+      - 'tools/p01-04/**'
       - '.github/workflows/desktop.yml'
   workflow_dispatch:
+    inputs:
+      soak:
+        description: Run the 600-second IPC stability baseline
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -152,3 +159,17 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python tools/p03-05/ci_pair.py
+      - name: Sustained native IPC, subscriber churn and process resources
+        timeout-minutes: 12
+        shell: bash
+        env:
+          LONG_SAMPLE: ${{ inputs.soak == true }}
+        run: |
+          set -euo pipefail
+          seconds=35
+          if [[ "$LONG_SAMPLE" == true ]]; then
+            seconds=600
+          elif [[ "$GITHUB_EVENT_NAME" == push ]] && ! git cat-file -e HEAD^1:tools/p03-05/stability.py 2>/dev/null; then
+            seconds=600
+          fi
+          python tools/p03-05/stability.py "$seconds"
