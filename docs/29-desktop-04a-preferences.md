@@ -2,6 +2,8 @@
 
 基线为 [PR #174](https://github.com/valuetodays/lanlink/pull/174) 合并提交 `d613296d275c5b5d61be9b080b354e4abcae2714`，Main 产品 #497，最近一次 Desktop #198。依据 [Desktop 功能表](25-parallel-development-and-desktop-plan.md)、[顺序 §1](27-desktop-06a-conversation.md)、[主窗口与单实例](28-desktop-02d-window.md)。以下为设计，实际结果单独记录。
 
+> 后续进展见 [04B 设置窗口 §5～6](30-desktop-04b-settings.md)。04B4 起，日志级别和目录已接入普通桌面实例。自定义目录须为非根绝对路径，目录权限检查与实际写入均在后台执行。下文只描述 04A 当时的范围。
+
 ## 1. 04A 范围
 
 先落实 E05。普通 GUI 主实例持有窗口锁后读取偏好，探针、窗口冒烟、重复启动不参与保存。沿用 02D 状态目录，使用独立子目录 preferences 和 settings.json。窗口尺寸继续使用 window.v1。不得访问编号状态目录，不得迁移身份，不共享 Daemon 的写入权限。
