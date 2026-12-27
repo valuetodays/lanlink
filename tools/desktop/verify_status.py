@@ -315,7 +315,8 @@ def private_receive():
 
 def verify_send_timing(env):
     # Only the last crate gets the cfg. Keep the normal Release artifacts untouched.
-    with tempfile.TemporaryDirectory(prefix="lanlink-send-timing-") as path:
+    # The controller mounts a fresh /tmp before staging its binaries.
+    with tempfile.TemporaryDirectory(dir=ROOT.parent, prefix="lanlink-send-timing-") as path:
         root = Path(path).resolve()
         target = root / "target"
         options = ["--locked", "--offline", "--release", "-p", "lanlink", "--bin", "lanlink",
