@@ -434,7 +434,17 @@ impl LinuxScopedUdp {
     /// A wildcard address on this device receives directed broadcasts; it
     /// does not mean an unbound wildcard socket. No port reuse.
     pub fn bind(selection: InterfaceSelection) -> io::Result<Self> {
+        Self::bind_checked(selection, None)
+    }
+
+    pub(crate) fn bind_checked(
+        selection: InterfaceSelection,
+        review: Option<&[u8]>,
+    ) -> io::Result<Self> {
         let mut authorization = NativeAuthorization::authorize(&[selection])?;
+        if let Some(bytes) = review {
+            authorization.check_review(bytes)?;
+        }
         let subnet = Subnet::new(selection.address, selection.prefix)
             .map_err(|_| input("invalid discovery subnet"))?;
         let entry = DiscoveryAction {

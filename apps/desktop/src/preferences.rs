@@ -1,4 +1,4 @@
-//! Ordinary GUI owners only. One background slot; no network side effects.
+//! Preference persistence is independent of the explicit discovery action.
 mod editor;
 mod logging;
 mod model;
@@ -190,6 +190,7 @@ impl Session {
             return;
         }
         self.network.clear();
+        self.network.progress(ui);
         ui.horizontal_wrapped(|ui| {
             if ui
                 .add_enabled(self.work.is_none(), egui::Button::new("Settings"))

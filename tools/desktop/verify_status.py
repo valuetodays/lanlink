@@ -28,11 +28,26 @@ def invoke(args, env, code, stdout="", stderr="", timeout=22):
     require(result.stderr == stderr, "unexpected stderr")
 
 
+def desktop_refusal(env, frame, expected):
+    # Invalid review cannot equal any nonempty native snapshot. No real LAN grant.
+    args = [str(DAEMON), "--foreground", "--desktop-discovery-v1", "4294967295",
+            "192.0.2.10/24", "synthetic-alias", "synthetic-host", "--ack-plaintext"]
+    result = subprocess.run(args, env=env, input=frame, capture_output=True, timeout=12)
+    require(result.returncode == 1 and result.stdout.strip() == expected,
+            "desktop launch did not fail closed")
+    require(b"synthetic" not in result.stderr and b"192.0.2" not in result.stderr,
+            "private launch arguments exposed")
+
+
 def cycle(root, env):
     # Refuse to operate on an existing or unknown daemon.
     invoke([str(CLI), "status"], env, 3, stderr="Error: NOT_RUNNING\n")
     invoke([str(DESKTOP), "--status-probe"], env, 3, "NOT_RUNNING\n")
     invoke([str(DESKTOP), "--devices-probe"], env, 3, "NOT_RUNNING\n", timeout=35)
+    invalid = b"\x00\x00\x00\x01x"
+    desktop_refusal(env, invalid[:-1], b"FAILED")
+    desktop_refusal(env, invalid, b"REJECTED")
+    invoke([str(CLI), "status"], env, 3, stderr="Error: NOT_RUNNING\n")
     ready = root / "ready.txt"
     errors = root / "daemon-stderr.txt"
     with ready.open("wb") as out, errors.open("wb") as err:
@@ -47,6 +62,9 @@ def cycle(root, env):
                 time.sleep(0.02)
             else:
                 raise AssertionError("daemon readiness timed out")
+            desktop_refusal(env, invalid, b"OCCUPIED")
+            require(proc.poll() is None, "desktop launch replaced existing owner")
+            print("[PASS] 04B5b Release truncation, invalid scope and existing owner", flush=True)
             for _ in range(2):
                 invoke([str(DESKTOP), "--status-probe"], env, 0, "RUNNING\n")
                 invoke([str(DESKTOP), "--devices-probe"], env, 0, "DISABLED\n", timeout=35)

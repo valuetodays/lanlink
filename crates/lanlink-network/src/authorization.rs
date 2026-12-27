@@ -94,6 +94,14 @@ impl NativeAuthorization {
         Self::from_rows(snapshot()?, selections)
     }
 
+    pub(crate) fn check_review(&self, expected: &[u8]) -> io::Result<()> {
+        self.require_active()?;
+        if crate::desktop_review::encode(&self.baseline)? != expected {
+            return Err(denied("interface review expired"));
+        }
+        Ok(())
+    }
+
     fn from_rows(
         mut rows: Vec<AdapterAddress>,
         selections: &[InterfaceSelection],
@@ -289,6 +297,22 @@ mod tests {
             destination: SocketAddrV4::new(Ipv4Addr::new(192, 0, 2, last), port),
             mode,
         }
+    }
+
+    #[test]
+    fn review_compares_full_native_baseline_before_binding() {
+        let scope = NativeAuthorization::from_rows(topology(), &[selected()]).unwrap();
+        let mut rows = topology();
+        let baseline = crate::desktop_review::encode(&rows).unwrap();
+        scope.check_review(&baseline).unwrap();
+        assert!(scope.check_review(&baseline[1..]).is_err());
+        rows[0].adapter_id.push(9);
+        let changed = crate::desktop_review::encode(&rows).unwrap();
+        assert!(scope.check_review(&changed).is_err());
+        let mut other = topology();
+        other[1].interface.up = false;
+        let changed = crate::desktop_review::encode(&other).unwrap();
+        assert!(scope.check_review(&changed).is_err());
     }
 
     #[test]

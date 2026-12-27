@@ -1119,8 +1119,26 @@ impl DiscoverySession {
         self.inner.take_closed_text_results()
     }
 
+    /// As for ordinary discovery, additionally require the exact reviewed
+    /// snapshot on the authorization actually used by the socket.
+    pub fn bind_reviewed(
+        selection: InterfaceSelection,
+        name: &[u8],
+        host: &[u8],
+        packet_seed: u64,
+        review: &[u8],
+    ) -> io::Result<Self> {
+        let identity = Identity::new(name, host, packet_seed)?;
+        let transport = NativeUdp::bind_checked(selection, Some(review))?;
+        Self::with_transport(transport, identity)
+    }
+
     fn bind_identity(selection: InterfaceSelection, identity: Identity) -> io::Result<Self> {
         let transport = NativeUdp::bind(selection)?;
+        Self::with_transport(transport, identity)
+    }
+
+    fn with_transport(transport: NativeUdp, identity: Identity) -> io::Result<Self> {
         let scope = transport.scheduler_scope();
         Ok(Self {
             inner: Session::new(transport, scope, identity)?,

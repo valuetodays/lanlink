@@ -112,3 +112,13 @@ Windows D2c 私有网络正例、普通账户、真实断链、兼容性、跨�
 - [Windows Desktop](https://github.com/valuetodays/lanlink/actions/runs/52094996745/job/161082422402) 和 [Ubuntu Desktop](https://github.com/valuetodays/lanlink/actions/runs/52094996745/job/161082422110) 执行锁定构建、格式、Clippy、单元和进程测试。两端均实际调用原生枚举并检查无默认选择，未输出网卡值。以合成数据验证相同地址下的原生标识变化、前缀或编号变化、接口停用、其他网卡变化、空快照、读取失败、清理与迟到结果。egui 点击验证不可选行、手动选择、切页清空及偏好序列化内容保持不变。
 - [Windows 产品](https://github.com/valuetodays/lanlink/actions/runs/52094996783/job/161082424198) 和 [Ubuntu 产品](https://github.com/valuetodays/lanlink/actions/runs/52094996783/job/161082423853) 新增同一接口多地址、重复地址、重复原生标识、无广播能力及空列表的候选检查。聚焦复现可从仓库根目录分别执行 `cargo test --manifest-path apps/desktop/Cargo.toml --locked preferences::network::` 和 `cargo test --locked -p lanlink-network candidate_review_shares_native_ambiguity_checks`。
 - Ubuntu 原有私有托盘、桌面文本两个常规 ignored 专项独立执行通过。桌面文本、CLI 隔离、前台双进程分别耗时 3.021、3.974、6.229 秒。以上不包含从 GUI 发起新发现授权的正例，后续由 04B5b、04B5c 实施。Windows D2c 和其他实机继续暂缓，P02 固定产品候选 #249 不变。
+
+### 7.3 04B5b 仅发现的显式前台启动设计
+
+基线 `622048cbc7ce5bdb0ad6b98b91a993b61675dc6e`。涉及 Desktop 的 Network 页与子进程管理、Daemon 前台发现入口、Network 的绑定前检查。保留原来的 --discover、后台启动、typed IPC 和文本契约。只信任与 Desktop 同一安装目录、由用户信任的配套 lanlink-daemon，禁止 PATH 搜索、命令拼接、提权和旧版降级。
+
+1. 手选后点击 Recheck selection，完整快照一致才可输入两个临时、非秘密的线上别名。展示所选编号、IPv4/前缀、子网、定向广播、明文无认证及进程生命周期。勾选授权与风险确认后，单独点击启动。改动范围、重新枚举、编辑别名或离开分类须重新确认。普通保存、设置恢复、订阅和重连都不能触发启动。
+2. 后台工作线程先用 typed status 检查，仅 NotRunning 继续。重新枚举并复核原始快照，再使用独立参数启动同目录子进程。已有实例或其他检查失败均不发送 stop。若有并发竞争，由 Daemon 的唯一 IPC 所有权决定，不能把其他实例返回的 running 当作本次成功。
+3. 子进程专用前台参数为 `--foreground --desktop-discovery-v1 INDEX IPV4/PREFIX NAME HOST --ack-plaintext`，沿用既有格式和限制。别名、IP 和编号可能被本机进程查看。stdin 匿名管道先传 4 字节大端长度及不超过 256 KiB 的完整复核数据，限时 5 秒。按固定顺序编码各行的编号、IPv4、前缀、启用与广播标志、标识长度和原生标识，仅在进程内存和管道中使用。Daemon 在创建 UDP 前对实际授权基线作逐字节比较。不解析不可信快照来构造授权。截断、超时、不符或无授权均拒绝。无需新依赖。
+4. 本次子进程 stdout 的 READY 表示本机绑定完成。启动等待有界，失败只清理本次子进程。撤销发送 REVOKED，保留禁用发现的本机控制服务。停止按钮仅向原子进程的 stdin 发送单字节 S，等待进程退出后再报告结果。不按 PID 搜索进程，不向当前公共 IPC 端点发 stop。正常退出桌面关闭管道但不停止已启动的 Daemon，必要时复核后使用 lanlink stop。关闭设置只丢弃编辑，不能撤回已明确提交的启动。
+5. 只启动明文设备发现，不启用文本、初始化持久编号或复用本地 Profile。按两平台产品及 Desktop 的 PR 和独立 Main 门禁验证参数、管道边界、快照变化、控件与进程归属。真实隔离网络正例留给 04B5c。实机继续暂缓。
