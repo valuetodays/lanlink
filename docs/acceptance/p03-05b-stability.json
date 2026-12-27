@@ -1,0 +1,437 @@
+{
+  "B1": [
+    {
+      "run": 52121699288,
+      "job": 161167840107,
+      "platform": "Desktop (windows-2022)",
+      "phase": "pr",
+      "commit": "0feda20dea9102bafc8b3298949690745775f60d",
+      "common_events": 682,
+      "cpu_one_core_pct": 0,
+      "elapsed_seconds": 36.281,
+      "end_utc": "2026-12-27T14:23:40.947638+00:00",
+      "exit": 0,
+      "first_event": {
+        "count": 35,
+        "max_ms": 78,
+        "p50_ms": 47,
+        "p95_ms": 78
+      },
+      "load_seconds": 35,
+      "periodic_samples": 4,
+      "requested_seconds": 35,
+      "resident_kib": [
+        6316,
+        6600,
+        6600
+      ],
+      "resource_kind": "handles",
+      "resources": [
+        184,
+        183,
+        184
+      ],
+      "rounds": 35,
+      "start_utc": "2026-12-27T14:23:04.670488+00:00",
+      "status": {
+        "count": 35,
+        "max_ms": 32,
+        "p50_ms": 16,
+        "p95_ms": 32
+      },
+      "stream_counts": [
+        683,
+        682,
+        682,
+        682
+      ]
+    },
+    {
+      "run": 52121699288,
+      "job": 161167840466,
+      "platform": "Desktop (ubuntu-22.04)",
+      "phase": "pr",
+      "commit": "0feda20dea9102bafc8b3298949690745775f60d",
+      "common_events": 697,
+      "cpu_one_core_pct": 0.257,
+      "elapsed_seconds": 36.436,
+      "end_utc": "2026-12-27T14:25:09.707050+00:00",
+      "exit": 0,
+      "first_event": {
+        "count": 35,
+        "max_ms": 100.392,
+        "p50_ms": 71.607,
+        "p95_ms": 100.001
+      },
+      "load_seconds": 35.001,
+      "periodic_samples": 4,
+      "requested_seconds": 35,
+      "resident_kib": [
+        2640,
+        2696,
+        2696
+      ],
+      "resource_kind": "fd",
+      "resources": [
+        5,
+        9,
+        5
+      ],
+      "rounds": 35,
+      "start_utc": "2026-12-27T14:24:33.270696+00:00",
+      "status": {
+        "count": 35,
+        "max_ms": 50.413,
+        "p50_ms": 50.228,
+        "p95_ms": 50.359
+      },
+      "stream_counts": [
+        700,
+        699,
+        698,
+        697
+      ]
+    },
+    {
+      "run": 52122506974,
+      "job": 161170407275,
+      "platform": "Desktop (ubuntu-22.04)",
+      "phase": "main",
+      "commit": "e4e89a6cc76f4e857e9f5b82b0f17d35a076ce16",
+      "common_events": 11960,
+      "cpu_one_core_pct": 0.195,
+      "elapsed_seconds": 601.441,
+      "end_utc": "2026-12-27T14:40:46.740097+00:00",
+      "exit": 0,
+      "first_event": {
+        "count": 600,
+        "max_ms": 100.908,
+        "p50_ms": 75.171,
+        "p95_ms": 98.257
+      },
+      "load_seconds": 600.001,
+      "periodic_samples": 60,
+      "requested_seconds": 600,
+      "resident_kib": [
+        2716,
+        2772,
+        2772
+      ],
+      "resource_kind": "fd",
+      "resources": [
+        5,
+        9,
+        5
+      ],
+      "rounds": 600,
+      "start_utc": "2026-12-27T14:30:45.299287+00:00",
+      "status": {
+        "count": 600,
+        "max_ms": 50.668,
+        "p50_ms": 50.171,
+        "p95_ms": 50.452
+      },
+      "stream_counts": [
+        11963,
+        11962,
+        11961,
+        11960
+      ]
+    },
+    {
+      "run": 52122506974,
+      "job": 161170407508,
+      "platform": "Desktop (windows-2022)",
+      "phase": "main",
+      "commit": "e4e89a6cc76f4e857e9f5b82b0f17d35a076ce16",
+      "common_events": 11638,
+      "cpu_one_core_pct": 0.172,
+      "elapsed_seconds": 601.25,
+      "end_utc": "2026-12-27T14:40:22.770068+00:00",
+      "exit": 0,
+      "first_event": {
+        "count": 600,
+        "max_ms": 79,
+        "p50_ms": 47,
+        "p95_ms": 78
+      },
+      "load_seconds": 600,
+      "periodic_samples": 60,
+      "requested_seconds": 600,
+      "resident_kib": [
+        6316,
+        6664,
+        6644
+      ],
+      "resource_kind": "handles",
+      "resources": [
+        184,
+        188,
+        183
+      ],
+      "rounds": 600,
+      "start_utc": "2026-12-27T14:30:21.528575+00:00",
+      "status": {
+        "count": 600,
+        "max_ms": 32,
+        "p50_ms": 16,
+        "p95_ms": 32
+      },
+      "stream_counts": [
+        11639,
+        11639,
+        11638,
+        11638
+      ]
+    },
+    {
+      "run": 52123373659,
+      "job": 161173157003,
+      "platform": "Desktop (windows-2022)",
+      "phase": "pr",
+      "commit": "239f02d8e1bd8b81f73b7d4ad212f1385ca3e2c5",
+      "common_events": 684,
+      "cpu_one_core_pct": 0.045,
+      "elapsed_seconds": 36.234,
+      "end_utc": "2026-12-27T14:36:27.779938+00:00",
+      "exit": 0,
+      "first_event": {
+        "count": 35,
+        "max_ms": 78,
+        "p50_ms": 47,
+        "p95_ms": 78
+      },
+      "load_seconds": 35,
+      "periodic_samples": 4,
+      "requested_seconds": 35,
+      "resident_kib": [
+        6320,
+        6600,
+        6604
+      ],
+      "resource_kind": "handles",
+      "resources": [
+        184,
+        187,
+        184
+      ],
+      "rounds": 35,
+      "start_utc": "2026-12-27T14:35:51.553003+00:00",
+      "status": {
+        "count": 35,
+        "max_ms": 32,
+        "p50_ms": 16,
+        "p95_ms": 32
+      },
+      "stream_counts": [
+        686,
+        685,
+        685,
+        684
+      ]
+    },
+    {
+      "run": 52123373659,
+      "job": 161173157305,
+      "platform": "Desktop (ubuntu-22.04)",
+      "phase": "pr",
+      "commit": "239f02d8e1bd8b81f73b7d4ad212f1385ca3e2c5",
+      "common_events": 697,
+      "cpu_one_core_pct": 0.286,
+      "elapsed_seconds": 36.461,
+      "end_utc": "2026-12-27T14:39:39.397735+00:00",
+      "exit": 0,
+      "first_event": {
+        "count": 35,
+        "max_ms": 100.268,
+        "p50_ms": 75.052,
+        "p95_ms": 100.155
+      },
+      "load_seconds": 35.001,
+      "periodic_samples": 4,
+      "requested_seconds": 35,
+      "resident_kib": [
+        2620,
+        2676,
+        2676
+      ],
+      "resource_kind": "fd",
+      "resources": [
+        5,
+        9,
+        5
+      ],
+      "rounds": 35,
+      "start_utc": "2026-12-27T14:39:02.936501+00:00",
+      "status": {
+        "count": 35,
+        "max_ms": 50.53,
+        "p50_ms": 50.193,
+        "p95_ms": 50.468
+      },
+      "stream_counts": [
+        700,
+        699,
+        698,
+        697
+      ]
+    },
+    {
+      "run": 52124451001,
+      "job": 161176626828,
+      "platform": "Desktop (windows-2022)",
+      "phase": "main",
+      "commit": "bbcde36d3db7c302470582a94be944c9a51b5751",
+      "common_events": 681,
+      "cpu_one_core_pct": 0,
+      "elapsed_seconds": 36.313,
+      "end_utc": "2026-12-27T14:46:38.990480+00:00",
+      "exit": 0,
+      "first_event": {
+        "count": 35,
+        "max_ms": 78,
+        "p50_ms": 47,
+        "p95_ms": 78
+      },
+      "load_seconds": 35,
+      "periodic_samples": 4,
+      "requested_seconds": 35,
+      "resident_kib": [
+        6312,
+        6632,
+        6632
+      ],
+      "resource_kind": "handles",
+      "resources": [
+        184,
+        187,
+        184
+      ],
+      "rounds": 35,
+      "start_utc": "2026-12-27T14:46:02.679966+00:00",
+      "status": {
+        "count": 35,
+        "max_ms": 32,
+        "p50_ms": 16,
+        "p95_ms": 32
+      },
+      "stream_counts": [
+        682,
+        681,
+        681,
+        681
+      ]
+    },
+    {
+      "run": 52124451001,
+      "job": 161176627191,
+      "platform": "Desktop (ubuntu-22.04)",
+      "phase": "main",
+      "commit": "bbcde36d3db7c302470582a94be944c9a51b5751",
+      "common_events": 697,
+      "cpu_one_core_pct": 0.343,
+      "elapsed_seconds": 36.414,
+      "end_utc": "2026-12-27T14:48:43.267602+00:00",
+      "exit": 0,
+      "first_event": {
+        "count": 35,
+        "max_ms": 100.811,
+        "p50_ms": 75.771,
+        "p95_ms": 99.894
+      },
+      "load_seconds": 35.001,
+      "periodic_samples": 4,
+      "requested_seconds": 35,
+      "resident_kib": [
+        2696,
+        2756,
+        2756
+      ],
+      "resource_kind": "fd",
+      "resources": [
+        5,
+        9,
+        5
+      ],
+      "rounds": 35,
+      "start_utc": "2026-12-27T14:48:06.853466+00:00",
+      "status": {
+        "count": 35,
+        "max_ms": 50.578,
+        "p50_ms": 50.265,
+        "p95_ms": 50.507
+      },
+      "stream_counts": [
+        700,
+        699,
+        698,
+        697
+      ]
+    }
+  ],
+  "B2": [
+    {
+      "run": 52123373659,
+      "job": 161173157305,
+      "platform": "Desktop (ubuntu-22.04)",
+      "phase": "pr",
+      "elapsed_seconds": 25.065,
+      "end_utc": "2026-12-27T14:39:00.150515+00:00",
+      "exit": 0,
+      "inbound": {
+        "count": 30,
+        "max_ms": 38.54,
+        "p50_ms": 18.568,
+        "p95_ms": 37.787
+      },
+      "inbound_completed": 30,
+      "outbound": {
+        "count": 30,
+        "max_ms": 365.852,
+        "p50_ms": 362.245,
+        "p95_ms": 365.28
+      },
+      "outbound_completed": 30,
+      "start_utc": "2026-12-27T14:38:35.085532+00:00"
+    },
+    {
+      "run": 52124451001,
+      "job": 161176627191,
+      "platform": "Desktop (ubuntu-22.04)",
+      "phase": "main",
+      "elapsed_seconds": 25.02,
+      "end_utc": "2026-12-27T14:48:01.942511+00:00",
+      "exit": 0,
+      "inbound": {
+        "count": 30,
+        "max_ms": 53.399,
+        "p50_ms": 23.985,
+        "p95_ms": 52.472
+      },
+      "inbound_completed": 30,
+      "outbound": {
+        "count": 30,
+        "max_ms": 366.733,
+        "p50_ms": 364.191,
+        "p95_ms": 366.274
+      },
+      "outbound_completed": 30,
+      "start_utc": "2026-12-27T14:47:36.922749+00:00"
+    }
+  ],
+  "excluded": [
+    {
+      "run": 52122532630,
+      "job": 161170492432,
+      "phase": "pr",
+      "head": "38b64029519930f5864cb2e208e3d5a36f16f27a",
+      "reason": "fixed_session_expectation_after_first_restart",
+      "elapsed_seconds": 12.469,
+      "end_utc": "2026-12-27T14:32:03.565613+00:00",
+      "exit": 1,
+      "inbound_completed": 10,
+      "outbound_completed": 10,
+      "start_utc": "2026-12-27T14:31:51.096365+00:00"
+    }
+  ]
+}
