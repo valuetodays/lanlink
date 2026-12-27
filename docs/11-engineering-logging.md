@@ -32,6 +32,8 @@ cargo test --workspace --all-targets --all-features --locked
 
 ## 3. 配置契约
 
+Desktop 04B4 增加了本机级别和目录偏好，两个同名环境设置各自优先，目录留空沿用下表默认值。自定义目录的权限和错误恢复见 [设置窗口 §5～6](30-desktop-04b-settings.md)。
+
 | 环境变量 | 默认 | 规则 |
 | --- | --- | --- |
 | LANLINK_LOG_LEVEL | INFO | TRACE/DEBUG/INFO/WARN/ERROR/OFF（大小写不敏感） |

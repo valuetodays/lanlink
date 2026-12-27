@@ -28,7 +28,7 @@
 
 ## 4. 04B1～3 及 04B4 通知开关的自动化证据
 
-[PR #177](https://github.com/valuetodays/lanlink/pull/177) 覆盖 E01、E02、E03、E06、E07、E08，沿用 E05。日志设置 E10、网卡与授权 E04、关于页 E12 尚未接入。
+[PR #177](https://github.com/valuetodays/lanlink/pull/177) 覆盖 E01、E02、E03、E06、E07、E08，沿用 E05。本批未接入日志设置 E10、网卡与授权 E04、关于页 E12。E10 按下文 §5～6 推进。
 
 - [Desktop #202](https://github.com/valuetodays/lanlink/actions/runs/52083708708) 在 rustfmt 检查报告函数签名和断言的换行差异。[Desktop #203](https://github.com/valuetodays/lanlink/actions/runs/52083801084) 两个平台均在冲突恢复测试中找不到按钮，各 109 通过、1 失败。当时的查找器未标明具体按钮。将冲突态改成只有 Reload from disk 和 Cancel，提示重新加载会放弃编辑。测试同时检查没有保存按钮、再次请求写入仍受阻、草稿和外部文件未变以及重新加载后更新运行值。
 - [Desktop #204](https://github.com/valuetodays/lanlink/actions/runs/52084112750) 在新增控件诊断的格式检查失败。按 rustfmt 修正，设置窗口也预留错误与恢复控件空间，较小窗口可滚动。上述失败版本均未合并。
@@ -46,7 +46,7 @@
 
 Ubuntu 通过 `python tools/desktop/verify_status.py` 及其子控制器回归 Release 启动与配置保留，两个常规 ignored 专项分别独立执行通过，覆盖私有托盘菜单与桌面文本隔离。桌面文本、CLI 隔离、正式前台双进程控制器分别用时 2.921、3.974、6.128 秒，保留多行发送、乱序 ACK、手动重试、会话撤销、端口释放和编号恢复到 4097 的验证。
 
-下一批为 04B4 日志级别与目录。Windows D2c 私有网络正例、普通账户、真实断链、兼容性、跨设备文本及桌面实际体验仍待集中验收。P02 固定候选仍为产品 CI #249，P02 和 P03 均未关闭。
+Windows D2c 私有网络正例、普通账户、真实断链、兼容性、跨设备文本及桌面实际体验仍待集中验收。P02 固定候选仍为产品 CI #249，P02 和 P03 均未关闭。
 
 ## 5. 04B4 文件日志设置设计
 
@@ -57,3 +57,22 @@ Ubuntu 通过 `python tools/desktop/verify_status.py` 及其子控制器回归 R
 - 自定义位置填写本机绝对目录，使用可信、已存在的父目录和独立子目录。禁止上级跳转、根目录、Windows UNC 和设备路径。由工作线程在启用日志时创建最后一级私有目录或检查已有目录，拒绝不合规权限和链接，不修复旧权限，不回退到其他目录。Off 不创建目录。请勿使用映射网络盘或挂载的远端路径，程序不能仅凭路径保证磁盘物理位置。
 - 区分偏好保存和实际日志写入。保存前仅做格式验证。目录不可用或写入失败沿用主窗口和状态详情中的日志错误，可用 Refresh status 重新检查。文件滚动、锁、配额和事件格式仍由 Core Logger 负责。不向事件添加正文、显示名、目录或自由格式错误。
 - 计划通过双平台 egui 控件、隔离私有目录与真实 Logger 验证级别、权限、环境优先级、无隐式写入和恢复。Ubuntu 在独立 Xvfb 中验证实际 Release 读入与日志内容。合并前后分别核对产品和 Desktop CI。
+
+## 6. 04B4 实施结果与自动化证据
+
+[PR #179](https://github.com/valuetodays/lanlink/pull/179) 的 `9bc5140029b0d1b6499eb7f55abede15917de0b6` 通过 [PR 产品 #510](https://github.com/valuetodays/lanlink/actions/runs/52087026709) 和 [Desktop #207](https://github.com/valuetodays/lanlink/actions/runs/52087026731)。合并提交 `364e2c2154cd45646bdcf12373817ca941b14c7e` 的独立 [Main 产品 #511](https://github.com/valuetodays/lanlink/actions/runs/52087716424) 和 [Desktop #208](https://github.com/valuetodays/lanlink/actions/runs/52087716416) 均通过。
+
+| Main 常规测试 | Windows Server 2022 | Ubuntu 22.04 |
+| --- | --- | --- |
+| Desktop | 115 passed / 0 ignored | 116 passed / 2 ignored |
+| 04B4 日志新增，已计入 | 5/5 | 6/6 |
+| CLI / Core / IPC client | 23 / 186 / 36 通过 | 23 / 187 / 32 通过 |
+| Daemon | 68 passed / 3 ignored | 77 passed / 4 ignored |
+| Network | 76 passed / 2 ignored | 70 passed / 2 ignored |
+
+- [Windows 日志](https://github.com/valuetodays/lanlink/actions/runs/52087716416/job/161058951998) 与 [Ubuntu 日志](https://github.com/valuetodays/lanlink/actions/runs/52087716416/job/161058952423) 均包含格式、严格 Clippy、单元测试及实际进程回归。在根目录执行 `cargo test --manifest-path apps/desktop/Cargo.toml --locked preferences::` 可聚焦复现偏好测试。日志页使用 egui 点击，目录值由测试写入草稿，覆盖相对路径拒绝、跨页阻止提交、明确保存、重新读取和取消。
+- 真实 Logger 使用独立临时目录。验证共享设置更新、最低级别过滤、Off 不建目录、各字段独立覆盖、同名普通文件保留且无回退、排除障碍后恢复、拒绝不合规权限。Ubuntu 另验证私有目录链接及其下级路径拒绝。Windows 覆盖继承权限目录拒绝。
+- Ubuntu 的 `python tools/desktop/verify_status.py` 调用 `tools/desktop/verify_window.py`。隔离 Xvfb 中以普通 Release 进程读取合成配置，分别验证显式环境覆盖、去掉覆盖后 Off 不建自定义目录、重新启用后在 0700 目录实际出现 status_checked。检查全部临时日志未包含合成昵称及测试根路径。该进程验证使用预置文件，不能替代实际用户操作。
+- Ubuntu 两项常规 ignored 专项独立通过，覆盖托盘和桌面文本隔离。桌面文本、CLI 隔离、前台双进程控制器分别耗时 2.971、4.022、6.177 秒。Windows 实际桌面日志设置体验、不同账户与真实路径行为仍待集中验收。
+
+若保存后仍有 File logging unavailable，请检查显式环境变量、父目录和目标目录权限。确认有效级别允许记录对应事件后点击 Refresh status。状态查询成功时记录 Info，失败时记录 Warn。切回默认位置需清空目录，再点 Save settings；不会清理旧目录。下一批为 04B5 网卡选择及明确授权，继续保持无隐式授权。

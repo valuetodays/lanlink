@@ -49,6 +49,8 @@ lanlink-daemon --foreground --text INDEX IPV4/PREFIX NAME HOST --ack-plaintext -
 - 点击 Save settings 一次保存各页修改。未提交时点击 Cancel 或按 Esc 放弃编辑。昵称和设备名只在本机展示。保存设置不会开启发现或订阅消息。
 - 主窗口的 New message alerts 可临时切换提醒，点击 Save preferences 或在设置中保存即可跨启动保留。首次启动缺少配置时使用浅色主题、默认字号和关闭通知。
 - 普通桌面实例读取状态目录下的 `preferences/settings.json`。格式、版本或权限异常时保留原文件，修复后点击 Reload preferences from disk。配置不保存聊天正文和通信授权。
+- Settings → Logging 设置桌面日志最低级别和目录。目录留空使用系统默认位置。自定义时，建议在可信、已存在的本机目录下填写一个新的子目录绝对路径，避免与其他日志混用。保存后点击 Refresh status 检查。目录权限或写入异常会在窗口中提示。
+- `LANLINK_LOG_LEVEL` 和 `LANLINK_LOG_DIR` 分别优先于已保存的选择。例如显式设置了 `LANLINK_LOG_LEVEL=INFO` 时，界面保存的 Off 要在移除该环境覆盖并重新启动后生效。设置只影响桌面端，不修改 CLI 或 Daemon。
 - [本地偏好字段、示例与恢复步骤](docs/29-desktop-04a-preferences.md)及[设置窗口操作与验证](docs/30-desktop-04b-settings.md)。
 
 ## 桌面会话
