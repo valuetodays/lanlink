@@ -72,3 +72,9 @@ Actions ZIP 不保留 executable bit，Linux 需 chmod。测试机器不需要�
 - 原 artifact ID / ZIP digest / 证据校验保留，下载器不能接受缺少 Daemon 或 metadata 的旧归档。历史 P00.07 验收脚本仍可验证旧归档；新版额外校验完整文件集合。
 - 下载后运行两个 profile 的两个 binary，核对各自 metadata；Release 实际 CLI start/status/stop 在下载目录执行。详见 [P01.05](21-phase-01-integration-verification.md)。
 - Linux 实机对两个 binary chmod +x；Daemon `--build-info` 仅输出构建身份，不启动服务。
+
+## 7. Desktop 04B6 构建信息
+
+Desktop 是独立 Cargo 包。Settings → About 的复制请求及离线 `lanlink-desktop --build-info` 复用 §1 字段顺序。产品名和版本取自 apps/desktop/Cargo.toml，其余四项取自 Core 编译期常量。查询在创建窗口、托盘、日志和 IPC 前返回。
+
+Desktop CI 在编译前核对 checkout HEAD 和 GITHUB_SHA。pull_request 的实际检出可为合成合并提交，不能用分支末次提交替代。分支构建注入 none，手动按标签运行时核对标签指向。两平台执行 Release 文件并逐行验证结果，见 [04B6 实测](30-desktop-04b-settings.md)。本批保留 §6 双程序归档，未将 Desktop 加入产品 ZIP，未创建发布标签或签名。
