@@ -31,27 +31,39 @@ pub(crate) fn private_scope() -> u32 {
     index.parse().unwrap()
 }
 
-fn controls(ctx: &egui::Context, inbox: &mut Inbox, events: Vec<egui::Event>) -> egui::FullOutput {
+fn controls(
+    ctx: &egui::Context,
+    inbox: &mut Inbox,
+    events: Vec<egui::Event>,
+    state: TextAvailability,
+) -> egui::FullOutput {
     let input = egui::RawInput {
         events,
         ..Default::default()
     };
     ctx.run(input, |ctx| {
-        egui::CentralPanel::default().show(ctx, |ui| inbox.controls(ui, Some(Pending)));
+        egui::CentralPanel::default().show(ctx, |ui| inbox.controls(ui, Some(state)));
     })
 }
 
-fn click_receive(ctx: &egui::Context, inbox: &mut Inbox) {
-    let output = controls(ctx, inbox, vec![]);
+fn click_receive(ctx: &egui::Context, inbox: &mut Inbox, state: TextAvailability) {
+    let output = controls(ctx, inbox, vec![], state);
     assert!(inbox.worker.is_none());
-    assert_eq!(text::status("passive"), Ok(Pending));
+    assert_eq!(text::status("passive"), Ok(state));
     click(&output, "Start receiving", |events| {
-        let _ = controls(ctx, inbox, events);
+        let _ = controls(ctx, inbox, events, state);
     });
     assert!(inbox.worker.is_some());
 }
 
-fn send_and_match(ctx: &egui::Context, inbox: &mut Inbox, peer: &PeerKey) {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Case {
+    Desktop,
+    Shared,
+    Crash,
+}
+
+fn send_and_match(ctx: &egui::Context, inbox: &mut Inbox, peer: &PeerKey, case: Case) {
     let mut draft = Draft::default();
     let mut frame = |inbox: &mut Inbox, events| {
         draft.bind(ctx, Some(peer));
@@ -76,6 +88,34 @@ fn send_and_match(ctx: &egui::Context, inbox: &mut Inbox, peer: &PeerKey) {
     click(&output, "Send", |events| {
         let _ = frame(inbox, events);
     });
+    use crate::inbox::outbox::Phase::{Accepted, Terminal};
+    if case != Case::Desktop {
+        let own = Accepted(MessageId {
+            session: 1,
+            sequence: 1,
+        });
+        until(inbox, |i| i.history.phases() == [own]);
+        println!("SHARED_ACCEPTED");
+        io::stdout().flush().unwrap();
+        if case == Case::Crash {
+            return;
+        }
+        // The controller sends 203 only after CLI sequence 2 has finished.
+        // Its reception places the other sender's terminal event behind us.
+        until(inbox, |i| i.count(peer) == 2);
+        let last = &inbox.history.received().last().unwrap().message;
+        assert_eq!(last.packet_number, 203);
+        assert!(last.body == "barrier");
+        assert_eq!(inbox.history.phases(), [own]);
+        println!("SHARED_STILL_WAITING");
+        io::stdout().flush().unwrap();
+        let matched = Terminal(SendStatus::AckMatched);
+        until(inbox, |i| i.history.phases() == [matched]);
+        assert_eq!(inbox.history.len(), 3);
+        println!("SHARED_MATCHED");
+        io::stdout().flush().unwrap();
+        return;
+    }
     wait_for_ack(inbox, &mut frame, 1);
     println!("C1C_ACK_MATCHED");
     io::stdout().flush().unwrap();
@@ -113,7 +153,6 @@ fn send_and_match(ctx: &egui::Context, inbox: &mut Inbox, peer: &PeerKey) {
     io::stdout().flush().unwrap();
 
     // Hold both ACKs until the controller observes both datagrams.
-    use crate::inbox::outbox::Phase::{Accepted, Terminal};
     for (index, body) in [(2, "first"), (3, "second")] {
         let _ = frame(inbox, vec![egui::Event::Paste(body.into())]);
         let _ = frame(inbox, tap(egui::Modifiers::NONE).to_vec());
@@ -196,6 +235,22 @@ fn visible(ctx: &egui::Context, inbox: &Inbox, peer: &PeerKey) -> bool {
 #[test]
 #[ignore = "requires private network, private tmpfs and the candidate controller"]
 fn receive_and_revoke() {
+    exercise(Case::Desktop);
+}
+
+#[test]
+#[ignore = "requires the private shared-client controller"]
+fn shared_clients() {
+    exercise(Case::Shared);
+}
+
+#[test]
+#[ignore = "requires the private shared-client controller"]
+fn shared_crash() {
+    exercise(Case::Crash);
+}
+
+fn exercise(case: Case) {
     let mut peer = PeerKey {
         interface_scope: private_scope(),
         endpoint: "192.0.2.2:2425".parse().unwrap(),
@@ -204,8 +259,12 @@ fn receive_and_revoke() {
     };
     let ctx = egui::Context::default();
     let mut inbox = Inbox::default();
-    assert_eq!(text::status("initial"), Ok(Pending));
-    click_receive(&ctx, &mut inbox);
+    let state = match case {
+        Case::Desktop => Pending,
+        Case::Shared | Case::Crash => Active(1),
+    };
+    assert_eq!(text::status("initial"), Ok(state));
+    click_receive(&ctx, &mut inbox, state);
     until(&mut inbox, |i| {
         i.session == Some(1) && text::status("active") == Ok(Active(1))
     });
@@ -226,11 +285,22 @@ fn receive_and_revoke() {
     println!("C1B2_RENDERED");
     io::stdout().flush().unwrap();
 
-    send_and_match(&ctx, &mut inbox, &peer);
+    if case != Case::Desktop {
+        let mut line = String::new();
+        io::stdin().read_line(&mut line).unwrap();
+        assert_eq!(line, "SEND\n");
+    }
+    send_and_match(&ctx, &mut inbox, &peer, case);
     until(&mut inbox, |i| i.worker.is_none());
     assert_eq!(inbox.error, Some(ReceiveError::Disconnected));
     assert!(inbox.session.is_none() && inbox.history.len() == 0);
     assert!(!visible(&ctx, &inbox, &peer));
+    if case == Case::Crash {
+        assert!(inbox.outbox.interrupted && inbox.take_clear_drafts());
+        assert_eq!(text::status("gone"), Err(ErrorCode::NotRunning));
+        println!("[PASS] shared crash cleared unconfirmed send");
+        return;
+    }
     until(&mut inbox, |_| text::status("closed") == Ok(Closed));
     let stop = Method::Stop;
     assert_eq!(request(stop, "finish"), Ok(stop.expected_state()));
