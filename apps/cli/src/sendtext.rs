@@ -87,14 +87,24 @@ fn resolve(rows: &[SnapshotRow], target: &str) -> Result<PeerKey, ErrorCode> {
 }
 
 fn prepare(target: &str, stop: &AtomicBool) -> Result<(TextSubscription, PeerKey), ReceiveError> {
+    #[cfg(lanlink_ci_timing)]
+    crate::send_timing::mark("setup");
     let TextAvailability::Active(session) = text::status("cli-send-status")? else {
         return Err(ErrorCode::AccessDenied.into());
     };
+    #[cfg(lanlink_ci_timing)]
+    crate::send_timing::mark("status");
     let QueryResult::Snapshot(snapshot) = query("cli-send-peer")? else {
         return Err(ErrorCode::AccessDenied.into());
     };
+    #[cfg(lanlink_ci_timing)]
+    crate::send_timing::mark("snapshot");
     let peer = resolve(snapshot.rows(), target)?;
+    #[cfg(lanlink_ci_timing)]
+    crate::send_timing::mark("resolve");
     let stream = TextSubscription::connect("cli-send-watch", session, stop)?;
+    #[cfg(lanlink_ci_timing)]
+    crate::send_timing::mark("subscribe");
     Ok((stream, peer))
 }
 
@@ -207,7 +217,11 @@ pub fn run(options: Options, out: &mut impl Write, err: &mut impl Write) -> io::
             return Ok(14);
         }
     };
+    #[cfg(lanlink_ci_timing)]
+    crate::send_timing::mark("submit");
     let result = wait(id, &mut stream, stop);
+    #[cfg(lanlink_ci_timing)]
+    crate::send_timing::mark("terminal");
     drop(stream);
     finish(id, result, json, out, err)
 }
