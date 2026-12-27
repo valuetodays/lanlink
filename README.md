@@ -51,7 +51,9 @@ lanlink-daemon --foreground --text INDEX IPV4/PREFIX NAME HOST --ack-plaintext -
 - 普通桌面实例读取状态目录下的 `preferences/settings.json`。格式、版本或权限异常时保留原文件，修复后点击 Reload preferences from disk。配置不保存聊天正文和通信授权。
 - Settings → Logging 设置桌面日志最低级别和目录。目录留空使用系统默认位置。自定义时，建议在可信、已存在的本机目录下填写一个新的子目录绝对路径，避免与其他日志混用。保存后点击 Refresh status 检查。目录权限或写入异常会在窗口中提示。
 - `LANLINK_LOG_LEVEL` 和 `LANLINK_LOG_DIR` 分别优先于已保存的选择。例如显式设置了 `LANLINK_LOG_LEVEL=INFO` 时，界面保存的 Off 要在移除该环境覆盖并重新启动后生效。设置只影响桌面端，不修改 CLI 或 Daemon。
-- Settings → Network 查看最近的 Daemon 发现状态。点击 List interfaces 列举本机 IPv4，选中一行后用 Recheck selection 重新核对。切页即清除选择，保存不会启动发现或文本通信。当前页面仅支持复核。
+- Settings → Network 查看最近的 Daemon 发现状态。点击 List interfaces 列举本机 IPv4，选中一行后用 Recheck selection 重新核对。切页会清除未提交的选择，保存不会启动发现或文本通信。
+- 如需启动明文发现，请仅在有权使用的受控子网上操作。将匹配的 lanlink-daemon 和桌面程序放在同一可信目录，确认当前没有运行中的 Daemon。复核后填写两个非秘密的公开别名，核对目标子网和广播地址，勾选授权并单独点击 Start discovery Daemon。别名在网络和本机命令行可见。此操作不会开启文本。
+- Settings → Network 中的 Stop this discovery Daemon 仅停止本次启动的子进程。关闭设置或退出桌面不会停止已启动的 Daemon。若已退出桌面，先确认当前实例，再使用 `lanlink stop`。
 - [本地偏好字段、示例与恢复步骤](docs/29-desktop-04a-preferences.md)及[设置窗口操作与验证](docs/30-desktop-04b-settings.md)。
 
 ## 桌面会话

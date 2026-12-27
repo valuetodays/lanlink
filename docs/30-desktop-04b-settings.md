@@ -122,3 +122,22 @@ Windows D2c 私有网络正例、普通账户、真实断链、兼容性、跨�
 3. 子进程专用前台参数为 `--foreground --desktop-discovery-v1 INDEX IPV4/PREFIX NAME HOST --ack-plaintext`，沿用既有格式和限制。别名、IP 和编号可能被本机进程查看。stdin 匿名管道先传 4 字节大端长度及不超过 256 KiB 的完整复核数据，限时 5 秒。按固定顺序编码各行的编号、IPv4、前缀、启用与广播标志、标识长度和原生标识，仅在进程内存和管道中使用。Daemon 在创建 UDP 前对实际授权基线作逐字节比较。不解析不可信快照来构造授权。截断、超时、不符或无授权均拒绝。无需新依赖。
 4. 本次子进程 stdout 的 READY 表示本机绑定完成。启动等待有界，失败只清理本次子进程。撤销发送 REVOKED，保留禁用发现的本机控制服务。停止按钮仅向原子进程的 stdin 发送单字节 S，等待进程退出后再报告结果。不按 PID 搜索进程，不向当前公共 IPC 端点发 stop。正常退出桌面关闭管道但不停止已启动的 Daemon，必要时复核后使用 lanlink stop。关闭设置只丢弃编辑，不能撤回已明确提交的启动。
 5. 只启动明文设备发现，不启用文本、初始化持久编号或复用本地 Profile。按两平台产品及 Desktop 的 PR 和独立 Main 门禁验证参数、管道边界、快照变化、控件与进程归属。真实隔离网络正例留给 04B5c。实机继续暂缓。
+
+### 7.4 04B5b 自动化证据
+
+[PR #183](https://github.com/valuetodays/lanlink/pull/183) 首轮 [Desktop #212](https://github.com/valuetodays/lanlink/actions/runs/52106766159) 的测试换行与 [产品 #519](https://github.com/valuetodays/lanlink/actions/runs/52106766162) 的停止字节 Clippy 检查未通过。按输出修改后，`76a002fc80952a308f49198f58af8e27e3e3c501` 通过 [PR 产品 #520](https://github.com/valuetodays/lanlink/actions/runs/52106875942) 和 [Desktop #213](https://github.com/valuetodays/lanlink/actions/runs/52106875987)。合并提交 `331c26114b8093248956b45f3430fedc71d87e25` 通过独立 [Main 产品 #521](https://github.com/valuetodays/lanlink/actions/runs/52107477804) 和 [Desktop #214](https://github.com/valuetodays/lanlink/actions/runs/52107477788)。
+
+| Main 常规测试 | Windows Server 2022 | Ubuntu 22.04 |
+| --- | --- | --- |
+| Desktop | 126 passed / 0 ignored | 127 passed / 2 ignored |
+| Daemon | 70 passed / 3 ignored | 79 passed / 4 ignored |
+| Network | 79 passed / 2 ignored | 73 passed / 2 ignored |
+| 本批新增，已计入 | Desktop 6、Daemon 2、Network 2 通过 | Desktop 6、Daemon 2、Network 2 通过 |
+| CLI / Core / IPC client | 23 / 186 / 36 通过 | 23 / 187 / 32 通过 |
+
+- [Windows Desktop](https://github.com/valuetodays/lanlink/actions/runs/52107477788/job/161122517751) 与 [Ubuntu Desktop](https://github.com/valuetodays/lanlink/actions/runs/52107477788/job/161122517488) 验证确认仅使用一次、切页丢弃、状态与快照检查、参数分离、完整 READY、自有任务停止。通过 `tools/desktop/verify_status.py` 对实际 Release Daemon 执行截断输入、无效快照和已有所有者拒绝，现有实例保持运行。Ubuntu 原有两个 ignored 专项分别独立通过。桌面文本、CLI 隔离、前台双进程控制器耗时分别为 3.021、4.023、6.229 秒。
+- [Windows 产品](https://github.com/valuetodays/lanlink/actions/runs/52107477804/job/161122517487) 和 [Ubuntu 产品](https://github.com/valuetodays/lanlink/actions/runs/52107477804/job/161122517772) 验证前台参数、EOF 与显式停止区分、快照上限及截断、原生标识与其他网卡变化。复现入口为常规 workspace 及 Desktop 锁定测试。该批没有在真实 LAN 启动发现。
+
+### 7.5 04B5c 隔离进程计划
+
+在专用 Ubuntu CI 用户的全新网络和挂载命名空间、私有 tmpfs 及无默认路由的两条测试链路中，使用 Desktop 测试二进制的实际 egui 控件及后台启动器，并将配套 Release Daemon 放在同一临时目录。拒绝脱离隔离条件的直接运行。核查确认前静默、UDP 端口冲突、限定链路 ENTRY 和应答、typed users 与文本关闭、自有子进程停止、接口失效撤销及端口回收。只修改测试和控制器，不为产品添加测试开关。Windows 不在普通 Runner 上发送真实广播。
