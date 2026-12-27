@@ -79,7 +79,7 @@ impl Shell {
     pub fn connect(&mut self, ctx: &egui::Context) -> std::io::Result<()> {
         if let Some(owner) = &self.owner {
             let path = owner.directory.clone();
-            let ctx = ctx.clone();
+            let wake = ctx.clone();
             let actions = self.actions.clone();
             let (stop, rx) = sync_channel(1);
             let worker = thread::Builder::new()
@@ -89,7 +89,7 @@ impl Shell {
                     let period = Duration::from_millis(250);
                     while let Err(RecvTimeoutError::Timeout) = rx.recv_timeout(period) {
                         if instance::take_restore(&path).unwrap_or(false) {
-                            actions.post(&ctx, SHOW);
+                            actions.post(&wake, SHOW);
                         }
                     }
                 })?;

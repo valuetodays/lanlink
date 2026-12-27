@@ -337,6 +337,25 @@ mod tests {
     }
 
     #[test]
+    fn minimize_from_close_keeps_taskbar_access_and_never_approves_exit() {
+        let ctx = egui::Context::default();
+        let mut exit = ExitDialog::default();
+        let output = ctx.run(close_input(), |ctx| {
+            exit.intercept_close(ctx);
+            exit.resolve(ctx, ExitChoice::Minimize);
+        });
+        assert!(has_cancel_close(&output) && !has_close(&output));
+        let commands = &output.viewport_output[&egui::ViewportId::ROOT].commands;
+        let mut minimized = false;
+        for cmd in commands {
+            assert!(!matches!(cmd, egui::ViewportCommand::Visible(false)));
+            minimized |= matches!(cmd, egui::ViewportCommand::Minimized(true));
+        }
+        assert!(minimized);
+        assert_eq!(exit.state, ExitState::Idle);
+    }
+
+    #[test]
     fn confirmation_is_required_and_emits_close_only_once() {
         let ctx = egui::Context::default();
         let mut exit = ExitDialog::default();
