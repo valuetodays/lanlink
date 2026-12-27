@@ -1,16 +1,16 @@
 //! Explicit, process-local authorization input. No environment defaults,
 //! host/user discovery, network enumeration, or persistent configuration.
 use lanlink_core::discovery_policy::{InterfaceSelection, Subnet};
+use lanlink_network::desktop_review::{MODE, valid_alias};
 use lanlink_network::discovery_session::DiscoverySession;
 use std::ffi::{OsStr, OsString};
 use std::io;
 use std::net::Ipv4Addr;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const MAX_ALIAS_BYTES: usize = 64;
-
 pub struct Startup {
     pub background: bool,
+    pub desktop: bool,
     pub discovery: Option<DiscoveryConfig>,
 }
 
@@ -22,15 +22,7 @@ pub struct DiscoveryConfig {
 
 pub(super) fn alias(value: &OsStr) -> Option<String> {
     let value = value.to_str()?;
-    if value.is_empty()
-        || value.len() > MAX_ALIAS_BYTES
-        || !value
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
-    {
-        return None;
-    }
-    Some(value.to_owned())
+    valid_alias(value).then(|| value.to_owned())
 }
 
 pub(super) fn selection(index: &OsStr, cidr: &OsStr) -> Option<InterfaceSelection> {
@@ -61,15 +53,17 @@ impl Startup {
         match args {
             [mode] if mode == "--foreground" || mode == "--background" => Some(Self {
                 background: mode == "--background",
+                desktop: false,
                 discovery: None,
             }),
             [mode, discover, index, cidr, name, host, ack]
                 if mode == "--foreground"
-                    && discover == "--discover"
+                    && (discover == "--discover" || discover == MODE)
                     && ack == "--ack-plaintext" =>
             {
                 Some(Self {
                     background: false,
+                    desktop: discover == MODE,
                     discovery: Some(DiscoveryConfig {
                         selection: selection(index, cidr)?,
                         name: alias(name)?,
@@ -85,13 +79,22 @@ impl Startup {
 impl DiscoveryConfig {
     /// Called only after the local IPC owner is acquired. The existing native
     /// session verifies the exact selection and transport before opening UDP.
-    pub fn bind(self) -> io::Result<DiscoverySession> {
+    pub fn bind(self, review: Option<&[u8]>) -> io::Result<DiscoverySession> {
         // Candidate legacy decimal seed. Not a durable ID or a guarantee of
         // uniqueness across rapid restarts or clock changes.
         let packet_seed = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_err(|_| io::Error::other("discovery clock unavailable"))?
             .as_secs();
+        if let Some(bytes) = review {
+            return DiscoverySession::bind_reviewed(
+                self.selection,
+                self.name.as_bytes(),
+                self.host.as_bytes(),
+                packet_seed,
+                bytes,
+            );
+        }
         DiscoverySession::bind(
             &[self.selection],
             self.name.as_bytes(),
@@ -104,6 +107,7 @@ impl DiscoveryConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use lanlink_network::desktop_review::MAX_ALIAS_BYTES;
 
     fn args(values: &[&str]) -> Vec<OsString> {
         values.iter().map(|value| OsString::from(*value)).collect()
@@ -141,6 +145,20 @@ mod tests {
         let mut extra = enabled();
         extra.push("--discover".into());
         assert!(Startup::parse(&extra).is_none());
+    }
+
+    #[test]
+    fn only_the_exact_desktop_foreground_form_requires_the_review_pipe() {
+        let mut input = enabled();
+        assert!(!Startup::parse(&input).unwrap().desktop);
+        input[1] = MODE.into();
+        assert!(Startup::parse(&input).unwrap().desktop);
+        assert!(Startup::parse(&input[..6]).is_none());
+        input[0] = "--background".into();
+        assert!(Startup::parse(&input).is_none());
+        input[0] = "--foreground".into();
+        input[4] = "private user".into();
+        assert!(Startup::parse(&input).is_none());
     }
 
     #[test]

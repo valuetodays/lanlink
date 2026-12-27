@@ -8,6 +8,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 mod control;
+mod desktop_link;
 mod discovery;
 mod discovery_config;
 mod packet_state;
@@ -62,6 +63,11 @@ impl From<io::Error> for RunFailure {
 
 fn run_daemon(startup: discovery_config::Startup) -> Result<(), RunFailure> {
     let background = startup.background;
+    let review = if startup.desktop {
+        Some(desktop_link::receive()?)
+    } else {
+        None
+    };
     let start = Instant::now();
     let logger = Logger::new(LogConfig::from_env()?, Role::Daemon)?;
     platform::prepare(background)?;
@@ -80,7 +86,7 @@ fn run_daemon(startup: discovery_config::Startup) -> Result<(), RunFailure> {
     // explicit request never silently falls back to disabled discovery.
     let source = match startup.discovery {
         None => None,
-        Some(config) => match config.bind() {
+        Some(config) => match config.bind(review.as_deref()) {
             Ok(source) => Some(source),
             Err(error) => {
                 let (failure, event) = if error.kind() == io::ErrorKind::AddrInUse {
@@ -102,6 +108,10 @@ fn run_daemon(startup: discovery_config::Startup) -> Result<(), RunFailure> {
     }
     run_until(&STOP, || {
         if guard.poll_discovery(&mut discovery)? {
+            if startup.desktop {
+                // The Desktop may have exited. Its absence is not a stop request.
+                let _ = writeln!(io::stdout().lock(), "REVOKED");
+            }
             record(&logger, "discovery_revoked", 1, start.elapsed())?;
         }
         Ok(())
@@ -199,9 +209,19 @@ fn main() -> ExitCode {
         eprintln!("Error: invalid daemon arguments. See --help.");
         return ExitCode::from(2);
     };
+    let desktop = startup.desktop;
     match run_daemon(startup) {
         Ok(()) => ExitCode::SUCCESS,
         Err(failure) => {
+            if desktop {
+                let status = match failure {
+                    RunFailure::Ownership => "OCCUPIED",
+                    RunFailure::DiscoveryPort => "PORT",
+                    RunFailure::DiscoveryRejected => "REJECTED",
+                    RunFailure::Lifecycle => "FAILED",
+                };
+                let _ = writeln!(io::stdout().lock(), "{status}");
+            }
             let message = match failure {
                 RunFailure::Ownership => "Error: daemon ownership unavailable.",
                 RunFailure::DiscoveryPort => "Error: discovery UDP port unavailable.",
