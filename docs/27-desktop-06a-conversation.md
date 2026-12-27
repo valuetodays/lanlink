@@ -39,3 +39,9 @@
 2. 无窗口 egui 检查收发文本与左右布局、状态和多行显示，保留原输入法、快捷键、拒绝、超时和溢出回归。
 3. Ubuntu 既有私有环境继续核对真实订阅、入站 201、按钮发送 4、输入法及 Enter 发送 5、两条分别 ACK 匹配、撤销清空、端口释放和编号恢复。旧 ACK 不得令新提交的检查通过。
 4. GitHub 上按精确提交核查 Windows/Ubuntu 产品与 Desktop 工作流，包括 locked fmt、Clippy、单测、Release 构建与进程测试。PR 通过后合并，再核查独立 Main。文档提交按实际路径过滤记录，不把 CI 当作实机验收。
+
+## 6. 设计基线及实现检查
+
+[设计 PR #167](https://github.com/valuetodays/lanlink/pull/167) 的 [产品 #474](https://github.com/valuetodays/lanlink/actions/runs/52066832795) 和合并提交 `e73dec316be58a2c8ff7f24d3c9f8a17a62f689b` 的 [Main 产品 #475](https://github.com/valuetodays/lanlink/actions/runs/52067282108) 均在 Windows/Ubuntu 通过。文档路径未触发 Desktop。Main 日志 Windows / Ubuntu 的 CLI 各 23/23，Core 186/186、187/187，普通启动的文本订阅拒绝回归通过。
+
+06A 实现位于 apps/desktop/src/inbox 及 inbox.rs。UI 线程为每次提交新建独立状态，发送线程仅传递 typed IPC 结果。入站记录和出站记录按追加顺序共用有界队列。日期转换复用锁定的 time 0.3.55，启用 local-offset 后桌面锁文件新增 num_threads 0.1.8。产品 workspace 的依赖和授权路径不变。新增合成会话与布局测试，隔离专项检查第二条受理前后的 ACK 显示数量。待实现 PR 和独立 Main 取证。

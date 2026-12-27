@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 #[cfg(target_os = "linux")]
 mod private_receive;
 
-fn key() -> PeerKey {
+pub(super) fn key() -> PeerKey {
     PeerKey {
         interface_scope: 1,
         endpoint: "192.0.2.2:2425".parse().unwrap(),
@@ -17,7 +17,7 @@ fn key() -> PeerKey {
     }
 }
 
-fn incoming(peer: PeerKey, number: u32) -> Incoming {
+pub(super) fn incoming(peer: PeerKey, number: u32) -> Incoming {
     Incoming {
         received: SystemTime::UNIX_EPOCH,
         message: TextReceivedEvent {
@@ -124,14 +124,14 @@ fn recent_messages_are_bounded_and_in_receive_order() {
     for n in 1..=RECENT as u32 + 2 {
         assert!(inbox.apply(Update::Message(incoming(key(), n))));
     }
-    assert!(inbox.evicted);
+    assert!(inbox.history.evicted);
     assert_eq!(inbox.count(&key()), RECENT);
-    for (index, item) in inbox.messages(&key()).enumerate() {
+    for (index, item) in inbox.history.received().enumerate() {
         assert_eq!(item.message.packet_number, index as u32 + 3);
     }
     inbox.reset();
-    assert!(inbox.recent.is_empty());
-    assert!(!inbox.evicted);
+    assert!(inbox.history.len() == 0);
+    assert!(!inbox.history.evicted);
 }
 
 #[test]
@@ -152,7 +152,7 @@ fn stop_discards_late_updates_and_prevents_overlapping_workers() {
     inbox.start(|_, _| panic!("overlapping receive"));
     release.send(()).unwrap();
     until(&mut inbox, |i| i.worker.is_none());
-    assert!(inbox.session.is_none() && inbox.recent.is_empty() && inbox.error.is_none());
+    assert!(inbox.session.is_none() && inbox.history.len() == 0 && inbox.error.is_none());
 }
 
 #[test]
@@ -171,7 +171,7 @@ fn mailbox_overflow_is_terminal_even_when_there_is_no_free_slot() {
     wait.recv_timeout(Duration::from_secs(3)).unwrap();
     until(&mut inbox, |i| i.worker.is_none());
     assert_eq!(inbox.error, Some(ErrorCode::SubscriptionOverflow.into()));
-    assert!(inbox.recent.is_empty() && inbox.session.is_none());
+    assert!(inbox.history.len() == 0 && inbox.session.is_none());
     assert!(!inbox.poll());
     assert!(inbox.worker.is_none());
 }
@@ -190,7 +190,7 @@ fn disconnect_clears_display_and_requires_explicit_restart() {
     release.send(()).unwrap();
     until(&mut inbox, |i| i.worker.is_none());
     assert_eq!(inbox.error, Some(ReceiveError::Disconnected));
-    assert!(inbox.recent.is_empty() && inbox.session.is_none());
+    assert!(inbox.history.len() == 0 && inbox.session.is_none());
     assert!(!inbox.poll());
     assert!(inbox.worker.is_none());
 }

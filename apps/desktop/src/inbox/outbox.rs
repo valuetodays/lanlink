@@ -1,4 +1,5 @@
 //! One explicit submission at a time across all conversations.
+use super::history::History;
 use super::{Inbox, MAILBOX};
 use crate::draft::Draft;
 use eframe::egui;
@@ -8,7 +9,9 @@ use lanlink_core::ipc::text::{TextAvailability, TextSendRequest};
 use lanlink_core::ipmsg_text::TextEncoding;
 use lanlink_core::peer_table::PeerKey;
 use lanlink_core::text_send::{MessageId, SEND_DEADLINE, SendStatus};
+use std::cell::Cell;
 use std::collections::VecDeque;
+use std::rc::Rc;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{Receiver, TryRecvError, sync_channel};
 use std::thread;
@@ -20,7 +23,7 @@ mod tests;
 type Reply = Result<MessageId, ErrorCode>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Phase {
+pub(super) enum Phase {
     Requesting,
     Accepted(MessageId),
     Terminal(SendStatus),
@@ -30,7 +33,7 @@ enum Phase {
 }
 
 impl Phase {
-    fn label(self) -> &'static str {
+    pub(super) fn label(self) -> &'static str {
         match self {
             Self::Requesting => "Requesting submission...",
             Self::Accepted(_) => "Accepted by daemon. Waiting for an ACK result.",
@@ -49,10 +52,8 @@ impl Phase {
 }
 
 struct Attempt {
-    peer: PeerKey,
     session: u64,
-    body: String,
-    phase: Phase,
+    phase: Rc<Cell<Phase>>,
     deadline: Instant,
 }
 
@@ -71,7 +72,7 @@ impl Outbox {
             || self
                 .last
                 .as_ref()
-                .is_some_and(|a| matches!(a.phase, Phase::Accepted(_)))
+                .is_some_and(|a| matches!(a.phase.get(), Phase::Accepted(_)))
     }
 
     pub(super) fn reset(&mut self) {
@@ -81,8 +82,9 @@ impl Outbox {
         // Keep the worker slot until the old reply is drained and discarded.
     }
 
-    fn submit(
+    pub(super) fn submit(
         &mut self,
+        history: &mut History,
         session: u64,
         peer: &PeerKey,
         body: &str,
@@ -112,10 +114,10 @@ impl Outbox {
             Phase::NotStarted
         };
         self.interrupted = false;
+        let phase = Rc::new(Cell::new(phase));
+        history.send(peer, body, Rc::clone(&phase));
         self.last = Some(Attempt {
-            peer: peer.clone(),
             session,
-            body: body.to_owned(),
             phase,
             deadline: Instant::now() + SEND_DEADLINE,
         });
@@ -129,14 +131,16 @@ impl Outbox {
         if event.id.session != last.session || !event.status.is_terminal() {
             return;
         }
-        match last.phase {
+        match last.phase.get() {
             Phase::Requesting => {
                 if self.early.len() == MAILBOX {
                     self.early.pop_front();
                 }
                 self.early.push_back(event);
             }
-            Phase::Accepted(id) if id == event.id => last.phase = Phase::Terminal(event.status),
+            Phase::Accepted(id) if id == event.id => {
+                last.phase.set(Phase::Terminal(event.status));
+            }
             _ => {}
         }
     }
@@ -152,7 +156,7 @@ impl Outbox {
             let Some(last) = &mut self.last else {
                 return;
             };
-            last.phase = match reply {
+            last.phase.set(match reply {
                 Ok(id) if id.session == last.session && id.sequence != 0 => {
                     last.deadline = now + SEND_DEADLINE;
                     self.early
@@ -162,30 +166,14 @@ impl Outbox {
                 }
                 Err(ErrorCode::AccessDenied) => Phase::Denied,
                 _ => Phase::Unknown,
-            };
+            });
             self.early.clear();
         }
         if let Some(last) = &mut self.last
-            && matches!(last.phase, Phase::Accepted(_))
+            && matches!(last.phase.get(), Phase::Accepted(_))
             && now >= last.deadline
         {
-            last.phase = Phase::Unknown;
-        }
-    }
-
-    fn draw(&self, ui: &mut egui::Ui, peer: &PeerKey) {
-        if let Some(last) = &self.last
-            && &last.peer == peer
-        {
-            ui.label(format!("Last send: {}", last.phase.label()));
-            egui::ScrollArea::vertical()
-                .id_salt("last-send")
-                .max_height(72.0)
-                .show(ui, |ui| {
-                    ui.add(egui::Label::new(&last.body).wrap().selectable(true));
-                });
-        } else if self.busy() {
-            ui.small("Waiting for the previous send.");
+            last.phase.set(Phase::Unknown);
         }
     }
 }
@@ -201,7 +189,9 @@ impl Inbox {
     }
 
     pub fn compose(&mut self, ui: &mut egui::Ui, peer: &PeerKey, online: bool, draft: &mut Draft) {
-        self.outbox.draw(ui, peer);
+        if self.outbox.busy() {
+            ui.small("Waiting for the previous send.");
+        }
         let enter = draft.draw(ui);
         let Some(session) = self.send_session(online) else {
             ui.small("Send requires an online device and active subscription. Check messaging.");
@@ -216,12 +206,16 @@ impl Inbox {
             && let Some(worker) = &self.worker
         {
             let cancel = worker.cancel.clone();
-            if self.outbox.submit(session, peer, body, move |request| {
+            let send = move |request| {
                 if cancel.load(Ordering::Relaxed) {
                     return Err(ErrorCode::AccessDenied);
                 }
                 lanlink_ipc::text::send("desktop-send", request)
-            }) {
+            };
+            if self
+                .outbox
+                .submit(&mut self.history, session, peer, body, send)
+            {
                 draft.submitted(ui.ctx());
             }
         }

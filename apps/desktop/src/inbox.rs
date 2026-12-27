@@ -5,13 +5,13 @@ use lanlink_core::ipc::text::TextAvailability;
 use lanlink_core::ipc::text::events::{TextReceivedEvent, TextSendStatusEvent};
 use lanlink_core::peer_table::PeerKey;
 use lanlink_ipc::subscription::ReceiveError;
-use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, sync_channel};
 use std::thread;
 use std::time::SystemTime;
 
+mod history;
 mod outbox;
 mod receive;
 #[cfg(test)]
@@ -50,8 +50,7 @@ pub struct Inbox {
     observed: Option<TextAvailability>,
     outbox: outbox::Outbox,
     session: Option<u64>,
-    recent: VecDeque<Incoming>,
-    evicted: bool,
+    history: history::History,
     error: Option<ReceiveError>,
 }
 
@@ -91,9 +90,8 @@ impl Inbox {
         }
         self.observed = None;
         self.outbox.reset();
-        self.recent.clear();
+        self.history = history::History::default();
         self.session = None;
-        self.evicted = false;
         self.error = None;
     }
 
@@ -112,11 +110,7 @@ impl Inbox {
                 self.outbox.event(event);
             }
             Update::Message(item) if self.session == Some(item.message.session) => {
-                if self.recent.len() == RECENT {
-                    self.recent.pop_front();
-                    self.evicted = true;
-                }
-                self.recent.push_back(item);
+                self.history.receive(item);
             }
             _ => return false,
         }
@@ -169,7 +163,7 @@ impl Inbox {
         } else if self.worker.is_some() {
             ui.horizontal_wrapped(|ui| {
                 if self.session.is_some() {
-                    let total = self.recent.len();
+                    let total = self.history.len();
                     ui.label(format!("Subscribed · {total} messages in memory"));
                 } else {
                     ui.label("Requesting text subscription...");
@@ -178,9 +172,9 @@ impl Inbox {
                     self.reset();
                 }
             });
-            if self.evicted {
+            if self.history.evicted {
                 ui.small(format!(
-                    "Only the latest {RECENT} received messages are kept."
+                    "Keeping up to {RECENT} received and {RECENT} outgoing messages."
                 ));
             }
         } else if let Some(observed @ (TextAvailability::Pending | TextAvailability::Active(_))) =
@@ -205,48 +199,16 @@ impl Inbox {
         }
     }
 
-    fn messages<'a>(&'a self, key: &'a PeerKey) -> impl Iterator<Item = &'a Incoming> {
-        self.recent.iter().filter(move |m| &m.message.peer == key)
-    }
-
     pub fn count(&self, key: &PeerKey) -> usize {
-        self.messages(key).count()
+        self.history
+            .received()
+            .filter(|item| &item.message.peer == key)
+            .count()
     }
 
     pub fn draw(&self, ui: &mut egui::Ui, key: &PeerKey) {
-        if self.session.is_none() {
-            return;
+        if self.session.is_some() {
+            self.history.draw(ui, key);
         }
-        let mut messages = self.messages(key).peekable();
-        if messages.peek().is_none() {
-            ui.small("No recent messages from this device.");
-            return;
-        }
-        egui::ScrollArea::vertical()
-            .id_salt((
-                "received",
-                key.interface_scope,
-                key.endpoint,
-                &key.sender_name,
-                &key.sender_host,
-            ))
-            .max_height(170.0)
-            .stick_to_bottom(true)
-            .show(ui, |ui| {
-                for item in messages {
-                    ui.group(|ui| {
-                        if let Ok(elapsed) = item.received.duration_since(SystemTime::UNIX_EPOCH) {
-                            let seconds = elapsed.as_secs() % 86400;
-                            ui.small(format!(
-                                "Received {:02}:{:02}:{:02} UTC",
-                                seconds / 3600,
-                                seconds / 60 % 60,
-                                seconds % 60
-                            ));
-                        }
-                        ui.add(egui::Label::new(&item.message.body).wrap().selectable(true));
-                    });
-                }
-            });
     }
 }

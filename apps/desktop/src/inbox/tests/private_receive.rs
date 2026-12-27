@@ -84,6 +84,7 @@ fn send_and_match(ctx: &egui::Context, inbox: &mut Inbox, peer: &PeerKey) {
         ctx.run(input, |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
                 inbox.controls(ui, Some(Active(1)));
+                inbox.draw(ui, peer);
                 inbox.compose(ui, peer, true, &mut draft);
             });
         })
@@ -95,7 +96,7 @@ fn send_and_match(ctx: &egui::Context, inbox: &mut Inbox, peer: &PeerKey) {
     click(&output, "Send", |events| {
         let _ = frame(inbox, events);
     });
-    wait_for_ack(inbox, &mut frame);
+    wait_for_ack(inbox, &mut frame, 1);
     println!("C1C_ACK_MATCHED");
     io::stdout().flush().unwrap();
 
@@ -122,30 +123,37 @@ fn send_and_match(ctx: &egui::Context, inbox: &mut Inbox, peer: &PeerKey) {
     confirm.push(egui::Event::Ime(egui::ImeEvent::Commit("中文".into())));
     confirm.push(egui::Event::Ime(egui::ImeEvent::Disabled));
     let _ = frame(inbox, confirm);
-    assert!(ack_visible(&frame(inbox, vec![])));
+    assert_eq!(acks(&frame(inbox, vec![])), 1);
     let _ = frame(inbox, tap(egui::Modifiers::NONE).to_vec());
-    assert!(!ack_visible(&frame(inbox, vec![])));
-    wait_for_ack(inbox, &mut frame);
+    assert_eq!(acks(&frame(inbox, vec![])), 1);
+    wait_for_ack(inbox, &mut frame, 2);
+    assert_eq!(inbox.history.len(), 3);
+    assert_eq!(inbox.count(peer), 1);
     assert!(draft.text_for(peer) == Some(""));
     println!("[PASS] C1d IME confirmation, multiline Enter send and matched ACK");
     io::stdout().flush().unwrap();
 }
 
-fn ack_visible(output: &egui::FullOutput) -> bool {
-    output.shapes.iter().any(|s| {
-        matches!(&s.shape, egui::Shape::Text(t) if t.galley.text().starts_with("Last send: ACK matched."))
-    })
+fn acks(output: &egui::FullOutput) -> usize {
+    output
+        .shapes
+        .iter()
+        .filter(|s| {
+            matches!(&s.shape, egui::Shape::Text(t) if t.galley.text().starts_with("ACK matched."))
+        })
+        .count()
 }
 
 fn wait_for_ack(
     inbox: &mut Inbox,
     frame: &mut impl FnMut(&mut Inbox, Vec<egui::Event>) -> egui::FullOutput,
+    expected: usize,
 ) {
     let end = Instant::now() + Duration::from_secs(5);
     loop {
         inbox.poll();
         let output = frame(inbox, vec![]);
-        if ack_visible(&output) {
+        if acks(&output) == expected {
             break;
         }
         assert!(Instant::now() < end, "missing matched ACK in conversation");
@@ -183,8 +191,8 @@ fn receive_and_revoke() {
     io::stdout().flush().unwrap();
 
     until(&mut inbox, |i| i.count(&peer) == 1);
-    assert_eq!(inbox.recent.len(), 1);
-    let item = &inbox.recent[0].message;
+    assert_eq!(inbox.history.len(), 1);
+    let item = &inbox.history.received().next().unwrap().message;
     assert_eq!(item.session, 1);
     assert_eq!(item.packet_number, 201);
     assert_eq!(item.encoding, TextEncoding::Ascii);
@@ -199,7 +207,7 @@ fn receive_and_revoke() {
     send_and_match(&ctx, &mut inbox, &peer);
     until(&mut inbox, |i| i.worker.is_none());
     assert_eq!(inbox.error, Some(ReceiveError::Disconnected));
-    assert!(inbox.session.is_none() && inbox.recent.is_empty());
+    assert!(inbox.session.is_none() && inbox.history.len() == 0);
     assert!(!visible(&ctx, &inbox, &peer));
     until(&mut inbox, |_| text::status("closed") == Ok(Closed));
     let stop = Method::Stop;

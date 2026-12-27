@@ -36,7 +36,7 @@ fn drain(outbox: &mut Outbox) {
 }
 
 fn phase(outbox: &Outbox) -> Phase {
-    outbox.last.as_ref().unwrap().phase
+    outbox.last.as_ref().unwrap().phase.get()
 }
 
 #[test]
@@ -70,17 +70,18 @@ fn requires_online_and_same_active_subscription() {
 #[test]
 fn one_request_exact_target_and_early_terminal() {
     let mut out = Outbox::default();
+    let mut log = History::default();
     let never = |_| panic!("unexpected send");
-    assert!(!out.submit(7, &peer(), "  \n", never));
-    assert!(!out.submit(0, &peer(), "draft", never));
-    assert!(out.submit(7, &peer(), "你好\n", |request| {
+    assert!(!out.submit(&mut log, 7, &peer(), "  \n", never));
+    assert!(!out.submit(&mut log, 0, &peer(), "draft", never));
+    assert!(out.submit(&mut log, 7, &peer(), "你好\n", |request| {
         assert!(request.peer == peer());
         assert_eq!(request.session, 7);
         assert_eq!(request.encoding, TextEncoding::Utf8);
         assert!(request.request_ack && request.body == "你好\n");
         Ok(id(3))
     }));
-    assert!(!out.submit(7, &peer(), "duplicate", never));
+    assert!(!out.submit(&mut log, 7, &peer(), "duplicate", never));
     out.event(event(1, SendStatus::LocalFailure));
     out.event(event(3, SendStatus::AckMatched));
     assert_eq!(phase(&out), Phase::Requesting);
@@ -92,7 +93,8 @@ fn one_request_exact_target_and_early_terminal() {
 #[test]
 fn accepted_is_not_ack_and_only_matching_terminal_can_finish() {
     let mut out = Outbox::default();
-    assert!(out.submit(7, &peer(), "draft", |_| Ok(id(2))));
+    let mut log = History::default();
+    assert!(out.submit(&mut log, 7, &peer(), "draft", |_| Ok(id(2))));
     drain(&mut out);
     let mut stale = event(2, SendStatus::AckMatched);
     stale.id.session = 6;
@@ -100,7 +102,7 @@ fn accepted_is_not_ack_and_only_matching_terminal_can_finish() {
     out.event(event(2, SendStatus::WaitingForAck));
     out.event(event(1, SendStatus::AckMatched));
     assert_eq!(phase(&out), Phase::Accepted(id(2)));
-    assert!(!out.submit(7, &peer(), "duplicate", |_| panic!()));
+    assert!(!out.submit(&mut log, 7, &peer(), "duplicate", |_| panic!()));
     out.event(event(2, SendStatus::LocalFailure));
     out.event(event(2, SendStatus::AckMatched));
     assert_eq!(phase(&out), Phase::Terminal(SendStatus::LocalFailure));
@@ -109,7 +111,8 @@ fn accepted_is_not_ack_and_only_matching_terminal_can_finish() {
 #[test]
 fn bounded_early_events_and_missing_result_become_unknown() {
     let mut out = Outbox::default();
-    assert!(out.submit(7, &peer(), "draft", |_| Ok(id(1))));
+    let mut log = History::default();
+    assert!(out.submit(&mut log, 7, &peer(), "draft", |_| Ok(id(1))));
     for n in 1..=MAILBOX as u64 + 1 {
         out.event(event(n, SendStatus::AckMatched));
     }
@@ -136,7 +139,8 @@ fn denial_and_ambiguous_reply_never_claim_success() {
         (Ok(stale), Phase::Unknown),
     ] {
         let mut out = Outbox::default();
-        assert!(out.submit(7, &peer(), "draft", move |_| reply));
+        let mut log = History::default();
+        assert!(out.submit(&mut log, 7, &peer(), "draft", move |_| reply));
         out.event(event(1, SendStatus::AckMatched));
         drain(&mut out);
         assert_eq!(phase(&out), expected);
@@ -147,15 +151,16 @@ fn denial_and_ambiguous_reply_never_claim_success() {
 #[test]
 fn reset_discards_late_reply_without_reusing_worker_slot() {
     let mut out = Outbox::default();
+    let mut log = History::default();
     let (release, wait) = sync_channel(1);
-    assert!(out.submit(7, &peer(), "draft", move |_| {
+    assert!(out.submit(&mut log, 7, &peer(), "draft", move |_| {
         wait.recv_timeout(Duration::from_secs(3)).unwrap();
         Ok(id(1))
     }));
     out.event(event(1, SendStatus::AckMatched));
     out.reset();
     assert!(out.interrupted && out.early.is_empty() && out.last.is_none());
-    assert!(!out.submit(8, &peer(), "other", |_| panic!()));
+    assert!(!out.submit(&mut log, 8, &peer(), "other", |_| panic!()));
     release.send(()).unwrap();
     drain(&mut out);
     assert!(out.last.is_none() && !out.busy());
