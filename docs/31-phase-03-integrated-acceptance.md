@@ -1,0 +1,51 @@
+# 31 · P03.05A 综合自动化验收
+
+按 [研发顺序 §1](27-desktop-06a-conversation.md) 第七项推进。起点为 `e5edeb7fb884fd4b48160307780c4eb6f164cf7e`（[main #529](https://github.com/valuetodays/lanlink/actions/runs/52113788399)）。最近产品提交 `0e8cbf3195602cdb3ae7b3535dde02f40b543b4b` 的 [产品 #527](https://github.com/valuetodays/lanlink/actions/runs/52112413371) 和 [Desktop #218](https://github.com/valuetodays/lanlink/actions/runs/52112413409) 已通过，计数与专项耗时见 [04B6 §8.2](30-desktop-04b-settings.md)。以下先定义验收条件，分批补实际证据。
+
+## 1. 按现有代码划分覆盖范围
+
+| 已有验证入口 | 已覆盖 | 本轮处理 |
+| --- | --- | --- |
+| [P01.05B](21-phase-01-integration-verification.md) 的 tools/p01-05/verify-integrated-ipc.py | 下载的 Release 混合 IPC、容量、其他账号拒绝、CLI 断流与进程强退恢复 | 保留。普通事件权限不等于跨账户文本正例，不复制账号管理脚本 |
+| tools/desktop/verify_status.py 的 cycle、watch_cycle | 两平台 Release Desktop 读状态、设备和订阅，CLI 正常停机，Desktop 观察 absent → connected → lost → reconnected | A1 增补异常退出时同一个 Desktop 进程的观察与 CLI 文本拒绝，保留正常路径 |
+| [P03.02～03](26-phase-03-implementation-plan.md) 的 Core、D2a/b、E3 及 packet_state | 重复、错源、迟到、超时、有限重试、撤销、隔离进程强退及原编号文件 4097 恢复 | 复用既有时钟和真实 UDP 故障用例。补同时在途的客户端断流，避免为每个入口重复整套协议测试 |
+| apps/daemon/src/text_delivery.rs、B2c2/3 | 快慢订阅隔离、最后一个退出、部分写、撤销、连接丢失拒绝旧 epoch | A2 检查一个客户端结束时其他订阅继续有效。A3 检查 Daemon 异常结束时清空和停止 |
+| Desktop private_receive、CLI C2c、前台 D | Desktop 真实 egui 交互和乱序 ACK、CLI 临时订阅与精确键、Linux 正式 Release 配对及 journal，分别运行 | 同一个 Daemon 下的两个入口尚缺联合证据。检查同一入站、同一目标交叉 ACK、单端退出与日志 |
+| [P02.06/07](24-phase-02-target-acceptance.md)、[构建追溯 §6～7](14-build-provenance.md) | 双程序 schema 2、下载校验、设备预检与异常恢复脚本，Desktop 单独核对版本 | 复用现有下载与预检。Desktop 当前未进入双程序归档，另做可追溯的三程序 P03 候选 |
+
+GUI 是主入口，CLI 供调试、自动化和无桌面环境使用。只由 Daemon 持有产品 UDP。测试对端仅在隔离网络发合成包。ACK 只表示匹配，不能证明身份、已读或送达。任何失败先判明产品或测试缺陷，修复后保留回归与失败记录，不增加隐式授权、自动重发、静默降级或旧身份迁移。
+
+## 2. 执行顺序与判定
+
+### A1 双平台默认关闭与异常恢复
+
+沿用专用 runner 的 Release watch_cycle，保留原有两轮正常断开。新一轮先确认不存在其他 Daemon，独立临时目录和进程句柄。Desktop 确认连接且 CLI 可查状态后，校验 textstatus 无会话，显式接收和合成 stdin 发送仍被拒，拒绝后再查。只强退本次启动的子进程，要求非零退出、Desktop 丢失连接。显式启动新 Daemon 后同一 Desktop 重新连接，重复关闭检查，正常停止并核查日志。设备观察可恢复，文本不会自动订阅。禁止把这里的普通 IPC 重连算作文本重连。
+
+### A2 Ubuntu 共用 Daemon
+
+复用 tools/p02-04/verify-linux-isolation.py 的私有 user/net/mount namespace、tmpfs、两条 veth、无默认路由、对端脚本和有界回收。保留 Desktop 单独激活及 CLI 单独激活测试。组合路径使用实际 Desktop 测试进程、Daemon 测试进程的正式 v1 IPC、Release CLI 和真实 UDP。区分测试进程与正式窗口、全 Release 配对。
+
+1. 等待发现完成和 Pending。先显式启动 CLI 订阅，以 Active 为同步点。Desktop 读取 Active 后仍要点击 Start receiving，确认会话一致再注入正文。禁止靠 sleep 猜订阅已就绪。
+2. 比对同一入站包号、正文、Desktop 渲染和 CLI 机器输出，检查仅一份网络 ACK，排除链路保持安静。单次 CLI 收件结束后 Desktop 仍能发送。
+3. 同目标先 Desktop 提交，再从 CLI stdin 提交，按线包号反序确认。先检查 CLI 的 session、sequence、终态，再用后续入站事件作顺序屏障，确认 Desktop 仍在等待自己的 ACK，最后才确认 Desktop。断言没有多出的发送记录。不得以排队成功代替终态。
+4. 对端退出后检查 Desktop 清空、会话关闭、原端口可绑定、原 journal 继续分配。合成正文、目标和原始输出不进入默认日志或报告。直接运行隔离专项须在 IPC 前失败。
+
+### A3 在途断流与安全回归
+
+沿用 A2 的受控启动，观察已受理和出站后扣住 ACK，只终止自有 Daemon。验证 CLI 不报告成功、Desktop 清空并提醒未决结果、资源可释放，无自动重发。编号恢复保留 E3 原 journal 强退重开及 D 的正式前台证据，禁止在新空目录伪造恢复。复核现有权限、重复、超时和撤销专项，按实际缺口补负例。若已有证据可覆盖某项，记录对应断言和限制。
+
+### A4 独立候选与可复核构建
+
+保留原双程序 schema 2 和 P02 消费者。先核对 CI 下载器及双锁文件，另行归档 Desktop Release，同一 main push SHA、版本、target、profile 和 tag 才能配对。记录两个 workflow 的 run、attempt、artifact ID、外层 digest、内部文件清单及 SHA-256。下载后先验完整性，再逐个执行构建信息，拒绝缺失、多余、重复、路径越界、混用平台或提交。PR 只验流程。锁定版本、源码、依赖及构建命令可复核，未做独立重建比对前不宣称逐字节可复现。候选选择须等独立 main 双工作流通过。
+
+### A5 集中验收工具与稳定性
+
+复用 tools/p02-07 和 P01 验收工具能独立复用的部分，分离离线包检查、默认关闭预检、授权后人工步骤。合成负例验证报告字段白名单与失败退出。报告记录平台、版本、提交、场景、通过/失败/阻塞/未执行、UTC 开始结束、单调耗时和汇总，不写正文、路径、账户、地址或原始命令。网络步骤先重新枚举并人工确认接口、身份和对端，不能沿用上次参数。届时提供 Git Bash 单行命令和预计耗时。
+
+先利用现有有界压力、循环和每轮资源重获，分开计控制器耗时、业务延时与 CI 构建耗时。短轮次观察成功数、失败数和资源释放，样本足够再报告分位数。长稳、真实 LAN 性能和桌面资源另记，不用 CI 时间承诺吞吐量或扩大到性能监控功能。
+
+## 3. 门禁与保留项
+
+每批按精确 PR head 检查 Windows / Ubuntu 产品与 Desktop 两套 workflow，全部成功才合并，再检查独立 main push、关键日志和 ignored 专项，补入本文。仅文档受 Desktop 路径过滤时单列最近实际代码证据。新增验证入口必须触发对应工作流。失败和未执行项分开列示。
+
+[P02 固定 #249](https://github.com/valuetodays/lanlink/actions/runs/51605936870) 保留 `e1ccdec2707f083abcad0da9c7c93197f1a58e8f`，P03 不得替换。B3、普通账户、物理断链、飞秋、Windows D2c 私网正例与多网卡授权、中文输入法/字体/候选窗、跨机双入口、托盘通知、剪贴板、多屏和 DPI 暂缓。Windows 正式文本启动继续拒绝。P02、P03 保持开放，不扩到图片、文件、群聊或持久历史。
