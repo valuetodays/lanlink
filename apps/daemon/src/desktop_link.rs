@@ -8,7 +8,7 @@ use std::time::Duration;
 
 fn requested_stop(mut input: impl Read) -> bool {
     let mut byte = [0];
-    input.read_exact(&mut byte).is_ok() && byte == [b'S']
+    input.read_exact(&mut byte).is_ok() && byte == *b"S"
 }
 
 pub(super) fn receive() -> io::Result<Vec<u8>> {

@@ -289,7 +289,10 @@ mod tests {
     #[test]
     fn separate_foreground_arguments_never_select_text_or_background() {
         let command = request().command(Path::new("fixture"));
-        let args: Vec<_> = command.get_args().map(|arg| arg.to_str().unwrap()).collect();
+        let args: Vec<_> = command
+            .get_args()
+            .map(|arg| arg.to_str().unwrap())
+            .collect();
         assert_eq!(
             args,
             [
@@ -308,7 +311,14 @@ mod tests {
     fn only_a_complete_private_ready_line_is_success() {
         assert!(reply(&mut &b"READY\n"[..]).is_ok());
         assert_eq!(reply(&mut &b"OCCUPIED\n"[..]), Err(EXISTING));
-        for invalid in ["", "READY", "private\n", "PORT\n", "REJECTED\n", "REVOKED\n"] {
+        for invalid in [
+            "",
+            "READY",
+            "private\n",
+            "PORT\n",
+            "REJECTED\n",
+            "REVOKED\n",
+        ] {
             assert!(reply(&mut invalid.as_bytes()).is_err());
         }
     }
