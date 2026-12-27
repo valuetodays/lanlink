@@ -71,6 +71,7 @@ lanlink-daemon --foreground --text INDEX IPV4/PREFIX NAME HOST --ack-plaintext -
 
 ## 文档入口
 
+- [P03.05C CLI 发送耗时分解](docs/33-phase-03-send-latency.md)，含 Ubuntu 隔离对照、阶段统计和可复核的逐条数据。
 - [P03.05B 双平台稳定性及 Ubuntu 隔离文本延迟](docs/32-phase-03-stability.md)，含测试口径、CI 证据和适用范围。
 
 - [P03.05A 综合自动化与候选记录](docs/31-phase-03-integrated-acceptance.md)及[双平台配套预检](tools/p03-05/README.md)。默认只核对归档和构建信息，真实网络验收暂缓。
