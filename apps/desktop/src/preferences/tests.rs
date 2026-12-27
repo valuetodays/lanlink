@@ -247,6 +247,35 @@ mod settings {
     }
 
     #[test]
+    fn logging_tab_rejects_relative_paths_and_saves_only_on_request() {
+        let mut window = Window::new();
+        let path = window.root.0.join("logs");
+        window.press("Settings");
+        window.press("Logging");
+        window.press("Off");
+        window.draft().log_directory = Some("relative".into());
+        window.press("Profile");
+        window.press("Save settings");
+        assert!(window.session.editing() && window.session.work.is_none());
+        assert!(!window.root.path().exists());
+        window.press("Logging");
+        window.draft().log_directory = Some(path.to_str().unwrap().to_owned());
+        window.press("Save settings");
+        window.finish();
+        assert!(window.session.saved && !path.exists());
+        let restored = Session::open(Some(&window.root.0));
+        let value = &restored.current.value;
+        assert!(value.log_level == Some(model::LogLevel::Off));
+        assert_eq!(value.log_directory.as_deref(), path.to_str());
+        window.press("Settings");
+        window.press("Logging");
+        window.press("Default (Info)");
+        assert!(window.draft().log_level.is_none());
+        window.press("Cancel");
+        assert!(window.session.current.value == *value);
+    }
+
+    #[test]
     fn conflict_keeps_draft_until_explicit_reload() {
         let mut window = Window::new();
         window.press("Settings");

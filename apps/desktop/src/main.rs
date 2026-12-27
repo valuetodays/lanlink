@@ -120,9 +120,9 @@ fn native(smoke: bool) -> Result<(), String> {
         },
         Box::new(move |cc| {
             shell.connect(&cc.egui_ctx)?;
-            let mut panel = StatusPanel::default();
+            let mut panel = StatusPanel::with_output(preferences.output());
             panel.refresh();
-            let mut devices = LiveDevices::start();
+            let mut devices = LiveDevices::start(preferences.output());
             preferences.apply(&cc.egui_ctx, devices.message_alerts());
             Ok(Box::new(Desktop {
                 preferences,

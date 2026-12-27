@@ -1,10 +1,12 @@
 //! Ordinary GUI owners only. One background slot; no network side effects.
 mod editor;
+mod logging;
 mod model;
 mod store;
 
 use editor::{Action, Editor};
 use eframe::egui;
+pub(crate) use logging::Output;
 use model::Preferences;
 use std::path::{Path, PathBuf};
 use std::thread::{self, JoinHandle};
@@ -48,6 +50,7 @@ struct Work {
 }
 
 pub struct Session {
+    output: Output,
     directory: Option<PathBuf>,
     current: Document,
     error: Option<Failure>,
@@ -65,7 +68,10 @@ impl Session {
             Ok(doc) => (doc.unwrap_or_default(), None),
             Err(reason) => (Document::default(), Some(reason)),
         };
+        let output = Output::default();
+        output.update(&current.value);
         Self {
+            output,
             directory,
             current,
             error,
@@ -74,6 +80,10 @@ impl Session {
             editor: None,
             generation: 0,
         }
+    }
+
+    pub fn output(&self) -> Output {
+        self.output.clone()
     }
 
     pub fn apply(&self, ctx: &egui::Context, alerts: &mut bool) {
@@ -122,6 +132,7 @@ impl Session {
         match work.handle.join().unwrap_or(Err(Failure::Access)) {
             Ok(doc) => {
                 self.current = doc;
+                self.output.update(&self.current.value);
                 self.error = None;
                 self.saved = !work.reload;
                 self.editor = None;

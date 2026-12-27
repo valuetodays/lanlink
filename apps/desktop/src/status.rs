@@ -1,6 +1,7 @@
 //! Read-only status query on the same authenticated IPC as CLI.
+use crate::preferences::Output;
 use lanlink_core::ipc::{CONNECT_BUDGET, ErrorCode, FRAME_BUDGET, State};
-use lanlink_core::logging::{Event, Level, LogConfig, Logger, Role};
+use lanlink_core::logging::{Event, Level};
 use lanlink_ipc::Method;
 use std::sync::mpsc::{Receiver, TryRecvError, sync_channel};
 use std::thread;
@@ -36,7 +37,7 @@ pub struct Reading {
     pub log_failed: bool,
 }
 
-fn read_status() -> Reading {
+fn read_status(output: &Output) -> Reading {
     let start = Instant::now();
     let id = format!("desktop-{}-status", std::process::id());
     let status = match lanlink_ipc::request_until(
@@ -49,8 +50,8 @@ fn read_status() -> Reading {
         Err(error) => Status::Failed(error),
     };
     // Logger creation and synchronous file IO stay off the UI thread.
-    let log_failed = LogConfig::from_env()
-        .and_then(|config| Logger::new(config, Role::Desktop))
+    let log_failed = output
+        .logger()
         .and_then(|logger| {
             logger.record(Event {
                 level: if status == Status::Running {
@@ -70,6 +71,7 @@ fn read_status() -> Reading {
 }
 
 pub struct StatusPanel {
+    output: Output,
     pub reading: Reading,
     pending: Option<Receiver<Reading>>,
 }
@@ -77,6 +79,7 @@ pub struct StatusPanel {
 impl Default for StatusPanel {
     fn default() -> Self {
         Self {
+            output: Output::default(),
             reading: Reading {
                 status: Status::Idle,
                 log_failed: false,
@@ -87,12 +90,20 @@ impl Default for StatusPanel {
 }
 
 impl StatusPanel {
+    pub fn with_output(output: Output) -> Self {
+        Self {
+            output,
+            ..Self::default()
+        }
+    }
+
     pub fn busy(&self) -> bool {
         self.pending.is_some()
     }
 
     pub fn refresh(&mut self) -> bool {
-        self.refresh_with(read_status)
+        let output = self.output.clone();
+        self.refresh_with(move || read_status(&output))
     }
 
     fn refresh_with(&mut self, query: impl FnOnce() -> Reading + Send + 'static) -> bool {

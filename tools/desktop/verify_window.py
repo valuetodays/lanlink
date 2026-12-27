@@ -1,4 +1,5 @@
 """Actual Linux Release GUI on a private Xvfb without a session bus or tray."""
+import json
 import os
 from pathlib import Path
 import signal
@@ -21,12 +22,18 @@ def windows():
     return [line for line in tree.splitlines() if '"LanLink"' in line]
 
 
-def exercise(binary, env, state):
+def exercise(binary, env, state, expected_logs=None):
     restore = state / "restore"
     with subprocess.Popen([binary], env=env, stdin=subprocess.DEVNULL) as owner:
         try:
             wait_for(owner, lambda: any("713x493" in row for row in windows()),
                      "normal GUI failed to restore saved geometry")
+            if expected_logs is not None:
+                def recorded():
+                    return any(b"event=status_checked " in log.read_bytes()
+                               for log in expected_logs.glob("lanlink-desktop-*.log"))
+
+                wait_for(owner, recorded, "missing desktop status log in selected directory")
             # Pause only this test's child so we can observe the marker before
             # the owner consumes it. No access to existing Desktop processes.
             owner.send_signal(signal.SIGSTOP)
@@ -73,8 +80,32 @@ def main():
             exercise(sys.argv[1], env, state)
             if settings.read_bytes() != content:
                 raise AssertionError("startup rewrote preferences")
-        if any(sentinel in log.read_bytes() for log in (root / "logs").glob("*.log")):
-            raise AssertionError("private preference reached desktop logs")
+        custom = root / "private-desktop-logs"
+        forced = root / "forced-logs"
+        data = {"version": 1, "log_directory": str(custom), "log_level": "off",
+                "nickname": sentinel.decode()}
+        settings.write_text(json.dumps(data), encoding="utf-8")
+        exercise(sys.argv[1], dict(env, LANLINK_LOG_DIR=str(forced), LANLINK_LOG_LEVEL="INFO"),
+                 state, forced)
+        if custom.exists():
+            raise AssertionError("environment overrides touched the saved directory")
+
+        local = env.copy()
+        local.pop("LANLINK_LOG_LEVEL", None)
+        local.pop("LANLINK_LOG_DIR", None)
+        exercise(sys.argv[1], local, state)
+        if custom.exists():
+            raise AssertionError("Off created a saved log directory")
+        data["log_level"] = "info"
+        settings.write_text(json.dumps(data), encoding="utf-8")
+        exercise(sys.argv[1], local, state, custom)
+        if custom.stat().st_mode & 0o777 != 0o700:
+            raise AssertionError("custom logs directory is not private")
+        for log in root.rglob("*.log"):
+            raw = log.read_bytes()
+            if sentinel in raw or os.fsencode(root) in raw:
+                raise AssertionError("private preference or path reached desktop logs")
+        print("[PASS] 04B4 Release custom logs, Off, environment precedence and privacy", flush=True)
         print("[PASS] 04A Release startup preserved absent, future and current preferences", flush=True)
     print("[PASS] 02D Release Xvfb without tray, geometry, duplicate restore and crash restart",
           flush=True)
