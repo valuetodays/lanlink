@@ -58,6 +58,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
+          fetch-depth: 2
       - name: Verify build identity before compiling
         shell: bash
         run: |
@@ -129,3 +130,23 @@ jobs:
           ARTIFACT_DIGEST: ${{ steps.companion.outputs.artifact-digest }}
           GH_TOKEN: ${{ github.token }}
         run: python tools/desktop/candidate.py verify
+      - name: Check P03 acceptance and detect a new pin
+        id: pin
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m unittest discover -s tools/p03-05 -p 'test_*.py' -v
+          git rev-parse --verify HEAD^1
+          if git diff --quiet HEAD^1 HEAD -- tools/p03-05/candidate.json; then
+            echo "Unchanged pin; no dependency on retained historical ZIPs"
+          else
+            test "$?" = 1
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Verify both pinned main archives on candidate change
+        if: steps.pin.outputs.changed == 'true'
+        timeout-minutes: 12
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python tools/p03-05/ci_pair.py
