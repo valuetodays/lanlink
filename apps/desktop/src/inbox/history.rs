@@ -49,6 +49,7 @@ enum Content {
 
 struct Row {
     stamp: String,
+    unread: Cell<bool>,
     content: Content,
 }
 
@@ -62,6 +63,15 @@ impl Row {
 
     fn outgoing(&self) -> bool {
         matches!(self.content, Content::Sent { .. })
+    }
+
+    fn pinned(&self) -> bool {
+        match &self.content {
+            Content::Sent { phase, .. } => {
+                matches!(phase.get(), Phase::Requesting | Phase::Accepted(_))
+            }
+            Content::Received(_) => false,
+        }
     }
 
     fn draw(&self, ui: &mut egui::Ui) {
@@ -104,14 +114,12 @@ pub(super) struct History {
 
 impl History {
     fn append(&mut self, row: Row) {
-        let mut same = self
-            .rows
-            .iter()
-            .enumerate()
-            .filter(|(_, old)| old.outgoing() == row.outgoing());
-        if let Some((first, _)) = same.next()
-            && same.count() == RECENT - 1
-        {
+        let same = |old: &Row| old.outgoing() == row.outgoing();
+        if self.rows.iter().filter(|old| same(old)).count() >= RECENT {
+            // The global submission limit is smaller than the history limit.
+            let Some(first) = self.rows.iter().position(|old| same(old) && !old.pinned()) else {
+                return;
+            };
             self.rows.remove(first);
             self.evicted = true;
         }
@@ -121,6 +129,7 @@ impl History {
     pub(super) fn receive(&mut self, item: Incoming) {
         self.append(Row {
             stamp: stamp(item.received),
+            unread: Cell::new(true),
             content: Content::Received(item),
         });
     }
@@ -128,6 +137,7 @@ impl History {
     pub(super) fn send(&mut self, peer: &PeerKey, body: &str, phase: Rc<Cell<Phase>>) {
         self.append(Row {
             stamp: stamp(SystemTime::now()),
+            unread: Cell::new(false),
             content: Content::Sent {
                 peer: peer.clone(),
                 body: body.to_owned(),
@@ -147,13 +157,31 @@ impl History {
         })
     }
 
+    #[cfg(test)]
+    pub(super) fn phases(&self) -> Vec<Phase> {
+        self.rows
+            .iter()
+            .filter_map(|row| match &row.content {
+                Content::Sent { phase, .. } => Some(phase.get()),
+                Content::Received(_) => None,
+            })
+            .collect()
+    }
+
+    pub(super) fn unread(&self, key: &PeerKey) -> usize {
+        self.rows
+            .iter()
+            .filter(|row| row.unread.get() && row.peer() == key)
+            .count()
+    }
+
     pub(super) fn draw(&self, ui: &mut egui::Ui, key: &PeerKey) {
         let mut messages = self.rows.iter().filter(|row| row.peer() == key).peekable();
         if messages.peek().is_none() {
             ui.small("No recent messages for this device.");
             return;
         }
-        egui::ScrollArea::vertical()
+        let area = egui::ScrollArea::vertical()
             .id_salt((
                 "conversation",
                 key.interface_scope,
@@ -168,5 +196,18 @@ impl History {
                     row.draw(ui);
                 }
             });
+
+        let bottom = area.state.offset.y + area.inner_rect.height();
+        if bottom + 1.0 >= area.content_size.y
+            && ui.is_enabled()
+            && ui.is_rect_visible(area.inner_rect)
+            && ui.input(|input| input.focused)
+        {
+            for row in &self.rows {
+                if row.peer() == key {
+                    row.unread.set(false);
+                }
+            }
+        }
     }
 }

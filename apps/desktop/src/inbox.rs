@@ -199,6 +199,10 @@ impl Inbox {
         }
     }
 
+    pub fn unread(&self, key: &PeerKey) -> usize {
+        self.history.unread(key)
+    }
+
     pub fn count(&self, key: &PeerKey) -> usize {
         self.history
             .received()
