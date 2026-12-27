@@ -45,3 +45,23 @@
 [设计 PR #167](https://github.com/valuetodays/lanlink/pull/167) 的 [产品 #474](https://github.com/valuetodays/lanlink/actions/runs/52066832795) 和合并提交 `e73dec316be58a2c8ff7f24d3c9f8a17a62f689b` 的 [Main 产品 #475](https://github.com/valuetodays/lanlink/actions/runs/52067282108) 均在 Windows/Ubuntu 通过。文档路径未触发 Desktop。Main 日志 Windows / Ubuntu 的 CLI 各 23/23，Core 186/186、187/187，普通启动的文本订阅拒绝回归通过。
 
 06A 实现位于 apps/desktop/src/inbox 及 inbox.rs。UI 线程为每次提交新建独立状态，发送线程仅传递 typed IPC 结果。入站记录和出站记录按追加顺序共用有界队列。日期转换复用锁定的 time 0.3.55，启用 local-offset 后桌面锁文件新增 num_threads 0.1.8。产品 workspace 的依赖和授权路径不变。新增合成会话与布局测试，隔离专项检查第二条受理前后的 ACK 显示数量。待实现 PR 和独立 Main 取证。
+
+## 7. Desktop 06A 实际门禁（2026-12-27）
+
+[PR #168](https://github.com/valuetodays/lanlink/pull/168) 首轮 [Desktop #184](https://github.com/valuetodays/lanlink/actions/runs/52067762237) 在设备切换测试的 rustfmt 检查失败。修正排版后精确头 `13310067cc702be3be098bce1ed5c2cda1ffb702` 的 [PR 产品 #477](https://github.com/valuetodays/lanlink/actions/runs/52067852930)、[Desktop #185](https://github.com/valuetodays/lanlink/actions/runs/52067852970) 均通过。合并提交 `83623637eefd22ad272cfede50e17adaf350087d` 的 [Main 产品 #478](https://github.com/valuetodays/lanlink/actions/runs/52068357160)、[Desktop #186](https://github.com/valuetodays/lanlink/actions/runs/52068357147) 均通过。
+
+| 实际 Main 结果 | Windows Server 2022 | Ubuntu 22.04 |
+| --- | --- | --- |
+| Desktop 常规 | 74/74 | 74 passed / 1 ignored |
+| 06A 新增，已计入常规 | 4/4 | 4/4 |
+| CLI / Core / IPC client | 23 / 186 / 36 通过 | 23 / 187 / 32 通过 |
+| Daemon 常规 | 68 passed / 3 ignored | 77 passed / 4 ignored |
+| Network 常规 | 76 passed / 2 ignored | 70 passed / 2 ignored |
+
+新增合成测试核对三发两收、相同正文不同结果、时间回拨、完整设备键、左右布局、多行显示、两方向容量和本地时间跨日/UTC 回退。Ubuntu Desktop 的 ignored 专项已独立执行通过，控制器 2.571 秒。私有 IPC 与 UDP 实测收件、报文 4 和 5 两条发送、各自 ACK 展示与撤销清空。CLI 隔离及正式 Release 双进程回归分别 4.023、6.180 秒。实机继续暂缓。
+
+## 8. Desktop 06B 连续发送和本地未读设计
+
+- 沿用一条 IPC 提交工作槽。受理后释放提交槽，允许下次显式发送，无须等待 ACK。跨会话合计最多 8 条在途，含提交中的一条。提交中或满额时保留草稿，不排队、不重放。每条独立以 session/sequence 和单调截止时间关联。较早消息的终态可在新请求等待受理期间到达。迟到、重复、错号不得覆盖另一个结果。清空后旧请求结果仍须丢弃。
+- 64 条发件上限内优先淘汰最早已结束的记录，保留全部在途。收件独立上限不变。设备列表标明当前保留的本地未读收件数，完整设备键隔离。仅应用有焦点、对应可交互会话显示到底部时清除该会话角标。上翻、隐藏、其他设备、发件与 ACK 均不得误清。淘汰、断线、清空后不保留孤立计数，不发已读通知。
+- 增加连续提交、逆序终态、超时、容量、关闭和未读回归，沿用双平台 PR 与独立 Main 产品、Desktop 门禁。多草稿和手动重发仍留 06C。
