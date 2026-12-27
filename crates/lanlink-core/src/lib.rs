@@ -34,8 +34,13 @@ pub fn build_info() -> String {
 
 /// Same fixed provenance fields for each independently executed binary.
 pub fn build_info_for(product: &str) -> String {
+    build_info_for_version(product, VERSION)
+}
+
+/// Use the application's own version for independently versioned packages.
+pub fn build_info_for_version(product: &str, version: &str) -> String {
     format!(
-        "product={product}\nversion={VERSION}\ngit_commit={BUILD_COMMIT}\ngit_tag={BUILD_TAG}\ntarget={BUILD_TARGET}\nprofile={BUILD_PROFILE}"
+        "product={product}\nversion={version}\ngit_commit={BUILD_COMMIT}\ngit_tag={BUILD_TAG}\ntarget={BUILD_TARGET}\nprofile={BUILD_PROFILE}"
     )
 }
 
@@ -56,6 +61,18 @@ mod tests {
         assert!(info.contains(&format!("git_tag={BUILD_TAG}")));
         assert!(info.contains(&format!("target={BUILD_TARGET}")));
         assert!(info.contains(&format!("profile={BUILD_PROFILE}")));
+    }
+
+    #[test]
+    fn independent_package_version_preserves_the_provenance_contract() {
+        let report = build_info_for_version("fixture", "2.3.4");
+        assert_eq!(
+            report,
+            format!(
+                "product=fixture\nversion=2.3.4\ngit_commit={BUILD_COMMIT}\ngit_tag={BUILD_TAG}\ntarget={BUILD_TARGET}\nprofile={BUILD_PROFILE}"
+            )
+        );
+        assert_eq!(build_info_for(PRODUCT_NAME), build_info());
     }
 
     #[test]

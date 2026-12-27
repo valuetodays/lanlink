@@ -28,6 +28,37 @@ def invoke(args, env, code, stdout="", stderr="", timeout=22):
     require(result.stderr == stderr, "unexpected stderr")
 
 
+def verify_build_info(root, env):
+    metadata = subprocess.check_output(
+        ["cargo", "metadata", "--locked", "--no-deps", "--format-version=1",
+         "--manifest-path", "apps/desktop/Cargo.toml"], timeout=30,
+    )
+    version = next(p["version"] for p in json.loads(metadata)["packages"]
+                   if p["name"] == "lanlink-desktop")
+    sha = env.get("LANLINK_BUILD_COMMIT", "unknown")
+    tag = env.get("LANLINK_BUILD_TAG", "unknown")
+    if env.get("GITHUB_ACTIONS") == "true":
+        checkout = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True, timeout=5)
+        require(sha == env["GITHUB_SHA"] == checkout.strip(), "unexpected checkout")
+        expected_tag = env["GITHUB_REF_NAME"] if env["GITHUB_REF_TYPE"] == "tag" else "none"
+        require(tag == expected_tag, "unexpected tag")
+    target = "x86_64-pc-windows-msvc" if os.name == "nt" else "x86_64-unknown-linux-gnu"
+    report = (f"product=lanlink-desktop\nversion={version}\ngit_commit={sha}\n"
+              f"git_tag={tag}\ntarget={target}\nprofile=release\n")
+    sandbox = root / "offline"
+    isolated = dict(env, LANLINK_BUILD_COMMIT="f" * 40, LANLINK_BUILD_TAG="runtime-tag",
+                    LANLINK_BUILD_TARGET="runtime-target", LANLINK_BUILD_PROFILE="runtime-profile",
+                    LANLINK_LOG_DIR=str(sandbox / "logs"), DISPLAY="", HOME=str(sandbox),
+                    XDG_STATE_HOME=str(sandbox / "state"), XDG_CONFIG_HOME=str(sandbox / "config"),
+                    LOCALAPPDATA=str(sandbox / "local"), APPDATA=str(sandbox / "roaming"))
+    invoke([str(DESKTOP), "--build-info"], isolated, 0, stdout=report, timeout=10)
+    invoke([str(DESKTOP), "--build-info", "--window-smoke"], isolated, 1,
+           stderr="Unsupported desktop arguments\n", timeout=10)
+    require(not sandbox.exists(), "offline build query created state")
+    print(f"[PASS] 04B6 Release version={version} commit={sha} tag={tag} "
+          f"target={target} profile=release", flush=True)
+
+
 def desktop_refusal(env, frame, expected):
     # Invalid review cannot equal any nonempty native snapshot. No real LAN grant.
     args = [str(DAEMON), "--foreground", "--desktop-discovery-v1", "4294967295",
@@ -241,6 +272,7 @@ def main():
                 env.pop(key, None)
             env.update(LANLINK_LOG_DIR=str(root), LANLINK_LOG_LEVEL="INFO",
                        LIBGL_ALWAYS_SOFTWARE="1")
+            verify_build_info(root, env)
             if sys.platform == "linux":
                 subprocess.run(
                     ["xvfb-run", "-a", sys.executable, "tools/desktop/verify_window.py", DESKTOP],

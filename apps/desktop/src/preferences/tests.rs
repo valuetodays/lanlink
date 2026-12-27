@@ -174,6 +174,31 @@ mod settings {
     }
 
     #[test]
+    fn about_copies_only_build_fields_without_saving_drafts() {
+        let mut window = Window::new();
+        window.press("Settings");
+        window.draft().nickname = "private-nickname".into();
+        window.press("About");
+        let output = window.frame(vec![]);
+        for command in &output.platform_output.commands {
+            assert!(!matches!(command, egui::OutputCommand::CopyText(_)));
+        }
+        let mut copied = Vec::new();
+        click(&output, "Copy build info", |events| {
+            for command in window.frame(events).platform_output.commands {
+                if let egui::OutputCommand::CopyText(text) = command {
+                    copied.push(text);
+                }
+            }
+        });
+        assert_eq!(copied, vec![crate::about::report()]);
+        window.press("Profile");
+        assert_eq!(window.draft().nickname, "private-nickname");
+        window.press("Cancel");
+        assert!(!window.root.path().exists());
+    }
+
+    #[test]
     fn pages_commit_together_only_after_save_and_survive_restart() {
         let mut window = Window::new();
         window.press("Settings");

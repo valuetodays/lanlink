@@ -3,6 +3,7 @@ use super::Failure;
 use super::logging::Overrides;
 use super::model::{LogLevel, Preferences, Theme};
 use super::network::Network;
+use crate::about::About;
 use eframe::egui;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -12,6 +13,7 @@ enum Page {
     Notifications,
     Logging,
     Network,
+    About,
 }
 
 pub(super) enum Action {
@@ -24,6 +26,7 @@ pub(super) enum Action {
 pub(super) struct Editor {
     pub(super) draft: Preferences,
     page: Page,
+    about: About,
     id: egui::Id,
 }
 
@@ -32,6 +35,7 @@ impl Editor {
         Self {
             draft,
             page: Page::Profile,
+            about: About::default(),
             id: egui::Id::new(("desktop_settings", generation)),
         }
     }
@@ -78,12 +82,17 @@ impl Editor {
                 ui.selectable_value(&mut self.page, Page::Notifications, "Notifications");
                 ui.selectable_value(&mut self.page, Page::Logging, "Logging");
                 ui.selectable_value(&mut self.page, Page::Network, "Network");
+                ui.selectable_value(&mut self.page, Page::About, "About");
             });
             ui.separator();
             if self.page != Page::Network {
                 network.clear();
             }
+            if self.page != Page::About {
+                self.about = About::default();
+            }
             match self.page {
+                Page::About => self.about.draw(ui),
                 Page::Network => network.draw(ui),
                 Page::Profile => self.profile(ui),
                 Page::Appearance => self.appearance(ui),
@@ -97,6 +106,12 @@ impl Editor {
         ui.separator();
         if busy {
             ui.label("Updating preferences...");
+            return Action::None;
+        }
+        if self.page == Page::About {
+            if ui.button("Cancel").clicked() {
+                return Action::Cancel;
+            }
             return Action::None;
         }
         if let Some(reason) = error {

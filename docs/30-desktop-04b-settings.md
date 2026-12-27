@@ -161,3 +161,14 @@ Windows D2c 私有网络正例、普通账户、真实断链、兼容性、跨�
 4. [Windows Main 日志](https://github.com/valuetodays/lanlink/actions/runs/52109173419/job/161127906622) 覆盖常规单测和实际 Release 拒绝场景。双链路正例只在 Ubuntu 隔离环境执行，使用真实 egui 控件和启动器、配套 Release Daemon 以及原生 IPC 和 UDP。尚未验收发布版原生窗口的人工操作、Windows 多网卡发现授权正例或真实跨设备兼容性。Windows 文本 D2c 仍待私有网络验收。
 
 04B5 自动化范围到此结束。下一批 04B6 关于与构建信息。所有实机遗留继续暂缓，P02 候选仍为 #249，P02、P03 均未整体关闭。
+
+## 8. 04B6 关于与构建信息
+
+基线为 `0bc834c43b96770cd8327f22fcf48aac9196069e`。承接 [构建追溯契约](14-build-provenance.md) 与 E12。本批只增加 Desktop 的只读关于页、离线查询及实际构建核对。维持现有 CLI、Daemon、产品归档、实机候选和授权边界。
+
+### 8.1 设计与验证计划
+
+1. Settings → About 展示当前 Desktop 可执行文件的名称、版本、完整提交、标签、目标平台和构建配置。保留本地构建缺失信息的 unknown 与明确无标签的 none。版本来自 Desktop 自身的 Cargo 包，提交、标签、目标和配置复用 Core 编译期元数据。构建标识不证明签名、工作树干净或正式发布。
+2. 点击 Copy build info 才向系统请求复制固定六行。不得包含用户名、网卡、目录、配置、消息或草稿。关于页不改变草稿或运行设置。离线 `lanlink-desktop --build-info` 在初始化窗口、托盘、日志及 IPC 前返回相同字段，不查询正在运行的 Daemon。
+3. Desktop CI 先核对实际 checkout 与 GITHUB_SHA，再为构建注入编译信息。PR 合成提交、PR 分支 head 和主线合并提交分别记录。验证双平台 Release 可执行文件的六个字段，并在运行时替换同名环境变量，确认输出不受影响。核对命令执行后没有日志或偏好副作用。
+4. 改动限于构建信息格式复用、Desktop 设置与离线入口、Desktop CI、验证脚本及文档。双平台锁定构建、格式、严格 Clippy、单测、进程与既有 Ubuntu 隔离回归全部通过后合并，另查独立 Main。实机剪贴板与显示体验暂缓。
