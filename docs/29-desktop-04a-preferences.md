@@ -33,3 +33,41 @@ UTF-8 JSON 对象，最多 16 KiB。version 必填且只能是整数 1。其余�
 - 首次无文件时不报错。读取失败或版本异常时用安全默认值运行，原文件保留，阻止保存，人工修复后可重新加载。错误提示不包含原始路径、字段值或 JSON 解析详情。
 - 显式保存使用单个后台工作槽，同目录排他创建临时文件，写入并同步后复查原始内容，再执行 [rename](https://doc.rust-lang.org/std/fs/fn.rename.html)。不先删除原文件。外部修改导致冲突时不主动覆盖。单实例锁协调正常桌面写入，外部编辑器不参与此锁，复查不提供跨程序事务，也不保证突然断电零丢失。
 - 双平台覆盖默认值、Unicode、边界、畸形输入、权限、冲突、写失败、恢复与通知保存。Ubuntu 延续无托盘实际 Release、私有托盘及文本隔离回归。PR 产品和 Desktop 门禁通过后合并，另查独立 Main。实机继续暂缓。
+
+## 4. 使用与恢复
+
+普通启动桌面端，切换 New message alerts 后立即影响本次运行。要跨启动保留，请点击 Save preferences 并等待 Preferences saved。保存中不允许发起第二次保存。正常退出前会等待已请求的保存结束。旧版仅本次运行有效的说明以本节为准。配置不会将文本状态从关闭改为开启。
+
+以下是仅包含已接入偏好的合法示例。字号为逻辑点，省略时保留 egui 的默认字号。跟随系统使用 `system`。
+
+```json
+{
+  "version": 1,
+  "theme": "light",
+  "font_size": 16,
+  "message_alerts": false
+}
+```
+
+1. 文件缺失时直接使用默认值，不自动生成。需要创建首份文件时可直接点击 Save preferences。
+2. 提示权限异常时，先检查目录、文件归属及是否为链接。不要放宽权限。校验失败不会尝试修改已有对象。
+3. 文件损坏或版本更高时先备份原文件，再修复、使用兼容版本或将原文件移离该目录。点击 Reload preferences from disk 后重新加载，当前未保存的临时选择会被磁盘值取代。加载失败保留当前运行值，首次启动失败使用默认值。
+4. 如果提示外部改动，先确认编辑器中的最新内容，再重新加载。遇到目录同步失败时，替换可能已经生效，先重新加载确认。应用不会把上次残留的临时文件当作有效配置。
+
+## 5. 04A 自动化证据
+
+[PR #175](https://github.com/valuetodays/lanlink/pull/175) 首轮 [Desktop #199](https://github.com/valuetodays/lanlink/actions/runs/52080307110) 在 rustfmt 检查发现两处换行差异。按输出调整目录同步和 Windows 权限断言后重新执行全部门禁。
+
+修复提交 `ca8906604a210be3f96f33fbf597f1246e826aa7` 的 [PR 产品 #499](https://github.com/valuetodays/lanlink/actions/runs/52080404931) 和 [Desktop #200](https://github.com/valuetodays/lanlink/actions/runs/52080404960) 均通过。合并提交 `911384fd8b5bfad5f71226ed4be31aa90fbd8a3f` 的独立 [Main 产品 #500](https://github.com/valuetodays/lanlink/actions/runs/52081080810)、[Desktop #201](https://github.com/valuetodays/lanlink/actions/runs/52081080836) 均通过。
+
+| Main 常规测试 | Windows Server 2022 | Ubuntu 22.04 |
+| --- | --- | --- |
+| Desktop | 106 passed / 0 ignored | 106 passed / 2 ignored |
+| 04A 新增，计入 Desktop | 12/12 | 12/12 |
+| CLI / Core / IPC client | 23 / 186 / 36 通过 | 23 / 187 / 32 通过 |
+| Daemon | 68 passed / 3 ignored | 77 passed / 4 ignored |
+| Network | 76 passed / 2 ignored | 70 passed / 2 ignored |
+
+- [Windows 日志](https://github.com/valuetodays/lanlink/actions/runs/52081080836/job/161037737066) 和 [Ubuntu 日志](https://github.com/valuetodays/lanlink/actions/runs/52081080836/job/161037737476) 均执行 Desktop 的 fmt、locked Clippy、单元测试及 Release 构建。新增 4 项配置模型、5 项文件存取和 3 项运行会话测试，覆盖 egui 点击、重启读取、未知版本恢复、单工作槽、拒绝外部修改、注入替换失败后原内容保留及私有文件权限。Windows 验证继承目录 ACL 拒绝，Linux 验证符号链接和宽松权限拒绝。
+- Ubuntu 的 `tools/desktop/verify_window.py` 在隔离 Xvfb 中分别以无文件、版本 9、版本 1 启动普通 Release，检查无隐式创建、文件内容保持、日志中无合成昵称，以及原有窗口恢复和重复启动。两个 ignored 专项独立执行通过，分别为私有 StatusNotifier 菜单与桌面文本隔离。桌面文本、CLI 隔离和正式前台双进程控制器分别耗时 2.970、4.021、6.176 秒。测试入口为专用 CI 账户下的 `python tools/desktop/verify_status.py`。
+- 下一批为 Desktop 04B。先实现设置导航、偏好编辑、保存与取消，再接入日志和网卡选择等涉及运行状态的操作。系统路径实际体验、普通账户、跨设备收发和其余实机继续暂缓，P02 保留固定候选 #249，P02 与 P03 均未关闭。
