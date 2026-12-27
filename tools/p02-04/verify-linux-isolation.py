@@ -759,16 +759,19 @@ def measure_text(client, scope, env, processes, allowed, denied, root, launch, s
     print("[START] P03.05B2", result["start_utc"], flush=True)
     try:
         for batch in range(3):
+            # Each journal reopen advances the epoch by one, unlike the packet range.
+            epoch = str(batch + 1)
             server = launch()
             wire("discover", batch, 0)
             require(read_state() == {"ok": True, "state": "pending", "session": None},
                     "unexpected implicit text activation")
             listener = spawn("listentext", "--jsonl")
             deadline = time.monotonic() + 4
-            while read_state() != {"ok": True, "state": "active", "session": "1"}:
+            while read_state() != {"ok": True, "state": "active", "session": epoch}:
                 require(listener.poll() is None and time.monotonic() < deadline,
                         "latency listener activation failed")
                 time.sleep(0.02)
+            print(f"[PASS] P03.05B2 epoch={epoch} first_packet={1 + 4096 * batch}", flush=True)
             require(command_line(denied, "candidate-stimulus") == "SENT"
                     and command_line(denied, "quiet") == "QUIET", "excluded traffic")
             for index in range(11):
@@ -776,7 +779,7 @@ def measure_text(client, scope, env, processes, allowed, denied, root, launch, s
                 wire("in", batch, index)
                 require(select.select([listener.stdout], [], [], 4)[0], "missing inbound event")
                 event = json.loads(listener.stdout.readline())
-                require(event["type"] == "text.received" and event["data"]["session"] == "1"
+                require(event["type"] == "text.received" and event["data"]["session"] == epoch
                         and event["data"]["packet_number"] == 500 + 2 * index
                         and event["data"]["body"] == f"probe-in-{index}", "inbound mismatch")
                 if index:
@@ -789,7 +792,7 @@ def measure_text(client, scope, env, processes, allowed, denied, root, launch, s
                 wire("out", batch, index)
                 require(sender.wait(timeout=5) == 0 and not sender.stderr.read()
                         and json.loads(sender.stdout.read()) == {
-                            "accepted": True, "session": "1", "sequence": str(index + 1),
+                            "accepted": True, "session": epoch, "sequence": str(index + 1),
                             "status": "ack_matched",
                         }, "outbound mismatch")
                 if index:
