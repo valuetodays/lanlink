@@ -5,7 +5,7 @@ use lanlink_ipc::{Method, request, text};
 use std::fs;
 use std::io::{self, Write};
 
-fn private_scope() -> u32 {
+pub(crate) fn private_scope() -> u32 {
     let role = std::env::var("LANLINK_E3C_SCENARIO").unwrap_or_default();
     assert!(role == "desktop-client", "private Desktop fixture required");
     for (kind, expected, host) in [
