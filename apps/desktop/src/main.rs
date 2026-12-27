@@ -10,6 +10,7 @@ use std::sync::{
 };
 use std::time::{Duration, Instant};
 
+mod about;
 mod device_list;
 mod devices;
 mod dialogs;
@@ -184,6 +185,10 @@ fn main() -> std::process::ExitCode {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let result = match args.as_slice() {
         [] => native(false),
+        [arg] if arg == "--build-info" => {
+            println!("{}", about::report());
+            Ok(())
+        }
         [arg] if arg == "--window-smoke" => native(true),
         [arg] if arg == "--watch-probe" => watch::probe(),
         [arg] if arg == "--live-probe" => live_devices::probe(),
