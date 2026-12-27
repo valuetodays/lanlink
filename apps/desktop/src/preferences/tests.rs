@@ -259,7 +259,10 @@ mod settings {
         assert!(!window.alerts && window.session.current.value.nickname.is_empty());
         window.press("Save settings");
         assert!(window.session.work.is_none());
-        assert_eq!(Document::load(&directory).unwrap().value.nickname, "external");
+        assert_eq!(
+            Document::load(&directory).unwrap().value.nickname,
+            "external"
+        );
         window.press("Discard edits and reload from disk");
         window.finish();
         assert!(window.alerts && !window.session.editing());

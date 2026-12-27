@@ -32,7 +32,12 @@ impl Editor {
         }
     }
 
-    pub(super) fn show(&mut self, ctx: &egui::Context, busy: bool, error: Option<Failure>) -> Action {
+    pub(super) fn show(
+        &mut self,
+        ctx: &egui::Context,
+        busy: bool,
+        error: Option<Failure>,
+    ) -> Action {
         let size = ctx.content_rect().size();
         let result = egui::Modal::new(self.id).show(ctx, |ui| {
             ui.set_width((size.x - 48.0).clamp(160.0, 500.0));
