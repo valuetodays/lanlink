@@ -43,10 +43,26 @@ jobs:
         runner: [ubuntu-22.04, windows-2022]
     env:
       MANIFEST: apps/desktop/Cargo.toml
+      LANLINK_BUILD_COMMIT: ${{ github.sha }}
+      LANLINK_BUILD_TAG: ${{ github.ref_type == 'tag' && github.ref_name || 'none' }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
+      - name: Verify build identity before compiling
+        shell: bash
+        run: |
+          set -euo pipefail
+          checkout="$(git rev-parse HEAD)"
+          test "$checkout" = "$GITHUB_SHA"
+          test "$LANLINK_BUILD_COMMIT" = "$checkout"
+          if [[ "$GITHUB_REF_TYPE" = tag ]]; then
+            test "$LANLINK_BUILD_TAG" = "$GITHUB_REF_NAME"
+            test "$(git rev-parse "$GITHUB_REF^{commit}")" = "$checkout"
+          else
+            test "$LANLINK_BUILD_TAG" = none
+          fi
+          echo "Verified Desktop checkout $checkout"
       - name: Install pinned Rust
         shell: bash
         run: |
