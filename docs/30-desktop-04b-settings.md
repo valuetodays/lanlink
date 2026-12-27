@@ -94,3 +94,21 @@ Windows D2c 私有网络正例、普通账户、真实断链、兼容性、跨�
 - 复核再次读取完整快照，检查原生标识、编号、地址、前缀、可用状态及其他接口变动。复核结果仅描述该次观察。变更时清空选择，必须手选。离开分类、关闭设置或启动新的列举均取消旧选择。后台单槽，丢弃已取消的迟到结果。
 - 复用 Desktop 已有 typed users 读数，设备流断开、检查中、未启用、已启用和失败分别显示。没有设备也可能已启用。IPC 不提供当前授权网卡，禁止把本机选择与 Daemon 当前范围绑定。打开、复核、保存或恢复偏好均不授予网络权限。旧 interface_hint 仅保留兼容，不用于自动匹配。
 - 修改范围为 apps/desktop、crates/lanlink-network 的选择检查和本节文档。通过双平台产品与 Desktop 的锁定构建、单元测试、egui 事件和现有隔离回归核实。04B5a 不包含授权启动。实机暂缓。
+
+### 7.2 04B5a 操作与自动化证据
+
+打开 Settings → Network。上方显示现有设备查询或更新连接状态。点击 List interfaces 后才枚举本机 IPv4。灰色行不可选。手动选择一行后核对接口编号、地址、前缀、子网及广播目的，再点 Recheck selection。两次快照相同也不能证明路由可用、端口可绑定或网卡已获授权。保存不会保留选择，退出这一页再次进入须重新列举。
+
+[PR #181](https://github.com/valuetodays/lanlink/pull/181) 首轮 [Desktop #209](https://github.com/valuetodays/lanlink/actions/runs/52093936091) 在 rustfmt 检查发现主窗口调用和快照检查的三处换行差异，按输出修正。最终提交 `5d999eba1e4d539cbe5db24500b1eec914431a5d` 的 [PR 产品 #515](https://github.com/valuetodays/lanlink/actions/runs/52094057602) 和 [Desktop #210](https://github.com/valuetodays/lanlink/actions/runs/52094057611) 通过。合并提交 `0ad705844c948c5b498c2c68741cf35e0331cf36` 的独立 [Main 产品 #516](https://github.com/valuetodays/lanlink/actions/runs/52094996783) 和 [Desktop #211](https://github.com/valuetodays/lanlink/actions/runs/52094996745) 通过。
+
+| Main 常规测试 | Windows Server 2022 | Ubuntu 22.04 |
+| --- | --- | --- |
+| Desktop | 120 passed / 0 ignored | 121 passed / 2 ignored |
+| Network | 77 passed / 2 ignored | 71 passed / 2 ignored |
+| 04B5a 新增，已计入上两行 | Desktop 5、Network 1 通过 | Desktop 5、Network 1 通过 |
+| CLI / Core / IPC client | 23 / 186 / 36 通过 | 23 / 187 / 32 通过 |
+| Daemon | 68 passed / 3 ignored | 77 passed / 4 ignored |
+
+- [Windows Desktop](https://github.com/valuetodays/lanlink/actions/runs/52094996745/job/161082422402) 和 [Ubuntu Desktop](https://github.com/valuetodays/lanlink/actions/runs/52094996745/job/161082422110) 执行锁定构建、格式、Clippy、单元和进程测试。两端均实际调用原生枚举并检查无默认选择，未输出网卡值。以合成数据验证相同地址下的原生标识变化、前缀或编号变化、接口停用、其他网卡变化、空快照、读取失败、清理与迟到结果。egui 点击验证不可选行、手动选择、切页清空及偏好序列化内容保持不变。
+- [Windows 产品](https://github.com/valuetodays/lanlink/actions/runs/52094996783/job/161082424198) 和 [Ubuntu 产品](https://github.com/valuetodays/lanlink/actions/runs/52094996783/job/161082423853) 新增同一接口多地址、重复地址、重复原生标识、无广播能力及空列表的候选检查。聚焦复现可从仓库根目录分别执行 `cargo test --manifest-path apps/desktop/Cargo.toml --locked preferences::network::` 和 `cargo test --locked -p lanlink-network candidate_review_shares_native_ambiguity_checks`。
+- Ubuntu 原有私有托盘、桌面文本两个常规 ignored 专项独立执行通过。桌面文本、CLI 隔离、前台双进程分别耗时 3.021、3.974、6.229 秒。以上不包含从 GUI 发起新发现授权的正例，后续由 04B5b、04B5c 实施。Windows D2c 和其他实机继续暂缓，P02 固定产品候选 #249 不变。
