@@ -24,4 +24,26 @@
 
 ## 3. 自动化计划
 
-通过 egui 事件和临时私有目录验证导航、跨页保存、取消、校验、重启、外部冲突和恢复。按 Windows Server 2022 和 Ubuntu 22.04 产品及 Desktop 双门禁执行 PR 和独立 Main，保留既有 Ubuntu Release、托盘和文本隔离专项。以下结果待执行后记录。
+通过 egui 事件和临时私有目录验证导航、跨页保存、取消、校验、重启、外部冲突和恢复。按 Windows Server 2022 和 Ubuntu 22.04 产品及 Desktop 双门禁执行 PR 和独立 Main，保留既有 Ubuntu Release、托盘和文本隔离专项。实际证据见 §4。
+
+## 4. 04B1～3 及 04B4 通知开关的自动化证据
+
+[PR #177](https://github.com/valuetodays/lanlink/pull/177) 覆盖 E01、E02、E03、E06、E07、E08，沿用 E05。日志设置 E10、网卡与授权 E04、关于页 E12 尚未接入。
+
+- [Desktop #202](https://github.com/valuetodays/lanlink/actions/runs/52083708708) 在 rustfmt 检查报告函数签名和断言的换行差异。[Desktop #203](https://github.com/valuetodays/lanlink/actions/runs/52083801084) 两个平台均在冲突恢复测试中找不到按钮，各 109 通过、1 失败。当时的查找器未标明具体按钮。将冲突态改成只有 Reload from disk 和 Cancel，提示重新加载会放弃编辑。测试同时检查没有保存按钮、再次请求写入仍受阻、草稿和外部文件未变以及重新加载后更新运行值。
+- [Desktop #204](https://github.com/valuetodays/lanlink/actions/runs/52084112750) 在新增控件诊断的格式检查失败。按 rustfmt 修正，设置窗口也预留错误与恢复控件空间，较小窗口可滚动。上述失败版本均未合并。
+- 修复提交 `6a875ce39dbf299601a423fd4888d2dda5705135` 的 [PR 产品 #506](https://github.com/valuetodays/lanlink/actions/runs/52084205410)、[Desktop #205](https://github.com/valuetodays/lanlink/actions/runs/52084205331) 均通过。合并提交 `04921db6c5f82c49d9e7ecc4250d6bb3c2a0f2dd` 的独立 [Main 产品 #507](https://github.com/valuetodays/lanlink/actions/runs/52084860655)、[Desktop #206](https://github.com/valuetodays/lanlink/actions/runs/52084860722) 均通过。
+
+| Main 常规测试 | Windows Server 2022 | Ubuntu 22.04 |
+| --- | --- | --- |
+| Desktop | 110 passed / 0 ignored | 110 passed / 2 ignored |
+| 本批新增，计入 Desktop | 4/4 | 4/4 |
+| CLI / Core / IPC client | 23 / 186 / 36 通过 | 23 / 187 / 32 通过 |
+| Daemon | 68 passed / 3 ignored | 77 passed / 4 ignored |
+| Network | 76 passed / 2 ignored | 70 passed / 2 ignored |
+
+[Windows Desktop 日志](https://github.com/valuetodays/lanlink/actions/runs/52084860722/job/161049923888) 和 [Ubuntu Desktop 日志](https://github.com/valuetodays/lanlink/actions/runs/52084860722/job/161049924201) 包含格式、严格 Clippy、单测和 Release 进程回归。聚焦复现可在仓库根目录执行 `cargo test --manifest-path apps/desktop/Cargo.toml --locked preferences::tests::settings::`。CI 使用完整测试集。四项测试用临时目录和 egui 帧覆盖跨页保存与重新打开配置、取消和 Esc 保留临时通知、无效名称跨页阻止提交及修正、外部修改冲突与恢复。昵称和设备名使用合成数据直接填入草稿，导航、主题、字号开关、通知、保存及恢复使用控件点击。未验证系统输入法或真实屏幕显示。
+
+Ubuntu 通过 `python tools/desktop/verify_status.py` 及其子控制器回归 Release 启动与配置保留，两个常规 ignored 专项分别独立执行通过，覆盖私有托盘菜单与桌面文本隔离。桌面文本、CLI 隔离、正式前台双进程控制器分别用时 2.921、3.974、6.128 秒，保留多行发送、乱序 ACK、手动重试、会话撤销、端口释放和编号恢复到 4097 的验证。
+
+下一批为 04B4 日志级别与目录。Windows D2c 私有网络正例、普通账户、真实断链、兼容性、跨设备文本及桌面实际体验仍待集中验收。P02 固定候选仍为产品 CI #249，P02 和 P03 均未关闭。
