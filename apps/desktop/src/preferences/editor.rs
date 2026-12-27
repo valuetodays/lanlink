@@ -32,12 +32,7 @@ impl Editor {
         }
     }
 
-    pub(super) fn show(
-        &mut self,
-        ctx: &egui::Context,
-        busy: bool,
-        error: Option<Failure>,
-    ) -> Action {
+    pub(super) fn show(&mut self, ctx: &egui::Context, busy: bool, error: Option<Failure>) -> Action {
         let size = ctx.content_rect().size();
         let result = egui::Modal::new(self.id).show(ctx, |ui| {
             ui.set_width((size.x - 48.0).clamp(160.0, 500.0));
@@ -110,7 +105,7 @@ impl Editor {
         ui.add(egui::TextEdit::singleline(&mut self.draft.nickname).char_limit(65));
         ui.label("Device display name");
         ui.add(egui::TextEdit::singleline(&mut self.draft.device_alias).char_limit(65));
-        ui.small("Up to 64 characters each. No surrounding spaces, controls or direction overrides.");
+        ui.small("64 characters max. No outer spaces, controls or direction overrides.");
     }
 
     fn appearance(&mut self, ui: &mut egui::Ui) {
