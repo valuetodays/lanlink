@@ -99,7 +99,10 @@ impl Document {
             return Err(error);
         }
         #[cfg(target_os = "linux")]
-        if File::open(directory).and_then(|dir| dir.sync_all()).is_err() {
+        if File::open(directory)
+            .and_then(|dir| dir.sync_all())
+            .is_err()
+        {
             return Err(Failure::Sync);
         }
         self.original = Some(bytes);

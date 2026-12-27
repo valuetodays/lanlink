@@ -95,6 +95,9 @@ fn refuse_inherited_directory_without_rewriting_acl() {
     let dir = root.path();
     fs::create_dir(&dir).unwrap();
     assert!(matches!(Document::load(&dir), Err(Failure::Access)));
-    assert!(matches!(Document::default().save(&dir), Err(Failure::Access)));
+    assert!(matches!(
+        Document::default().save(&dir),
+        Err(Failure::Access)
+    ));
     assert_eq!(dir.read_dir().unwrap().count(), 0);
 }
