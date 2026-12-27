@@ -260,6 +260,14 @@ def private_receive():
     require(refused.returncode != 0 and "private Desktop fixture required" in refused.stdout
             and "0 passed; 1 failed" in refused.stdout, "missing isolation refusal")
     print("[PASS] C1b2 direct Desktop fixture refused before IPC", flush=True)
+    for case in ("shared_clients", "shared_crash"):
+        refused = subprocess.run(
+            [desktop, "--ignored", "--exact", "inbox::tests::private_receive::" + case],
+            env=env, capture_output=True, text=True, timeout=10,
+        )
+        require(refused.returncode != 0 and "private Desktop fixture required" in refused.stdout
+                and "0 passed; 1 failed" in refused.stdout, "missing shared isolation refusal")
+    print("[PASS] P03.05A2/A3 direct shared fixtures refused before IPC", flush=True)
     discovery_case = "preferences::network::tests::private_discovery::launch_and_revoke"
     refused = subprocess.run(
         [desktop, "--ignored", "--exact", discovery_case],
@@ -285,6 +293,12 @@ def private_receive():
         env=env, check=True, timeout=80,
     )
 
+    for mode in ("--shared-clients", "--shared-crash"):
+        subprocess.run(
+            [sys.executable, "tools/p02-04/verify-linux-isolation.py",
+             "--candidate-test", daemon, mode, desktop, CLI.resolve(strict=True)],
+            env=env, check=True, timeout=80,
+        )
     subprocess.run(
         [sys.executable, "tools/p02-04/verify-linux-isolation.py",
          "--candidate-test", DAEMON.resolve(strict=True), "--foreground-cli", CLI.resolve(strict=True)],
