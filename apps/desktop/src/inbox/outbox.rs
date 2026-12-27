@@ -33,6 +33,17 @@ pub(super) enum Phase {
 }
 
 impl Phase {
+    pub(super) fn retryable(self) -> bool {
+        match self {
+            Self::Requesting | Self::Accepted(_) => false,
+            Self::Denied | Self::Unknown | Self::NotStarted => true,
+            Self::Terminal(status) => {
+                status.is_terminal()
+                    && !matches!(status, SendStatus::AckMatched | SendStatus::SentWithoutAck)
+            }
+        }
+    }
+
     pub(super) fn label(self) -> &'static str {
         match self {
             Self::Requesting => "Requesting submission...",
@@ -203,7 +214,12 @@ impl Inbox {
         ui.small("Plaintext UTF-8 with ACK. The daemon checks permission for this device.");
         let body = draft.text_for(peer).unwrap_or_default();
         let enabled = !self.outbox.busy() && !body.trim().is_empty();
-        let clicked = ui.add_enabled(enabled, egui::Button::new("Send")).clicked();
+        let label = if draft.retrying() {
+            "Send again"
+        } else {
+            "Send"
+        };
+        let clicked = ui.add_enabled(enabled, egui::Button::new(label)).clicked();
         if enabled
             && (clicked || enter)
             && let Some(worker) = &self.worker

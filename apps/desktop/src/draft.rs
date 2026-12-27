@@ -1,14 +1,16 @@
-//! A single in-memory draft. No logging or persistence.
+//! Bounded in-memory drafts keyed by the complete device observation. No logging or persistence.
 use eframe::egui::{self, TextBuffer};
 use lanlink_core::ipmsg_discovery::MAX_DATAGRAM_BYTES;
 use lanlink_core::ipmsg_text::{TextEncoding, message};
 use lanlink_core::peer_table::PeerKey;
+use std::collections::BTreeMap;
 use std::ops::Range;
 
 mod input;
 
 #[derive(Default)]
 struct Body {
+    retry: bool,
     text: String,
     rejection: Option<&'static str>,
 }
@@ -46,8 +48,16 @@ impl TextBuffer for Body {
     }
 }
 
+const LIMIT: usize = 16;
+
+struct Saved {
+    body: Body,
+    warning: Option<&'static str>,
+}
+
 #[derive(Default)]
 pub struct Draft {
+    saved: BTreeMap<PeerKey, Saved>,
     peer: Option<PeerKey>,
     body: Body,
     input: input::Input,
@@ -66,6 +76,20 @@ fn reset_editor(ctx: &egui::Context) {
 }
 
 impl Draft {
+    pub fn clear_all(&mut self) {
+        self.saved.clear();
+        self.discard();
+    }
+
+    pub fn retain_saved(&mut self, keep: impl Fn(&PeerKey) -> bool) {
+        self.saved.retain(|key, _| keep(key));
+    }
+
+    pub fn has_text(&self, key: &PeerKey) -> bool {
+        self.saved.contains_key(key)
+            || (self.peer.as_ref() == Some(key) && !self.body.text.is_empty())
+    }
+
     pub fn discard(&mut self) {
         self.peer = None;
         self.input = input::Input::default();
@@ -76,13 +100,53 @@ impl Draft {
 
     pub fn bind(&mut self, ctx: &egui::Context, key: Option<&PeerKey>) {
         if self.peer.as_ref() != key {
-            self.discard();
-            self.peer = key.cloned();
+            if let Some(next) = key {
+                let restore = self.saved.remove(next);
+                if let Some(old) = self.peer.take()
+                    && !self.body.text.is_empty()
+                {
+                    let saved = Saved {
+                        body: std::mem::take(&mut self.body),
+                        warning: self.warning.take(),
+                    };
+                    self.saved.insert(old, saved);
+                }
+                self.discard();
+                self.peer = Some(next.clone());
+                if let Some(saved) = restore {
+                    self.body = saved.body;
+                    self.warning = saved.warning;
+                }
+            } else {
+                self.discard();
+            }
         }
         if std::mem::take(&mut self.reset) {
             // Widget undo history must not survive a change of recipient.
             reset_editor(ctx);
         }
+    }
+
+    pub fn stage_retry(&mut self, ctx: &egui::Context, peer: &PeerKey, body: &str) -> bool {
+        if self.saved.len() >= LIMIT
+            || self.text_for(peer) != Some("")
+            || body.trim().is_empty()
+            || ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Ime(_))))
+        {
+            return false;
+        }
+        let mut candidate = Body::default();
+        if candidate.insert_text(body, 0) == 0 {
+            return false;
+        }
+        candidate.retry = true;
+        self.body = candidate;
+        reset_editor(ctx);
+        true
+    }
+
+    pub fn retrying(&self) -> bool {
+        self.body.retry
     }
 
     fn finish_edit(&mut self, before: String) -> bool {
@@ -95,6 +159,9 @@ impl Draft {
         }
         if before != self.body.text {
             self.warning = None;
+            if self.body.text.is_empty() {
+                self.body.retry = false;
+            }
         }
         true
     }
@@ -118,8 +185,16 @@ impl Draft {
         if self.peer.is_none() {
             return false;
         }
-        ui.label("Draft · Enter to send · Shift+Enter for a new line");
-        ui.small("Closing, switching devices or losing the connection clears this draft.");
+        if self.saved.len() >= LIMIT {
+            ui.label("16 drafts in use. Clear a marked draft to start another.");
+            return false;
+        }
+        if self.retrying() {
+            ui.label("Possible duplicate. Check the recipient and text, then click Send again.");
+        } else {
+            ui.label("Draft · Enter to send · Shift+Enter for a new line");
+        }
+        ui.small("Switching keeps drafts. Closing clears this one. Stop or disconnect clears all.");
         let enter = self.input.prepare(ui);
         let before = self.body.text.clone();
         egui::ScrollArea::vertical()
@@ -155,7 +230,7 @@ impl Draft {
         if let Some(reason) = self.warning {
             ui.label(reason);
         }
-        enter && ui.memory(|m| m.has_focus(editor_id()))
+        enter && !self.retrying() && ui.memory(|m| m.has_focus(editor_id()))
     }
 }
 
@@ -170,6 +245,28 @@ mod tests {
             sender_name: b"demo".to_vec(),
             sender_host: host.to_vec(),
         }
+    }
+
+    #[test]
+    fn retry_preserves_existing_edits_and_stays_explicit_across_switches() {
+        let ctx = egui::Context::default();
+        let mut draft = Draft::default();
+        let first = peer(b"first");
+        let second = peer(b"second");
+        draft.bind(&ctx, Some(&first));
+        assert!(!draft.stage_retry(&ctx, &second, "other"));
+        assert!(!draft.stage_retry(&ctx, &first, "bad\0body"));
+        draft.input.blocked = true;
+        assert!(!draft.stage_retry(&ctx, &first, "ime"));
+        draft.input.blocked = false;
+        assert!(draft.stage_retry(&ctx, &first, "one\n二"));
+        assert!(!draft.stage_retry(&ctx, &first, "replace"));
+        draft.bind(&ctx, Some(&second));
+        assert!(!draft.retrying());
+        draft.bind(&ctx, Some(&first));
+        assert!(draft.retrying() && draft.text_for(&first) == Some("one\n二"));
+        draft.submitted(&ctx);
+        assert!(!draft.retrying());
     }
 
     #[test]
@@ -254,6 +351,58 @@ mod tests {
         draft.body.insert_text("another", 0);
         draft.bind(&ctx, None);
         draft.bind(&ctx, Some(&first));
+        assert!(draft.body.text == "demo");
+        draft.bind(&ctx, Some(&peer(b"other")));
+        assert!(draft.body.text.is_empty());
+    }
+
+    #[test]
+    fn switch_retains_exact_keys_and_rejections_but_never_an_undo_stack() {
+        let ctx = egui::Context::default();
+        let mut draft = Draft::default();
+        let first = peer(b"host");
+        let mut second = first.clone();
+        second.interface_scope += 1;
+        draft.bind(&ctx, Some(&first));
+        draft.body.insert_text("one", 0);
+        draft.warning = Some("rejected");
+        draft.bind(&ctx, Some(&second));
+        assert_eq!(draft.text_for(&second), Some(""));
+        draft.body.insert_text("two", 0);
+        draft.bind(&ctx, Some(&first));
+        assert!(draft.text_for(&first).is_none());
+        assert!(draft.body.text == "one");
+        assert!(draft.has_text(&second));
+        draft.retain_saved(|key| key == &first);
+        assert!(!draft.has_text(&second));
+        draft.bind(&ctx, Some(&second));
+        draft.body.insert_text("new", 0);
+        draft.clear_all();
+        assert!(!draft.has_text(&first) && !draft.has_text(&second));
+    }
+
+    #[test]
+    fn draft_limit_preserves_every_entry_and_releases_a_slot_after_submission() {
+        let ctx = egui::Context::default();
+        let mut draft = Draft::default();
+        for n in 0..LIMIT {
+            draft.bind(&ctx, Some(&peer(&[n as u8])));
+            draft.body.insert_text("test", 0);
+        }
+        let extra = peer(b"extra");
+        draft.bind(&ctx, Some(&extra));
+        assert_eq!(draft.saved.len(), LIMIT);
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                assert!(!draft.draw(ui));
+            });
+        });
+        assert!(egui::text_edit::TextEditState::load(&ctx, editor_id()).is_none());
+        draft.bind(&ctx, Some(&peer(&[0])));
+        assert!(draft.body.text == "test");
+        draft.submitted(&ctx);
+        draft.bind(&ctx, Some(&extra));
+        assert_eq!(draft.saved.len(), LIMIT - 1);
         assert!(draft.body.text.is_empty());
     }
 }

@@ -6,6 +6,8 @@ const LIFETIME: Duration = Duration::from_secs(3);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ToastKind {
+    Message,
+    DraftBusy,
     IpCopyRequested,
     EndpointCopyRequested,
     UpdatesConnected,
@@ -15,6 +17,8 @@ pub enum ToastKind {
 impl ToastKind {
     fn label(self) -> &'static str {
         match self {
+            Self::Message => "New message",
+            Self::DraftBusy => "Retry needs an empty draft and no active composition",
             Self::IpCopyRequested => "IP address copy requested",
             Self::EndpointCopyRequested => "Endpoint copy requested",
             Self::UpdatesConnected => "Device updates connected",
@@ -23,12 +27,39 @@ impl ToastKind {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Alert {
+    Clear,
+    Keep,
+    New,
+}
+
 #[derive(Default)]
 pub struct Toast {
+    attention: bool,
     active: Option<(ToastKind, Instant)>,
 }
 
 impl Toast {
+    pub fn message(&mut self, ctx: &egui::Context, alert: Alert, now: Instant) {
+        use egui::{UserAttentionType, ViewportCommand::RequestUserAttention};
+        let focused = ctx.input(|i| i.focused);
+        if self.attention && (focused || alert == Alert::Clear) {
+            ctx.send_viewport_cmd(RequestUserAttention(UserAttentionType::Reset));
+            self.attention = false;
+        }
+        if alert == Alert::Clear && matches!(self.active, Some((ToastKind::Message, _))) {
+            self.active = None;
+        }
+        if alert == Alert::New {
+            self.show(ToastKind::Message, now);
+            if !focused && !self.attention {
+                ctx.send_viewport_cmd(RequestUserAttention(UserAttentionType::Informational));
+                self.attention = true;
+            }
+        }
+    }
+
     pub fn show(&mut self, kind: ToastKind, now: Instant) {
         if self
             .active
@@ -113,6 +144,45 @@ mod tests {
         let _ = ctx.run(egui::RawInput::default(), |ctx| {
             toast.draw(ctx, now + LIFETIME);
         });
+        assert!(toast.active.is_none());
+    }
+}
+
+#[cfg(test)]
+mod alert_tests {
+    use super::*;
+
+    #[test]
+    fn background_alert_requests_attention_once_and_clears_without_stealing_focus() {
+        let ctx = egui::Context::default();
+        let mut toast = Toast::default();
+        let mut frame = |focused, alert| {
+            let input = egui::RawInput {
+                focused,
+                ..Default::default()
+            };
+            let output = ctx.run(input, |ctx| toast.message(ctx, alert, Instant::now()));
+            let mut requests = Vec::new();
+            for view in output.viewport_output.values() {
+                for command in &view.commands {
+                    match command {
+                        egui::ViewportCommand::RequestUserAttention(kind) => requests.push(*kind),
+                        egui::ViewportCommand::Focus => panic!("unexpected focus request"),
+                        _ => {}
+                    }
+                }
+            }
+            requests
+        };
+        assert!(frame(false, Alert::Clear).is_empty());
+        assert_eq!(
+            frame(false, Alert::New),
+            [egui::UserAttentionType::Informational]
+        );
+        assert!(frame(false, Alert::New).is_empty());
+        assert_eq!(frame(true, Alert::Keep), [egui::UserAttentionType::Reset]);
+        assert!(frame(true, Alert::New).is_empty());
+        assert!(frame(true, Alert::Clear).is_empty());
         assert!(toast.active.is_none());
     }
 }

@@ -51,6 +51,8 @@ pub struct Inbox {
     outbox: outbox::Outbox,
     session: Option<u64>,
     history: history::History,
+    clear_drafts: bool,
+    alerts: bool,
     error: Option<ReceiveError>,
 }
 
@@ -84,7 +86,12 @@ impl Inbox {
         }
     }
 
+    pub fn take_clear_drafts(&mut self) -> bool {
+        std::mem::take(&mut self.clear_drafts)
+    }
+
     pub fn reset(&mut self) {
+        self.clear_drafts |= self.worker.is_some() || self.session.is_some();
         if let Some(worker) = &self.worker {
             worker.cancel.store(true, Ordering::Relaxed);
         }
@@ -110,7 +117,7 @@ impl Inbox {
                 self.outbox.event(event);
             }
             Update::Message(item) if self.session == Some(item.message.session) => {
-                self.history.receive(item);
+                self.history.receive(item, self.alerts);
             }
             _ => return false,
         }
@@ -131,8 +138,8 @@ impl Inbox {
         };
         if let Some(reason) = ended {
             let error = self.error.or_else(|| (!self.stopping()).then_some(reason));
-            self.worker = None;
             self.reset();
+            self.worker = None;
             self.error = error;
             return true;
         }
@@ -155,6 +162,7 @@ impl Inbox {
 
     pub fn controls(&mut self, ui: &mut egui::Ui, status: Option<TextAvailability>) {
         self.observed = status;
+        ui.checkbox(&mut self.alerts, "New message alerts (no preview)");
         if self.outbox.interrupted {
             ui.label("Previous send interrupted. Outcome unknown. No automatic resubmission.");
         }
@@ -199,6 +207,10 @@ impl Inbox {
         }
     }
 
+    pub fn take_alert(&mut self) -> crate::toast::Alert {
+        self.history.take_alert(self.alerts)
+    }
+
     pub fn unread(&self, key: &PeerKey) -> usize {
         self.history.unread(key)
     }
@@ -210,9 +222,8 @@ impl Inbox {
             .count()
     }
 
-    pub fn draw(&self, ui: &mut egui::Ui, key: &PeerKey) {
-        if self.session.is_some() {
-            self.history.draw(ui, key);
-        }
+    pub fn draw(&self, ui: &mut egui::Ui, key: &PeerKey) -> Option<&str> {
+        self.session?;
+        self.history.draw(ui, key)
     }
 }

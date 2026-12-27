@@ -148,3 +148,15 @@ fn focus_loss_and_recipient_switch_clear_preedit_without_sending() {
     assert!(editor.draft.input.preedit.is_none());
     assert!(editor.ready() == Some(""));
 }
+
+#[test]
+fn retry_never_accepts_plain_enter_as_confirmation() {
+    let mut editor = Editor::new();
+    editor.draft.submitted(&editor.ctx);
+    assert!(editor.draft.stage_retry(&editor.ctx, &editor.peer, "again"));
+    editor.frame(vec![]);
+    editor.ctx.memory_mut(|m| m.request_focus(editor_id()));
+    assert!(!editor.frame(tap(Modifiers::NONE)));
+    assert!(editor.draft.retrying());
+    assert!(editor.ready() == Some("again"));
+}

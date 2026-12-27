@@ -359,6 +359,7 @@ impl DevicesPanel {
             Err(_) => {
                 self.reading.view = DeviceView::Failed(ErrorCode::Internal);
                 self.selected = None;
+                self.draft.clear_all();
                 self.close_conversation();
                 false
             }
@@ -367,6 +368,7 @@ impl DevicesPanel {
 
     pub fn invalidate(&mut self) {
         self.inbox.reset();
+        self.draft.clear_all();
         self.menu.invalidate();
         self.clicks.cancel();
         self.reading.view = DeviceView::Idle;
@@ -387,6 +389,14 @@ impl DevicesPanel {
                     self.clicks.cancel();
                     self.reading = reading;
                     self.rebuild_list();
+                    if let DeviceView::Snapshot(snapshot) = &self.reading.view {
+                        let rows = snapshot.rows();
+                        self.draft.retain_saved(|key| {
+                            rows.binary_search_by(|row| row.key.cmp(key)).is_ok()
+                        });
+                    } else {
+                        self.draft.clear_all();
+                    }
                     // Retain only an exact key in the newly accepted snapshot.
                     if self.selected_row().is_none() {
                         self.selected = None;
@@ -406,6 +416,7 @@ impl DevicesPanel {
                     self.reading.view = DeviceView::Failed(ErrorCode::Internal);
                     self.list.clear_rows();
                     self.selected = None;
+                    self.draft.clear_all();
                     self.close_conversation();
                 }
                 self.pending = None;
@@ -500,7 +511,11 @@ impl DevicesPanel {
                     ui.separator();
                     let key = row.key.clone();
                     let online = row.peer.state == PeerState::Online;
-                    self.inbox.draw(ui, &key);
+                    if let Some(body) = self.inbox.draw(ui, &key)
+                        && !self.draft.stage_retry(ctx, &key, body)
+                    {
+                        self.toast.show(ToastKind::DraftBusy, Instant::now());
+                    }
                     self.inbox.compose(ui, &key, online, &mut self.draft);
                 } else {
                     ui.label("Refreshing device observation...");
@@ -513,6 +528,9 @@ impl DevicesPanel {
     }
 
     pub fn draw(&mut self, ui: &mut egui::Ui) {
+        if self.inbox.take_clear_drafts() {
+            self.draft.clear_all();
+        }
         self.menu.begin_draw(ui.ctx());
         ui.label(self.reading.view.summary());
         if self.reading.log_failed {
@@ -585,6 +603,9 @@ impl DevicesPanel {
                 for index in range {
                     let row = &snapshot.rows()[indices[index]];
                     let mut text = row_text(row);
+                    if self.draft.has_text(&row.key) {
+                        text = format!("[draft] {text}");
+                    }
                     let received = self.inbox.count(&row.key);
                     let unread = self.inbox.unread(&row.key);
                     if unread > 0 {
@@ -661,6 +682,8 @@ impl DevicesPanel {
         }
         self.draw_details(ui.ctx());
         self.draw_conversation(ui.ctx());
+        self.toast
+            .message(ui.ctx(), self.inbox.take_alert(), Instant::now());
     }
 }
 

@@ -194,3 +194,71 @@ fn disconnect_clears_display_and_requires_explicit_restart() {
     assert!(!inbox.poll());
     assert!(inbox.worker.is_none());
 }
+
+#[test]
+fn only_end_of_subscription_clears_drafts_once() {
+    let mut inbox = Inbox::default();
+    inbox.reset();
+    assert!(!inbox.take_clear_drafts());
+    assert!(inbox.apply(Update::Accepted(7)));
+    inbox.reset();
+    assert!(inbox.take_clear_drafts());
+    assert!(!inbox.take_clear_drafts());
+}
+
+pub(super) fn click(
+    output: &egui::FullOutput,
+    text: &str,
+    mut frame: impl FnMut(Vec<egui::Event>),
+) {
+    let pos = output
+        .shapes
+        .iter()
+        .find_map(|shape| match &shape.shape {
+            egui::Shape::Text(label) if label.galley.text() == text => {
+                Some(label.pos + label.galley.size() * 0.5)
+            }
+            _ => None,
+        })
+        .expect("missing button");
+    for pressed in [true, false] {
+        let button = egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(vec![egui::Event::PointerMoved(pos), button]);
+    }
+}
+
+#[test]
+fn alerts_are_opt_in_coalesced_and_never_replayed() {
+    use crate::toast::Alert;
+    let mut inbox = Inbox::default();
+    assert!(inbox.apply(Update::Accepted(7)));
+    assert!(inbox.apply(Update::Message(incoming(key(), 1))));
+    assert_eq!(inbox.take_alert(), Alert::Clear);
+    inbox.alerts = true;
+    assert_eq!(inbox.take_alert(), Alert::Keep);
+    for n in [2, 3] {
+        assert!(inbox.apply(Update::Message(incoming(key(), n))));
+    }
+    assert_eq!(inbox.take_alert(), Alert::New);
+    assert_eq!(inbox.take_alert(), Alert::Keep);
+    assert!(inbox.apply(Update::Message(incoming(key(), 4))));
+    let ctx = egui::Context::default();
+    let _ = ctx.run(egui::RawInput::default(), |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            inbox.draw(ui, &key());
+        });
+    });
+    assert_eq!(inbox.take_alert(), Alert::Clear);
+    assert!(inbox.apply(Update::Message(incoming(key(), 5))));
+    inbox.alerts = false;
+    assert_eq!(inbox.take_alert(), Alert::Clear);
+    inbox.alerts = true;
+    assert_eq!(inbox.take_alert(), Alert::Keep);
+    inbox.reset();
+    assert_eq!(inbox.take_alert(), Alert::Clear);
+}
