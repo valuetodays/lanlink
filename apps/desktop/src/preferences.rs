@@ -189,6 +189,7 @@ impl Session {
         if self.editing() {
             return;
         }
+        self.network.clear();
         ui.horizontal_wrapped(|ui| {
             if ui
                 .add_enabled(self.work.is_none(), egui::Button::new("Settings"))

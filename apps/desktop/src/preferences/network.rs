@@ -43,8 +43,8 @@ impl Review {
         };
         self.notice = "";
         if let Some(selected) = self.selected {
-            if self.catalog.as_ref().is_some_and(|old| old.rows == next.rows)
-                && next.allows(selected)
+            let unchanged = self.catalog.as_ref().is_some_and(|old| old.rows == next.rows);
+            if unchanged && next.allows(selected)
             {
                 self.notice = "Snapshot unchanged at last check. No permission granted.";
             } else {
@@ -130,9 +130,8 @@ impl Network {
         if let Some(job) = self.pending.take() {
             let result = job.handle.join();
             if !job.discard {
-                self.review.replace(
-                    result.unwrap_or_else(|_| Err(io::Error::other("interface worker stopped"))),
-                );
+                let read = result.unwrap_or_else(|_| Err(io::Error::other("worker stopped")));
+                self.review.replace(read);
             }
         }
     }
@@ -171,6 +170,12 @@ impl Network {
                 DISCOVERY_PORT
             ));
         }
-        self.review.choices(ui);
+        egui::ScrollArea::vertical()
+            .id_salt("local_interfaces")
+            .max_height(145.0)
+            .show(ui, |ui| self.review.choices(ui));
     }
 }
+
+#[cfg(test)]
+mod tests;
