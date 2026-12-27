@@ -253,6 +253,31 @@ def peer(network, name, host_ns):
             elif command == "shared-desktop-ack":
                 sock.sendto(b"1:204:allowed:host:33:4\0", (network + ".1", PORT))
                 print("ACK-4", flush=True)
+            elif command.startswith("sample-"):
+                direction, batch, index = command[7:].split(":")
+                batch, index = int(batch), int(index)
+                require(0 <= batch < 3 and 0 <= index <= 10, "bad latency index")
+                address = (network + ".1", PORT)
+                first = 1 + 4096 * batch
+                remote = 500 + index * 2
+                number = first + 2 + index * 2
+                if direction == "discover":
+                    data, source = receive_peer(sock, network, name, 4)
+                    require(source == address and data == f"1:{first}:fixture:host:1:".encode(),
+                            "latency journal range mismatch")
+                    sock.sendto(b"1:1:allowed:host:1:", (network + ".255", PORT))
+                    expected = f"1:{first + 1}:fixture:host:3:".encode()
+                elif direction == "in":
+                    sock.sendto(f"1:{remote}:allowed:host:288:probe-in-{index}\0".encode(), address)
+                    expected = f"1:{number}:fixture:host:33:{remote}\0".encode()
+                else:
+                    require(direction == "out", "invalid latency direction")
+                    expected = f"1:{number + 1}:fixture:host:8388896:测量-{index}\0".encode()
+                data, source = receive_peer(sock, network, name, 4)
+                require(source == address and data == expected, "latency datagram mismatch")
+                if direction == "out":
+                    sock.sendto(f"1:{remote + 1}:allowed:host:33:{number + 1}\0".encode(), address)
+                print("MATCH", flush=True)
             elif command == "cli-outbound":
                 data, source = receive_peer(sock, network, name, 4)
                 expected = "1:4:fixture:host:8388896:辅助入口\n多行\0".encode("utf-8")
@@ -709,7 +734,90 @@ def candidate_active_prefix(child, timeout=5, marker=b"E3C2A_ACTIVE\n"):
     return prefix.decode("utf-8")
 
 
-def verify_foreground(daemon, cli, env, processes, allowed, denied):
+def measure_text(client, scope, env, processes, allowed, denied, root, launch, stopped, run_checked):
+    sys.path.insert(0, str(SCRIPT.parents[1] / "p03-05"))
+    from stability_stats import summary
+
+    def read_state():
+        output = run_checked([*client, "textstatus", "--json"])
+        return json.loads(output)
+
+    def spawn(*args):
+        child = subprocess.Popen([*client, *args], env=env, stdin=subprocess.PIPE,
+                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        processes.append(child)
+        return child
+
+    def wire(direction, batch, index):
+        reply = command_line(allowed, f"sample-{direction}:{batch}:{index}", timeout=6)
+        require(reply == "MATCH", "latency peer check failed")
+
+    inbox, outbox = [], []
+    target = f"{scope}/192.0.2.2:2425/616c6c6f776564/686f7374"
+    start = time.monotonic()
+    result = dict(start_utc=datetime.datetime.now(datetime.timezone.utc).isoformat(), exit=1)
+    print("[START] P03.05B2", result["start_utc"], flush=True)
+    try:
+        for batch in range(3):
+            server = launch()
+            wire("discover", batch, 0)
+            require(read_state() == {"ok": True, "state": "pending", "session": None},
+                    "unexpected implicit text activation")
+            listener = spawn("listentext", "--jsonl")
+            deadline = time.monotonic() + 4
+            while read_state() != {"ok": True, "state": "active", "session": "1"}:
+                require(listener.poll() is None and time.monotonic() < deadline,
+                        "latency listener activation failed")
+                time.sleep(0.02)
+            require(command_line(denied, "candidate-stimulus") == "SENT"
+                    and command_line(denied, "quiet") == "QUIET", "excluded traffic")
+            for index in range(11):
+                tick = time.monotonic()
+                wire("in", batch, index)
+                require(select.select([listener.stdout], [], [], 4)[0], "missing inbound event")
+                event = json.loads(listener.stdout.readline())
+                require(event["type"] == "text.received" and event["data"]["session"] == "1"
+                        and event["data"]["packet_number"] == 500 + 2 * index
+                        and event["data"]["body"] == f"probe-in-{index}", "inbound mismatch")
+                if index:
+                    inbox.append(time.monotonic() - tick)
+
+                before = time.monotonic()
+                sender = spawn("sendtext", "--subscribe", "--stdin", "--json", "--to", target)
+                sender.stdin.write(f"测量-{index}".encode())
+                sender.stdin.close()
+                wire("out", batch, index)
+                require(sender.wait(timeout=5) == 0 and not sender.stderr.read()
+                        and json.loads(sender.stdout.read()) == {
+                            "accepted": True, "session": "1", "sequence": str(index + 1),
+                            "status": "ack_matched",
+                        }, "outbound mismatch")
+                if index:
+                    outbox.append(time.monotonic() - before)
+                # Never make up missed slots. ACKs and sends share the original peer budget.
+                time.sleep(max(0, tick + 0.60 - time.monotonic()))
+            require(command_line(allowed, "candidate-revoke") == "SENT", "missing revocation")
+            require(listener.wait(timeout=5) == 12 and not listener.stdout.read()
+                    and json.loads(listener.stderr.read())["error"] == "DISCONNECTED",
+                    "extra inbound event or wrong disconnect")
+            require(read_state()["state"] == "closed", "text session not closed")
+            run_checked([*client, "stop", "--json"])
+            stopped(server)
+            require(command_line(allowed, "quiet") == "QUIET", "post-revoke traffic")
+        logs = b"".join(p.read_bytes() for p in (root / "tmp/server-logs").glob("*.log"))
+        require(b"text_revoked" in logs and b"command_completed" in logs
+                and b"probe-in-" not in logs and "测量-".encode() not in logs
+                and b"192.0.2." not in logs and b"616c6c6f776564" not in logs, "log privacy")
+        require(len(inbox) == len(outbox) == 30, "incomplete sample")
+        result.update(inbound=summary(inbox), outbound=summary(outbox), exit=0)
+    finally:
+        result.update(inbound_completed=len(inbox), outbound_completed=len(outbox),
+                      end_utc=datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                      elapsed_seconds=round(time.monotonic() - start, 3))
+        print("[END] P03.05B2", json.dumps(result, sort_keys=True), flush=True)
+
+
+def verify_foreground(daemon, cli, env, processes, allowed, denied, latency=False):
     # The production journal uses getpwuid_r and checks every ancestor.
     # Use a fresh account filesystem inside the already private tmpfs.
     root = Path("/tmp/foreground-root")
@@ -766,6 +874,9 @@ def verify_foreground(daemon, cli, env, processes, allowed, denied):
     initialize = [*server, "--initialize-packet-state", "--confirm-new-namespace"]
     run_checked(initialize)
     run_checked(initialize, 1)
+    if latency:
+        measure_text(client, scope, env, processes, allowed, denied, root, launch, stopped, run_checked)
+        return
     first = launch()
     require(command_line(allowed, "candidate-discover") == "CANDIDATE-DISCOVERED",
             "D initial discovery failed")
@@ -1156,7 +1267,7 @@ def verify_desktop_discovery(daemon, desktop, env, processes, allowed, denied):
 
 
 def verify_candidate(binary, host_ns, host_mount, desktop=None, cli=None, foreground=False,
-                     shared=None):
+                     shared=None, latency=False):
     require(namespace() != host_ns, "host networking refused")
     require(os.readlink("/proc/self/ns/mnt") != host_mount, "host mounts refused")
     require(os.geteuid() == 0, "mapped root required")
@@ -1192,7 +1303,7 @@ def verify_candidate(binary, host_ns, host_mount, desktop=None, cli=None, foregr
             verify_desktop_discovery(binary, desktop, env, processes, allowed, denied)
             return
         if foreground:
-            verify_foreground(binary, cli, env, processes, allowed, denied)
+            verify_foreground(binary, cli, env, processes, allowed, denied, latency)
             return
         if cli is not None and not shared:
             verify_bound_ipc(binary, env, processes, allowed, denied, "cli", cli=cli)
@@ -1300,7 +1411,7 @@ def verify_candidate(binary, host_ns, host_mount, desktop=None, cli=None, foregr
 
 
 def isolated_run(binary, daemon=False, session=False, faults=False, candidate=False, desktop=None, cli=None,
-                 foreground=False, shared=None):
+                 foreground=False, shared=None, latency=False):
     args = ["unshare", "--user", "--map-root-user", "--net"]
     if daemon or candidate:
         args += ["--mount", "--propagation", "private"]
@@ -1316,6 +1427,8 @@ def isolated_run(binary, daemon=False, session=False, faults=False, candidate=Fa
                  str(desktop), str(cli)]
     elif desktop is not None:
         args += ["--discovery-desktop" if foreground else "--desktop-test", str(desktop)]
+    elif latency:
+        args += ["--latency-cli", str(cli)]
     elif cli is not None:
         args += ["--foreground-cli" if foreground else "--cli-test", str(cli)]
     child = subprocess.Popen(args, start_new_session=True)
@@ -1342,6 +1455,7 @@ def main():
     client.add_argument("--discovery-desktop", type=Path)
     client.add_argument("--cli-test", type=Path)
     client.add_argument("--foreground-cli", type=Path)
+    client.add_argument("--latency-cli", type=Path)
     client.add_argument("--shared-clients", nargs=2, type=Path)
     client.add_argument("--shared-crash", nargs=2, type=Path)
     parser.add_argument("--session-inside", nargs=2)
@@ -1353,7 +1467,8 @@ def main():
     args = parser.parse_args()
     desktop = None
     cli = None
-    foreground = args.foreground_cli is not None or args.discovery_desktop is not None
+    latency = args.latency_cli is not None
+    foreground = latency or args.foreground_cli is not None or args.discovery_desktop is not None
     pair = args.shared_clients or args.shared_crash
     shared = None
     if args.desktop_test or args.cli_test or foreground or pair:
@@ -1367,7 +1482,7 @@ def main():
         elif args.desktop_test or args.discovery_desktop:
             desktop = (args.desktop_test or args.discovery_desktop).resolve(strict=True)
         else:
-            cli = (args.foreground_cli or args.cli_test).resolve(strict=True)
+            cli = (args.foreground_cli or args.latency_cli or args.cli_test).resolve(strict=True)
     if args.peer:
         peer(*args.peer)
     elif args.inside:
@@ -1376,7 +1491,7 @@ def main():
         verify_daemon(Path(args.daemon_inside[0]), *args.daemon_inside[1:])
     elif args.candidate_inside:
         verify_candidate(Path(args.candidate_inside[0]), *args.candidate_inside[1:], desktop=desktop, cli=cli,
-                                foreground=foreground, shared=shared)
+                                foreground=foreground, shared=shared, latency=latency)
     elif args.session_inside:
         verify_session(Path(args.session_inside[0]), args.session_inside[1])
     elif args.session_fault_inside:
@@ -1391,7 +1506,7 @@ def main():
         print("[START]", datetime.datetime.now(datetime.timezone.utc).isoformat(), flush=True)
         try:
             result = isolated_run(binary, candidate=True, desktop=desktop, cli=cli,
-                                foreground=foreground, shared=shared)
+                                foreground=foreground, shared=shared, latency=latency)
         finally:
             print("[END]", datetime.datetime.now(datetime.timezone.utc).isoformat(),
                   f"elapsed={time.monotonic() - started:.3f}s exit={result}", flush=True)
