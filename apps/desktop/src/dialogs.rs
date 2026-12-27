@@ -124,6 +124,7 @@ enum ExitState {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum ExitChoice {
     Cancel,
+    Minimize,
     Confirm,
 }
 
@@ -138,7 +139,7 @@ impl ExitDialog {
         self.state == ExitState::Pending
     }
 
-    fn request(&mut self) {
+    pub(crate) fn request(&mut self) {
         if self.state == ExitState::Idle {
             self.state = ExitState::Pending;
         }
@@ -159,6 +160,10 @@ impl ExitDialog {
         }
         match choice {
             ExitChoice::Cancel => self.state = ExitState::Idle,
+            ExitChoice::Minimize => {
+                self.state = ExitState::Idle;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+            }
             ExitChoice::Confirm => {
                 self.state = ExitState::Approved;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -175,9 +180,12 @@ impl ExitDialog {
             ui.label("Closing Desktop does not stop the local Daemon.");
             ui.horizontal(|ui| {
                 let cancel = ui.button("Cancel").clicked();
+                let minimize = ui.button("Minimize").clicked();
                 let confirm = ui.button("Exit Desktop").clicked();
                 if cancel {
                     Some(ExitChoice::Cancel)
+                } else if minimize {
+                    Some(ExitChoice::Minimize)
                 } else if confirm {
                     Some(ExitChoice::Confirm)
                 } else {

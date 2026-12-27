@@ -211,39 +211,6 @@ def main():
             watch_cycle(root, env, "--live-probe")
         if sys.platform == "linux":
             private_receive()
-            # Temporary PR-only dependency evaluation. The committed manifests,
-            # lock files and the required --locked checks remain untouched.
-            import shutil
-            import re
-            with tempfile.TemporaryDirectory(dir="apps", prefix="tray-eval-") as tmp:
-                probe = Path(tmp)
-                orig = Path("apps/desktop")
-                base = (orig / "Cargo.lock").read_text()
-                shutil.copy(orig / "Cargo.lock", probe)
-                (probe / "src").mkdir()
-                (probe / "src/main.rs").write_text("fn main() {}")
-                manifest = (orig / "Cargo.toml").read_text()
-                info = subprocess.check_output(["cargo", "info", "tray-icon"], text=True, cwd=probe)
-                print("TRAY-INFO", info, flush=True)
-                version = re.search(r"version: ([0-9.]+)", info).group(1)
-                if "ksni" in info:
-                    extra = 'tray-icon = { version = "=' + version + '", default-features = false, features = ["ksni"] }'
-                else:
-                    extra = """[target.'cfg(windows)'.dependencies]
-tray-icon = { version = "=%s", default-features = false }
-[target.'cfg(target_os = "linux")'.dependencies]
-ksni = { version = "0.3", features = ["blocking"] }""" % version
-                print("TRAY-EXTRA", json.dumps(extra), flush=True)
-                (probe / "Cargo.toml").write_text(manifest + "\n" + extra + "\n")
-                subprocess.run(["cargo", "tree", "--depth", "1"], check=True, cwd=probe)
-                parts = (probe / "Cargo.lock").read_text().split("[[package]]")
-                for n, part in enumerate(parts):
-                    if part not in base.split("[[package]]"):
-                        print("TRAY-PART", json.dumps([n, part]))
-                for n, part in enumerate(base.split("[[package]]")):
-                    if part not in parts:
-                        print("TRAY-OLD", n)
-                print("TRAY-COUNT", len(parts), flush=True)
         code = 0
     finally:
         print(f"[END] {datetime.now(timezone.utc).isoformat()} "
