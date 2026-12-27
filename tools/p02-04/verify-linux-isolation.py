@@ -735,8 +735,9 @@ def candidate_active_prefix(child, timeout=5, marker=b"E3C2A_ACTIVE\n"):
 
 
 def measure_text(client, scope, env, processes, allowed, denied, root, launch, stopped, run_checked,
-                 *, timed):
+                 *, timed, poll_ms=None):
     sys.path.insert(0, str(SCRIPT.parents[1] / "p03-05"))
+    import poll_stats
     from send_timing import breakdown, decode
     from stability_stats import summary
 
@@ -754,11 +755,26 @@ def measure_text(client, scope, env, processes, allowed, denied, root, launch, s
         reply = command_line(allowed, f"sample-{direction}:{batch}:{index}", timeout=6)
         require(reply == "MATCH", "latency peer check failed")
 
+    def receive(reader, epoch, index):
+        require(select.select([reader.stdout], [], [], 4)[0], "missing inbound event")
+        event = json.loads(reader.stdout.readline())
+        require(event["type"] == "text.received" and event["data"]["session"] == epoch
+                and event["data"]["packet_number"] == 500 + 2 * index
+                and event["data"]["body"] == f"probe-in-{index}", "inbound mismatch")
+
+    def revoke():
+        require(command_line(allowed, "candidate-revoke") == "SENT", "missing revocation")
+
     label = "P03.05C" if timed else "P03.05B2"
-    inbox, outbox_ns, rows = [], [], []
+    idle, disconnect_ns = [], []
+    if poll_ms is not None:
+        label = "P03.05D"
+    inbox_ns, outbox_ns, rows = [], [], []
     target = f"{scope}/192.0.2.2:2425/616c6c6f776564/686f7374"
     start = time.monotonic()
     result = dict(start_utc=datetime.datetime.now(datetime.timezone.utc).isoformat(), exit=1)
+    if poll_ms is not None:
+        result["interval_ms"] = poll_ms
     print("[START]", label, result["start_utc"], flush=True)
     try:
         for batch in range(3):
@@ -774,19 +790,22 @@ def measure_text(client, scope, env, processes, allowed, denied, root, launch, s
                 require(listener.poll() is None and time.monotonic() < deadline,
                         "latency listener activation failed")
                 time.sleep(0.02)
+            readers = [listener]
+            if poll_ms is not None:
+                readers.append(spawn("listentext", "--jsonl"))
             print(f"[PASS] {label} epoch={epoch} first_packet={1 + 4096 * batch}", flush=True)
             require(command_line(denied, "candidate-stimulus") == "SENT"
                     and command_line(denied, "quiet") == "QUIET", "excluded traffic")
             for index in range(11):
-                tick = time.monotonic()
+                if index == 1 and poll_ms is not None:
+                    # Both readers proved active by consuming the warm-up event.
+                    idle.append(poll_stats.idle_window(server))
+                tick = time.monotonic_ns()
                 wire("in", batch, index)
-                require(select.select([listener.stdout], [], [], 4)[0], "missing inbound event")
-                event = json.loads(listener.stdout.readline())
-                require(event["type"] == "text.received" and event["data"]["session"] == epoch
-                        and event["data"]["packet_number"] == 500 + 2 * index
-                        and event["data"]["body"] == f"probe-in-{index}", "inbound mismatch")
+                for reader in readers:
+                    receive(reader, epoch, index)
                 if index:
-                    inbox.append(time.monotonic() - tick)
+                    inbox_ns.append(time.monotonic_ns() - tick)
 
                 before = time.monotonic_ns()
                 sender = spawn("sendtext", "--subscribe", "--stdin", "--json", "--to", target)
@@ -808,11 +827,15 @@ def measure_text(client, scope, env, processes, allowed, denied, root, launch, s
                 if index:
                     outbox_ns.append(elapsed_ns)
                 # Never make up missed slots. ACKs and sends share the original peer budget.
-                time.sleep(max(0, tick + 0.60 - time.monotonic()))
-            require(command_line(allowed, "candidate-revoke") == "SENT", "missing revocation")
-            require(listener.wait(timeout=5) == 12 and not listener.stdout.read()
-                    and json.loads(listener.stderr.read())["error"] == "DISCONNECTED",
-                    "extra inbound event or wrong disconnect")
+                time.sleep(max(0, 0.60 - (time.monotonic_ns() - tick) / 1_000_000_000))
+            if poll_ms is not None:
+                disconnect_ns.append(poll_stats.revoke_both(readers, revoke))
+            else:
+                revoke()
+            for reader in readers:
+                require(reader.wait(timeout=5) == 12 and not reader.stdout.read()
+                        and json.loads(reader.stderr.read())["error"] == "DISCONNECTED",
+                        "extra inbound event or wrong disconnect")
             require(read_state()["state"] == "closed", "text session not closed")
             run_checked([*client, "stop", "--json"])
             stopped(server)
@@ -821,19 +844,22 @@ def measure_text(client, scope, env, processes, allowed, denied, root, launch, s
         require(b"text_revoked" in logs and b"command_completed" in logs
                 and b"probe-in-" not in logs and "测量-".encode() not in logs
                 and b"192.0.2." not in logs and b"616c6c6f776564" not in logs, "log privacy")
-        require(len(inbox) == len(outbox_ns) == 30, "incomplete sample")
+        require(len(inbox_ns) == len(outbox_ns) == 30, "incomplete sample")
         if timed:
             result.update(breakdown(rows, outbox_ns))
-        result.update(inbound=summary(inbox), outbound=summary(v / 1_000_000_000 for v in outbox_ns),
+        if poll_ms is not None:
+            result.update(poll_stats.report(idle, disconnect_ns, inbox_ns, outbox_ns))
+        result.update(inbound=summary(v / 1_000_000_000 for v in inbox_ns),
+                      outbound=summary(v / 1_000_000_000 for v in outbox_ns),
                       exit=0)
     finally:
-        result.update(inbound_completed=len(inbox), outbound_completed=len(outbox_ns),
+        result.update(inbound_completed=len(inbox_ns), outbound_completed=len(outbox_ns),
                       end_utc=datetime.datetime.now(datetime.timezone.utc).isoformat(),
                       elapsed_seconds=round(time.monotonic() - start, 3))
         print("[END]", label, json.dumps(result, sort_keys=True), flush=True)
 
 
-def verify_foreground(daemon, cli, env, processes, allowed, denied, latency=False):
+def verify_foreground(daemon, cli, env, processes, allowed, denied, latency=None):
     # The production journal uses getpwuid_r and checks every ancestor.
     # Use a fresh account filesystem inside the already private tmpfs.
     root = Path("/tmp/foreground-root")
@@ -892,7 +918,8 @@ def verify_foreground(daemon, cli, env, processes, allowed, denied, latency=Fals
     run_checked(initialize, 1)
     if latency:
         measure_text(client, scope, env, processes, allowed, denied, root, launch, stopped, run_checked,
-                     timed=latency == "--timed-cli")
+                     timed=latency[0] == "--timed-cli",
+                     poll_ms=int(latency[1]) if latency[0] == "--poll-cli" else None)
         return
     first = launch()
     require(command_line(allowed, "candidate-discover") == "CANDIDATE-DISCOVERED",
@@ -1445,7 +1472,7 @@ def isolated_run(binary, daemon=False, session=False, faults=False, candidate=Fa
     elif desktop is not None:
         args += ["--discovery-desktop" if foreground else "--desktop-test", str(desktop)]
     elif latency:
-        args += [latency, str(cli)]
+        args += [*latency, str(cli)]
     elif cli is not None:
         args += ["--foreground-cli" if foreground else "--cli-test", str(cli)]
     child = subprocess.Popen(args, start_new_session=True)
@@ -1474,6 +1501,7 @@ def main():
     client.add_argument("--foreground-cli", type=Path)
     client.add_argument("--latency-cli", type=Path)
     client.add_argument("--timed-cli", type=Path)
+    client.add_argument("--poll-cli", nargs=2, metavar=("INTERVAL_MS", "CLI"))
     client.add_argument("--shared-clients", nargs=2, type=Path)
     client.add_argument("--shared-crash", nargs=2, type=Path)
     parser.add_argument("--session-inside", nargs=2)
@@ -1487,9 +1515,14 @@ def main():
     cli = None
     latency = None
     if args.latency_cli:
-        latency = "--latency-cli"
+        latency = ("--latency-cli",)
     elif args.timed_cli:
-        latency = "--timed-cli"
+        latency = ("--timed-cli",)
+    elif args.poll_cli:
+        interval, binary_path = args.poll_cli
+        require(interval in ("50", "20", "10"), "unexpected comparison interval")
+        latency = ("--poll-cli", interval)
+        cli = Path(binary_path).resolve(strict=True)
     foreground = latency is not None or args.foreground_cli is not None or args.discovery_desktop is not None
     pair = args.shared_clients or args.shared_crash
     shared = None
@@ -1503,7 +1536,7 @@ def main():
             shared = "shared_crash" if args.shared_crash else "shared_clients"
         elif args.desktop_test or args.discovery_desktop:
             desktop = (args.desktop_test or args.discovery_desktop).resolve(strict=True)
-        else:
+        elif cli is None:
             cli = (args.foreground_cli or args.latency_cli or args.timed_cli or args.cli_test).resolve(strict=True)
     if args.peer:
         peer(*args.peer)
