@@ -38,6 +38,8 @@ lanlink-daemon --foreground --text INDEX IPV4/PREFIX NAME HOST --ack-plaintext -
 
 ## 文档入口
 
+当前桌面增量与实机暂缓期间的顺序见 [Desktop 06A 会话消息设计](docs/27-desktop-06a-conversation.md)。
+
 | 文档 | 内容 |
 | --- | --- |
 | [项目目标](docs/00-project-objectives.md) | 定位、边界、成功标准 |

@@ -23,10 +23,10 @@
 | P00 | 跨平台工程基础、架构、CI、代码质量、文件日志 | [详细实施计划](09-phase-00-implementation-plan.md) 所有必需任务通过 | verified（2026-12-22） |
 | P01 | Daemon、IPC、CLI 基础 | 本地常驻、启停/状态、实时监听与定时接收、退出码、机器可读输出；合成事件验证，不要求 LAN 互通 | verified（2026-12-23，Windows 11 / Ubuntu 实机；Win10 延期，见 [P01.06](22-phase-01-target-acceptance.md)） |
 | P02 | 设备发现及在线状态 | 研究目标飞秋版本资料，互相发现、上下线、多网卡与异常场景；真实双端证据 | in-progress（[P02.07](24-phase-02-target-acceptance.md)，P02.06 自动化双平台 CI 完成，P02.07 真实 LAN/飞秋待验收） |
-| P03 | F01 文本收发 | 跨平台及飞秋双向文本，确认、去重、超时 | planned |
+| P03 | F01 文本收发 | 跨平台及飞秋双向文本，确认、去重、超时 | in-progress（[P03 §68](26-phase-03-implementation-plan.md)，Windows D2c 和实机待验收） |
 | P04 | F02 图片收发 | 目标飞秋实际扩展研究，双向图片消息、格式/大小限制、接收内容验证 | planned |
 | P05 | F03 文件收发 | 跨平台及飞秋双向文件、进度、取消、完整性验证及路径保护；近期里程碑 | planned |
-| P06 | 跨平台 Desktop | 框架实测选型、聊天界面、托盘、中文输入、皮肤与高 DPI；复用 Daemon | in-progress（先行第01批；实机未验证） |
+| P06 | 跨平台 Desktop | 框架实测选型、聊天界面、托盘、中文输入、皮肤与高 DPI；复用 Daemon | in-progress（[Desktop 06A 计划](27-desktop-06a-conversation.md)，实机暂缓） |
 | P07 | 可观测性与性能 | 可关闭 Prometheus、Grafana、资源与吞吐基线、长时稳定性测试 | planned |
 | P08 | 正式发布 | 安全门槛、Windows/Linux 实机与兼容性验收、打包及发布 | planned |
 

@@ -2,6 +2,8 @@
 
 确认：2026-12-25（北京时间），维护者批准。状态：in-progress（第一批启动），不是 P02 完成或 Desktop 验收。基线 main `35327b3b9a240aebbdc20e5a539088fa58821168`，[PR #86](https://github.com/valuetodays/lanlink/pull/86)，[main CI #263](https://github.com/valuetodays/lanlink/actions/runs/51697425162) Windows/Ubuntu jobs 及 P02.07A 单测与下载预检均 success。
 
+2026-12-27 续订顺序见 [Desktop 06A 会话与后续研发顺序](27-desktop-06a-conversation.md)。实机暂缓期间先做会话消息，后续各批按新顺序推进。原功能编号与验收边界保留。
+
 ## 0. 2026-12-25 产品入口与优先级澄清（维护者最新决定，覆盖下文旧批次顺序）
 
 - **GUI 和 CLI 均为核心产品入口，GUI 的产品优先级更高。** Desktop 是普通桌面用户的主要操作界面；CLI 是调试、自动化与无桌面环境使用的正式辅助入口，而非普通用户必须使用的入口。UI 够用指视觉、装饰和复杂交互暂缓，不等于推迟 GUI 功能到 P05 之后。Core/Daemon 不依赖任一前端；两个端通过同一 typed IPC，共用发现、收发、状态与权限控制，不复制业务。保留 63 项 backlog 及原验收要求，不把 GUI 仅视为可选外壳。
