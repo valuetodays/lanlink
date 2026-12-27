@@ -85,3 +85,37 @@ GUI 是主入口，CLI 供调试、自动化和无桌面环境使用。只由 Da
 | Ubuntu x64 | [17979148940](https://github.com/valuetodays/lanlink/actions/runs/52117552382/artifacts/17979148940) | [17980040644](https://github.com/valuetodays/lanlink/actions/runs/52117552414/artifacts/17980040644) |
 
 GitHub 返回四包到期日均为 2027-01-26 UTC。已核对两个 workflow 的提交、分支、ID、摘要、各自下载验证和离线构建身份。两平台分别运行四项 Desktop 归档测试，覆盖校验和、缺失、重复、越界和身份混用。独立候选只用于验收，未签名或发布，未做字节级独立重建。配套复验和脱敏报告按 [A5 操作说明](../tools/p03-05/README.md) 执行。P02 #249 固定值不变。
+
+## 7. A5 配套验证与自动化结论
+
+[PR #191](https://github.com/valuetodays/lanlink/pull/191) head `26b1330383a03576c64db788e73976bd9edbd1ec`，产品 [#536](https://github.com/valuetodays/lanlink/actions/runs/52118189911)、Desktop [#225](https://github.com/valuetodays/lanlink/actions/runs/52118189929)。独立 main `1298517a441b35f7972a57791684d4f70f1fd173`，产品 [#537](https://github.com/valuetodays/lanlink/actions/runs/52118934512)、Desktop [#226](https://github.com/valuetodays/lanlink/actions/runs/52118934422)。两轮 Windows 和 Ubuntu 均成功。
+
+本次工具和 CI 的提交为 1298517，复验对象仍是 §6 固定的 c2137ac。两轮均按固定 ID 下载四份原始 ZIP，每端分别核对外层摘要、产品 11 文件和 Desktop 5 文件、内部清单、事件、提交、平台、版本、run 和 attempt。产品 Debug/Release 的 CLI 与 Daemon、Desktop Release 均实际运行构建查询。每端另有 4 项归档和 6 项预检工具单测。原始结果按允许字段整理为[四份脱敏报告](acceptance/p03-05a-preflight.json)。
+
+| 工作流与日志 | 平台 | 各轮本机检查（秒） | 校验及三轮总计（秒） |
+| --- | --- | --- | ---: |
+| [PR #225](https://github.com/valuetodays/lanlink/actions/runs/52118189929/job/161156629416) | Windows | 0.500 / 0.468 / 0.500 | 1.813 |
+| [PR #225](https://github.com/valuetodays/lanlink/actions/runs/52118189929/job/161156629732) | Ubuntu | 0.509 / 0.508 / 0.509 | 1.955 |
+| [main #226](https://github.com/valuetodays/lanlink/actions/runs/52118934422/job/161159036497) | Ubuntu | 0.510 / 0.510 / 0.510 | 1.870 |
+| [main #226](https://github.com/valuetodays/lanlink/actions/runs/52118934422/job/161159036706) | Windows | 0.454 / 0.437 / 0.438 | 1.610 |
+
+每轮先确认本机服务不存在，只启动自有默认 Daemon，查询 CLI 运行状态、空设备快照、Desktop 运行状态和关闭的发现、无会话的文本状态，验证显式收件被拒，正常停止并确认服务消失。四次执行的 pair 和 disabled_ipc 均为 pass，exit 为 0，network 为 not_run。总计包含本地归档校验和构建信息查询，不含下载。此处共 12 轮本机预检，不计作真实收发样本。
+
+### 7.1 独立 main 常规与专项
+
+| 模块 | Windows 通过（ignored） | Ubuntu 通过（ignored） |
+| --- | ---: | ---: |
+| CLI | 23 | 23 |
+| Core | 187 | 188 |
+| Daemon | 70（3） | 79（4） |
+| IPC client | 36 | 32 |
+| Network | 79（2） | 73（2） |
+| Desktop | 129 | 130（5） |
+
+- [产品 Windows](https://github.com/valuetodays/lanlink/actions/runs/52118934512/job/161159036707) 与 [产品 Ubuntu](https://github.com/valuetodays/lanlink/actions/runs/52118934512/job/161159037051) 分别验证其他非管理员 SID 和不同 UID 的正式 IPC 拒绝。两端各保留 31 槽位两轮容量回收、512 条最大键事件有序接收。Ubuntu D2a/b 验证真实 UDP 重试、重复、释放、溢出、迟到 ACK 和撤销，E3 恢复原编号文件。Windows 私有正例仍受阻。
+- Desktop #226 双平台 A1 均通过。Ubuntu 单独执行托盘、发现、独立文本与两项共享用例。六个网络隔离控制器依次为发现 3.924 秒、独立 Desktop 3.020 秒、独立 CLI 4.023 秒、A2 共用 3.020 秒、A3 强退 4.774 秒、前台 Release 配对 6.329 秒。以上均为控制器耗时。常规 ignored 不计入通过数。
+- 保留原有测试预算与安全要求。短轮次证明本次条件下可重复启停、回收和重新占用。未测长时资源增长、真实 LAN 性能、送达率、端到端分位数或独立重建字节一致性。
+
+### 7.2 后续边界
+
+A1～A5 计划内自动化通过。后续集中实机先按[操作说明](../tools/p03-05/README.md)核对原包和账户，再重新枚举网络并确认授权。脚本只做离线校验与本机关闭态预检。保留 §3 全部实机项目和 P02 固定候选。P02、P03 仍开放，Windows 禁止将默认拒绝算作 D2c 正例。
