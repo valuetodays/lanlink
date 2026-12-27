@@ -12,6 +12,10 @@ on:
       - 'Cargo.toml'
       - 'Cargo.lock'
       - 'tools/desktop/**'
+      - 'tools/ci/download_artifact.py'
+      - 'tools/p01-06/verify.py'
+      - 'tools/p02-07/verify.py'
+      - 'tools/p03-05/**'
       - '.github/workflows/desktop.yml'
   push:
     branches: [main]
@@ -26,11 +30,16 @@ on:
       - 'Cargo.toml'
       - 'Cargo.lock'
       - 'tools/desktop/**'
+      - 'tools/ci/download_artifact.py'
+      - 'tools/p01-06/verify.py'
+      - 'tools/p02-07/verify.py'
+      - 'tools/p03-05/**'
       - '.github/workflows/desktop.yml'
   workflow_dispatch:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   desktop:
@@ -96,3 +105,27 @@ jobs:
           cargo build --workspace --release --locked
           python tools/desktop/verify_status.py
           git diff --exit-code -- Cargo.lock apps/desktop/Cargo.lock
+      - name: Check and stage Desktop companion
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m unittest discover -s tools/desktop -p 'test_candidate.py' -v
+          version="$(cargo metadata --locked --manifest-path "$MANIFEST" --format-version 1 --no-deps | python -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "lanlink-desktop"))' | tr -d '\r')"
+          echo "DESKTOP_VERSION=$version" >> "$GITHUB_ENV"
+          DESKTOP_VERSION="$version" python tools/desktop/candidate.py stage
+      - name: Upload independent Desktop companion
+        id: companion
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: lanlink-desktop-${{ runner.os }}-${{ github.sha }}-${{ github.run_attempt }}
+          path: desktop-artifacts/
+          if-no-files-found: error
+          retention-days: 30
+      - name: Verify downloaded Desktop companion and execute build query
+        timeout-minutes: 5
+        shell: bash
+        env:
+          ARTIFACT_ID: ${{ steps.companion.outputs.artifact-id }}
+          ARTIFACT_DIGEST: ${{ steps.companion.outputs.artifact-digest }}
+          GH_TOKEN: ${{ github.token }}
+        run: python tools/desktop/candidate.py verify
