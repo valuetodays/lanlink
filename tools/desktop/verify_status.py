@@ -304,6 +304,11 @@ def private_receive():
          "--candidate-test", DAEMON.resolve(strict=True), "--foreground-cli", CLI.resolve(strict=True)],
         env=env, check=True, timeout=80,
     )
+    subprocess.run(
+        [sys.executable, "tools/p02-04/verify-linux-isolation.py",
+         "--candidate-test", DAEMON.resolve(strict=True), "--latency-cli", CLI.resolve(strict=True)],
+        env=env, check=True, timeout=80,
+    )
 
 
 def main():
