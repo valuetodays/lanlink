@@ -146,7 +146,7 @@ mod settings {
                     }
                     self.session.draw(ui, &mut self.alerts);
                 });
-                self.session.dialog(ctx);
+                self.session.dialog(ctx, "Discovery disabled".to_owned());
             })
         }
 

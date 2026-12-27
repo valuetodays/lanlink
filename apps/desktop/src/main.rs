@@ -76,7 +76,8 @@ impl eframe::App for Desktop {
         if self.exit_dialog.pending() {
             self.exit_dialog.draw(ctx);
         } else if self.preferences.editing() {
-            self.preferences.dialog(ctx);
+            self.preferences
+                .dialog(ctx, self.devices.discovery_status());
         } else {
             if !self.status_dialog.is_open() && !egui::Popup::is_any_open(ctx) {
                 self.devices.draw_toast(ctx);

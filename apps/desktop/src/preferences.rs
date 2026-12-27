@@ -2,6 +2,7 @@
 mod editor;
 mod logging;
 mod model;
+mod network;
 mod store;
 
 use editor::{Action, Editor};
@@ -57,6 +58,7 @@ pub struct Session {
     work: Option<Work>,
     saved: bool,
     editor: Option<Editor>,
+    network: network::Network,
     generation: u64,
 }
 
@@ -78,6 +80,7 @@ impl Session {
             work: None,
             saved: false,
             editor: None,
+            network: network::Network::default(),
             generation: 0,
         }
     }
@@ -136,6 +139,7 @@ impl Session {
                 self.error = None;
                 self.saved = !work.reload;
                 self.editor = None;
+                self.network.clear();
                 self.apply(ctx, alerts);
             }
             Err(reason) => self.error = Some(reason),
@@ -158,12 +162,16 @@ impl Session {
         self.saved = false;
     }
 
-    pub fn dialog(&mut self, ctx: &egui::Context) {
+    pub fn dialog(&mut self, ctx: &egui::Context, daemon: String) {
         let Some(editor) = &mut self.editor else {
             return;
         };
-        match editor.show(ctx, self.work.is_some(), self.error) {
-            Action::Cancel => self.editor = None,
+        self.network.daemon = daemon;
+        match editor.show(ctx, self.work.is_some(), self.error, &mut self.network) {
+            Action::Cancel => {
+                self.network.clear();
+                self.editor = None;
+            }
             Action::Save => {
                 let draft = editor.draft.clone();
                 self.submit(false, draft);
@@ -181,6 +189,7 @@ impl Session {
         if self.editing() {
             return;
         }
+        self.network.clear();
         ui.horizontal_wrapped(|ui| {
             if ui
                 .add_enabled(self.work.is_none(), egui::Button::new("Settings"))

@@ -1386,6 +1386,7 @@ dependencies = [
  "eframe",
  "lanlink-core",
  "lanlink-ipc",
+ "lanlink-network",
  "libc",
  "serde",
  "serde_json",
@@ -1395,6 +1396,13 @@ dependencies = [
 
 [[package]]
 name = "lanlink-ipc"
+version = "0.1.0-dev"
+dependencies = [
+ "lanlink-core",
+]
+
+[[package]]
+name = "lanlink-network"
 version = "0.1.0-dev"
 dependencies = [
  "lanlink-core",

@@ -52,6 +52,41 @@ pub struct NativeAuthorization {
     revoked: bool,
 }
 
+/// Read-only eligibility check against the supplied snapshot. No OS access,
+/// authorization lifetime, route validation or socket creation.
+pub fn is_candidate(rows: &[AdapterAddress], selection: InterfaceSelection) -> bool {
+    selection_policy(rows, &[selection]).is_ok()
+}
+
+fn selection_policy(
+    rows: &[AdapterAddress],
+    selections: &[InterfaceSelection],
+) -> io::Result<AuthorizedInterfaces> {
+    let interfaces: Vec<InterfaceAddress> = rows.iter().map(|row| row.interface).collect();
+    let policy = AuthorizedInterfaces::select(&interfaces, selections)
+        .map_err(|_| denied("invalid interface selection"))?;
+    for selection in selections {
+        let mut matches = rows
+            .iter()
+            .filter(|row| row.interface.selection.index == selection.index);
+        let row = matches
+            .next()
+            .ok_or_else(|| denied("selected adapter unavailable"))?;
+        // Initially forbid multiple IPv4 addresses on selected adapters.
+        // Source address selection with aliases needs separate OS evidence.
+        if matches.next().is_some()
+            || row.adapter_id.is_empty()
+            || rows.iter().any(|other| {
+                other.interface.selection.index != selection.index
+                    && other.adapter_id == row.adapter_id
+            })
+        {
+            return Err(denied("ambiguous selected adapter"));
+        }
+    }
+    Ok(policy)
+}
+
 impl NativeAuthorization {
     /// Read the OS snapshot and validate all explicitly selected rows.
     /// Empty selection grants no network scope. No interface is auto-selected.
@@ -63,28 +98,7 @@ impl NativeAuthorization {
         mut rows: Vec<AdapterAddress>,
         selections: &[InterfaceSelection],
     ) -> io::Result<Self> {
-        let interfaces: Vec<InterfaceAddress> = rows.iter().map(|row| row.interface).collect();
-        let policy = AuthorizedInterfaces::select(&interfaces, selections)
-            .map_err(|_| denied("invalid interface selection"))?;
-        for selection in selections {
-            let mut matches = rows
-                .iter()
-                .filter(|row| row.interface.selection.index == selection.index);
-            let row = matches
-                .next()
-                .ok_or_else(|| denied("selected adapter unavailable"))?;
-            // Initially forbid multiple IPv4 addresses on selected adapters.
-            // Source address selection with aliases needs separate OS evidence.
-            if matches.next().is_some()
-                || row.adapter_id.is_empty()
-                || rows.iter().any(|other| {
-                    other.interface.selection.index != selection.index
-                        && other.adapter_id == row.adapter_id
-                })
-            {
-                return Err(denied("ambiguous selected adapter"));
-            }
-        }
+        let policy = selection_policy(&rows, selections)?;
         canonical(&mut rows);
         Ok(Self {
             baseline: rows,
@@ -275,6 +289,20 @@ mod tests {
             destination: SocketAddrV4::new(Ipv4Addr::new(192, 0, 2, last), port),
             mode,
         }
+    }
+
+    #[test]
+    fn candidate_review_shares_native_ambiguity_checks() {
+        let mut rows = topology();
+        assert!(is_candidate(&rows, selected()));
+        for extra in [row(7, 11, 1), row(9, 10, 3), row(9, 11, 1)] {
+            rows.push(extra);
+            assert!(!is_candidate(&rows, selected()));
+            rows.pop();
+        }
+        rows[0].interface.broadcast_capable = false;
+        assert!(!is_candidate(&rows, selected()));
+        assert!(!is_candidate(&[], selected()));
     }
 
     #[test]
