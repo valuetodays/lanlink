@@ -57,3 +57,31 @@ GUI 是主入口，CLI 供调试、自动化和无桌面环境使用。只由 Da
 - [Windows](https://github.com/valuetodays/lanlink/actions/runs/52116041707/job/161149749799) 和 [Ubuntu](https://github.com/valuetodays/lanlink/actions/runs/52116041707/job/161149749627) 的 Release 进程脚本分别为 14.547 秒、47.855 秒。含既有专项，不能当作重连延迟。两端均记录 A1 通过，正常退出路径仍在。
 - 在专用 CI 账户启动默认 Daemon，同一 Desktop live probe 观察 ABSENT、CONNECTED、LOST、RECONNECTED。自有进程强退前和新进程就绪后各查两次 textstatus，均 disabled 且 session 为空。receivetext 和 sendtext 均退出 4，stdout 为空，stderr 为 ACCESS_DENIED。CLI 日志存在且未发现测试正文、目标地址和指定名称编码。
 - 常规 Rust 计数与 [04B6 §8.2](30-desktop-04b-settings.md) 一致。两平台均保留两轮 31 槽位和 512 条有序最大键事件压力回归。仅普通设备观察重连，不开启文本。P02 #249、实机与 Windows D2c 保留。
+
+## 5. A2/A3 实际证据
+
+[PR #189](https://github.com/valuetodays/lanlink/pull/189) head `74891783af143cb494cac4bb0987ea4613f83364`，产品 [#532](https://github.com/valuetodays/lanlink/actions/runs/52116080056)、Desktop [#221](https://github.com/valuetodays/lanlink/actions/runs/52116080058)。独立 main `a5a9c20e2873ac22719e800d64beb71354214cb7`，产品 [#533](https://github.com/valuetodays/lanlink/actions/runs/52116853496)、Desktop [#222](https://github.com/valuetodays/lanlink/actions/runs/52116853497)。两轮 Windows 和 Ubuntu 均成功。
+
+[Ubuntu Desktop 日志](https://github.com/valuetodays/lanlink/actions/runs/52116853497/job/161152353816) 记录了两项新测试绕开控制器均先拒绝，随后在各自隔离环境运行。使用同一进程内的真实 Daemon 服务、不同进程的 Desktop egui 测试客户端和 Release CLI，通过正式 IPC 与隔离 UDP 对端交互。两端 GUI 常规为 Windows 129、Ubuntu 130，Ubuntu 另有 5 项 ignored，托盘、发现、独立文本与两项新增专项均另跑。
+
+| Ubuntu 控制器 | PR #189 | 独立 main #222 | 判定 |
+| --- | ---: | ---: | --- |
+| A2 同会话双入口 | 3.071 s | 3.071 s | 双方收到 201、单次收件端退出、两条发送独立确认、撤销后恢复 4097 |
+| A3 在途强退 | 4.728 s | 4.723 s | 原号重试、断流、结果未知、清空与端口释放 |
+
+- A2 的会话为 1。Desktop 序列 1、CLI 序列 2 分别对应包号 4、5。先确认 5，CLI 单条 JSON 返回 ack_matched，退出 0。后续入站 203 收到包号 6 的 ACK，Desktop 仍等待 4，只有确认 4 后自己的发送记录才终结。随后收到对端 EXIT，关闭、清空并验证同 journal 后续编号。CLI 日志检查未发现合成正文、目标地址和名称编码。
+- A3 不发这两个 ACK。对端观测两条原字节重试后仅 SIGKILL 自有 Daemon。CLI 退出 12，stderr 为 DISCONNECTED，stdout 保留已受理 ID 和 outcome_unknown。Desktop 清空会话和记录，标记发送中断并请求清理草稿。端口可重新绑定，两条链路观察期安静。此用例没有在空目录重建身份。
+- [产品 #533 Ubuntu 日志](https://github.com/valuetodays/lanlink/actions/runs/52116853496/job/161152353412) 保留 D2b 队列溢出、迟到 ACK 与撤销，E3c2b2 原 journal 强退后新授权与线号 4097～4100。原有 C1b2/C2c/D 正式前台路径仍各自运行。客户端断线清理与普通事件重连分开验收。此处没有真实窗口跨机体验或 Windows 文本正例。
+
+## 6. A4 实际构建与独立 P03 候选
+
+[PR #190](https://github.com/valuetodays/lanlink/pull/190) head `efba103b90f55a9a9d041d7e78624097d0303c5d`，产品 [#534](https://github.com/valuetodays/lanlink/actions/runs/52116910864)、Desktop [#223](https://github.com/valuetodays/lanlink/actions/runs/52116910847)。独立 main `c2137ac7ddfc38d650c863189b18857a2f91a764`，产品 [#535](https://github.com/valuetodays/lanlink/actions/runs/52117552382)、Desktop [#224](https://github.com/valuetodays/lanlink/actions/runs/52117552414)。两轮 Windows 和 Ubuntu 均成功。
+
+固定上述 main push 为 P03 首个综合验收候选，版本 0.1.0-dev、标签 none、两次运行均 attempt 1。产品保留 [schema 2，Desktop 另有配套归档](14-build-provenance.md#8-p0305a4-独立-desktop-配套归档)。表中链接为 GitHub 原始 ZIP，须有下载权限。完整 SHA-256 和运行标识见 [固定清单](../tools/p03-05/candidate.json)。
+
+| 平台 | 产品 #535 | Desktop #224 |
+| --- | --- | --- |
+| Windows x64 | [17978579301](https://github.com/valuetodays/lanlink/actions/runs/52117552382/artifacts/17978579301) | [17979846607](https://github.com/valuetodays/lanlink/actions/runs/52117552414/artifacts/17979846607) |
+| Ubuntu x64 | [17979148940](https://github.com/valuetodays/lanlink/actions/runs/52117552382/artifacts/17979148940) | [17980040644](https://github.com/valuetodays/lanlink/actions/runs/52117552414/artifacts/17980040644) |
+
+GitHub 返回四包到期日均为 2027-01-26 UTC。已核对两个 workflow 的提交、分支、ID、摘要、各自下载验证和离线构建身份。两平台分别运行四项 Desktop 归档测试，覆盖校验和、缺失、重复、越界和身份混用。独立候选只用于验收，未签名或发布，未做字节级独立重建。配套复验和脱敏报告按 [A5 操作说明](../tools/p03-05/README.md) 执行。P02 #249 固定值不变。

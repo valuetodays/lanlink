@@ -71,6 +71,8 @@ lanlink-daemon --foreground --text INDEX IPV4/PREFIX NAME HOST --ack-plaintext -
 
 ## 文档入口
 
+- [P03.05A 综合自动化与候选记录](docs/31-phase-03-integrated-acceptance.md)及[双平台配套预检](tools/p03-05/README.md)。默认只核对归档和构建信息，真实网络验收暂缓。
+
 [Desktop 06A～06C 设计与验证](docs/27-desktop-06a-conversation.md) 记录了双平台自动化证据和实机暂缓期间的研发顺序。
 
 | 文档 | 内容 |
