@@ -230,6 +230,29 @@ def peer(network, name, host_ns):
                         and data == f"1:{number}:fixture:host:33:201\0".encode(),
                         "E3c2a unexpected candidate ACK")
                 print("CANDIDATE-ACK-PASS", flush=True)
+            elif command in ("shared-submit", "shared-retries"):
+                expected = ["1:4:fixture:host:8388896:桌面测试\0".encode(),
+                            b"1:5:fixture:host:8388896:shared-cli\0"]
+                while expected:
+                    data, source = receive_peer(sock, network, name, 4)
+                    require(source == (network + ".1", PORT) and data in expected,
+                            "shared source, number or payload mismatch")
+                    if command == "shared-submit":
+                        require(data == expected[0], "shared initial order mismatch")
+                    expected.remove(data)
+                print("PAIR", flush=True)
+            elif command == "shared-cli-ack":
+                sock.sendto(b"1:202:allowed:host:33:5\0", (network + ".1", PORT))
+                print("ACK-5", flush=True)
+            elif command == "shared-barrier":
+                sock.sendto(b"1:203:allowed:host:288:barrier\0", (network + ".1", PORT))
+                data, source = receive_peer(sock, network, name, 3)
+                require(source == (network + ".1", PORT)
+                        and data == b"1:6:fixture:host:33:203\0", "shared barrier ACK mismatch")
+                print("BARRIER", flush=True)
+            elif command == "shared-desktop-ack":
+                sock.sendto(b"1:204:allowed:host:33:4\0", (network + ".1", PORT))
+                print("ACK-4", flush=True)
             elif command == "cli-outbound":
                 data, source = receive_peer(sock, network, name, 4)
                 expected = "1:4:fixture:host:8388896:辅助入口\n多行\0".encode("utf-8")
@@ -864,13 +887,99 @@ def verify_cli_text(cli, env, processes, allowed, denied, root=Path("/")):
           "UTF-8 4, matched ACK, disconnect and private logs", flush=True)
 
 
-def verify_bound_ipc(binary, env, processes, allowed, denied, scenario, desktop=None, cli=None):
+def verify_shared(cli, env, processes, allowed, denied, server, launch, check, crash):
+    logs = Path("/tmp/shared-cli-logs")
+    logs.mkdir(mode=0o700)
+    env = dict(env, LANLINK_LOG_DIR=str(logs), LANLINK_LOG_LEVEL="INFO")
+
+    def run_cli(*args):
+        child = subprocess.Popen([cli, *args], env=env, stdin=subprocess.PIPE,
+                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        processes.append(child)
+        return child
+
+    def state():
+        proc = subprocess.run([cli, "textstatus", "--json"], env=env, capture_output=True,
+                              stdin=subprocess.DEVNULL, timeout=4)
+        require(proc.returncode == 0 and not proc.stderr, "shared status failed")
+        return json.loads(proc.stdout)
+
+    require(state() == {"ok": True, "state": "pending", "session": None}, "expected pending")
+    receiver = run_cli("receivetext", "--timeout", "8", "--json")
+    deadline = time.monotonic() + 4
+    while state() != {"ok": True, "state": "active", "session": "1"}:
+        require(receiver.poll() is None and time.monotonic() < deadline, "shared activation failed")
+        time.sleep(0.02)
+    client = launch("desktop-client")
+    prefix = candidate_active_prefix(client, marker=b"C1B2_ACTIVE\n")
+    require(command_line(denied, "entry") == "SENT"
+            and command_line(denied, "candidate-stimulus") == "SENT"
+            and command_line(denied, "quiet") == "QUIET", "shared excluded link leaked")
+    require(command_line(allowed, "candidate-text") == "CANDIDATE-ACK-PASS",
+            "shared inbound ACK missing")
+    prefix += candidate_active_prefix(client, marker=b"C1B2_RENDERED\n")
+    require(receiver.wait(timeout=4) == 0 and not receiver.stderr.read(), "shared receive failed")
+    event = json.loads(receiver.stdout.read())
+    require(event["type"] == "text.received" and event["data"]["session"] == "1"
+            and event["data"]["packet_number"] == 201 and event["data"]["body"] == "peer-fixture",
+            "shared receive mismatch")
+    require(state()["state"] == "active", "one-shot exit revoked the Desktop stream")
+    client.stdin.write("SEND\n")
+    client.stdin.flush()
+    prefix += candidate_active_prefix(client, marker=b"SHARED_ACCEPTED\n")
+    target = env["LANLINK_C1B2_SCOPE"] + "/192.0.2.2:2425/616c6c6f776564/686f7374"
+    sender = run_cli("sendtext", "--subscribe", "--stdin", "--json", "--to", target)
+    sender.stdin.write(b"shared-cli")
+    sender.stdin.close()
+    require(command_line(allowed, "shared-submit") == "PAIR", "missing shared datagrams")
+    expected = {"accepted": True, "session": "1", "sequence": "2"}
+    if crash:
+        # Wait for both original datagrams to be retried without either ACK.
+        require(command_line(allowed, "shared-retries") == "PAIR", "missing original retries")
+        require(server.poll() is None and sender.poll() is None and client.poll() is None,
+                "unexpected exit before forced termination")
+        server.kill()
+        require(server.wait(timeout=4) == -signal.SIGKILL, "shared server not killed")
+        require(sender.wait(timeout=4) == 12
+                and json.loads(sender.stderr.read()) == {"ok": False, "error": "DISCONNECTED"}
+                and json.loads(sender.stdout.read()) == dict(expected, status="outcome_unknown"),
+                "lost accepted CLI result misreported")
+        check(client, "[PASS] shared crash cleared unconfirmed send", prefix)
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as released:
+            released.bind(("", PORT))
+        print("[PASS] P03.05A3 both retries, owned SIGKILL, unknown CLI result, "
+              "Desktop cleared, UDP released", flush=True)
+    else:
+        require(command_line(allowed, "shared-cli-ack") == "ACK-5", "CLI ACK failed")
+        require(sender.wait(timeout=4) == 0 and not sender.stderr.read()
+                and json.loads(sender.stdout.read()) == dict(expected, status="ack_matched"),
+                "shared CLI result mismatch")
+        require(command_line(allowed, "shared-barrier") == "BARRIER", "missing barrier")
+        prefix += candidate_active_prefix(client, marker=b"SHARED_STILL_WAITING\n")
+        require(command_line(allowed, "shared-desktop-ack") == "ACK-4", "Desktop ACK failed")
+        prefix += candidate_active_prefix(client, marker=b"SHARED_MATCHED\n")
+        require(command_line(allowed, "candidate-revoke") == "SENT", "shared revoke failed")
+        check(client, "[PASS] C1b2 explicit click, peer rendering and stream cleanup", prefix)
+        check(server, "[PASS] B2c2 desktop stopped, port released and journal resumed at 4097")
+        print("[PASS] P03.05A2 shared receive 201, CLI exit, Desktop 4 and CLI 5, "
+              "reverse ACKs, barrier 203, revoke and journal recovery", flush=True)
+    require(command_line(allowed, "quiet") == "QUIET"
+            and command_line(denied, "quiet") == "QUIET", "traffic after shared shutdown")
+    data = b"".join(path.read_bytes() for path in logs.glob("*.log"))
+    require(b"command_completed" in data and b"peer-fixture" not in data
+            and b"shared-cli" not in data and b"616c6c6f776564" not in data
+            and b"192.0.2." not in data, "shared CLI logs missing or unredacted")
+
+
+def verify_bound_ipc(binary, env, processes, allowed, denied, scenario, desktop=None, cli=None,
+                     shared=None):
     def launch(role):
         executable = binary
         test = "packet_state::tests::native_candidate_process_in_private_namespace"
         if role == "desktop-client":
             executable = desktop
-            test = "inbox::tests::private_receive::receive_and_revoke"
+            case = shared or "receive_and_revoke"
+            test = "inbox::tests::private_receive::" + case
         child = subprocess.Popen(
             [str(executable), "--exact", test, "--ignored", "--nocapture"],
             env={**env, "LANLINK_E3C_SCENARIO": role},
@@ -889,6 +998,10 @@ def verify_bound_ipc(binary, env, processes, allowed, denied, scenario, desktop=
     server = launch(scenario)
     require(command_line(allowed, "candidate-discover", timeout=8)
             == "CANDIDATE-DISCOVERED", "B2c2 private discovery failed")
+    if shared:
+        verify_shared(cli, env, processes, allowed, denied, server, launch, check,
+                      shared == "shared_crash")
+        return
     if scenario == "cli":
         verify_cli_text([cli], env, processes, allowed, denied)
         check(server, "[PASS] B2c2 cli stopped, port released and journal resumed at 4097")
@@ -1042,7 +1155,8 @@ def verify_desktop_discovery(daemon, desktop, env, processes, allowed, denied):
           flush=True)
 
 
-def verify_candidate(binary, host_ns, host_mount, desktop=None, cli=None, foreground=False):
+def verify_candidate(binary, host_ns, host_mount, desktop=None, cli=None, foreground=False,
+                     shared=None):
     require(namespace() != host_ns, "host networking refused")
     require(os.readlink("/proc/self/ns/mnt") != host_mount, "host mounts refused")
     require(os.geteuid() == 0, "mapped root required")
@@ -1080,13 +1194,13 @@ def verify_candidate(binary, host_ns, host_mount, desktop=None, cli=None, foregr
         if foreground:
             verify_foreground(binary, cli, env, processes, allowed, denied)
             return
-        if cli is not None:
+        if cli is not None and not shared:
             verify_bound_ipc(binary, env, processes, allowed, denied, "cli", cli=cli)
             return
         if desktop is not None:
             index = json.loads(ip("-j", "link", "show", "dev", "chosen"))[0]["ifindex"]
             env["LANLINK_C1B2_SCOPE"] = str(index)
-            verify_bound_ipc(binary, env, processes, allowed, denied, "desktop", desktop)
+            verify_bound_ipc(binary, env, processes, allowed, denied, "desktop", desktop, cli, shared)
             return
         journal = Path("/tmp/lanlink-packet-e3c-crash/numbers.v1")
         require(not journal.parent.exists(), "crash fixture must be fresh")
@@ -1186,7 +1300,7 @@ def verify_candidate(binary, host_ns, host_mount, desktop=None, cli=None, foregr
 
 
 def isolated_run(binary, daemon=False, session=False, faults=False, candidate=False, desktop=None, cli=None,
-                 foreground=False):
+                 foreground=False, shared=None):
     args = ["unshare", "--user", "--map-root-user", "--net"]
     if daemon or candidate:
         args += ["--mount", "--propagation", "private"]
@@ -1197,9 +1311,12 @@ def isolated_run(binary, daemon=False, session=False, faults=False, candidate=Fa
              str(binary), namespace()]
     if daemon or candidate:
         args += [os.readlink("/proc/self/ns/mnt")]
-    if desktop is not None:
+    if shared:
+        args += ["--shared-crash" if shared == "shared_crash" else "--shared-clients",
+                 str(desktop), str(cli)]
+    elif desktop is not None:
         args += ["--discovery-desktop" if foreground else "--desktop-test", str(desktop)]
-    if cli is not None:
+    elif cli is not None:
         args += ["--foreground-cli" if foreground else "--cli-test", str(cli)]
     child = subprocess.Popen(args, start_new_session=True)
     try:
@@ -1225,6 +1342,8 @@ def main():
     client.add_argument("--discovery-desktop", type=Path)
     client.add_argument("--cli-test", type=Path)
     client.add_argument("--foreground-cli", type=Path)
+    client.add_argument("--shared-clients", nargs=2, type=Path)
+    client.add_argument("--shared-crash", nargs=2, type=Path)
     parser.add_argument("--session-inside", nargs=2)
     parser.add_argument("--session-test", type=Path)
     parser.add_argument("--session-fault-inside", nargs=2)
@@ -1235,12 +1354,17 @@ def main():
     desktop = None
     cli = None
     foreground = args.foreground_cli is not None or args.discovery_desktop is not None
-    if args.desktop_test or args.cli_test or foreground:
+    pair = args.shared_clients or args.shared_crash
+    shared = None
+    if args.desktop_test or args.cli_test or foreground or pair:
         require(bool(args.candidate_test) != bool(args.candidate_inside)
                 and not any((args.peer, args.inside, args.daemon_inside, args.session_inside,
                              args.session_fault_inside, args.session_test, args.session_fault_test,
                              args.binary, args.release_dir)), "client requires a candidate pair")
-        if args.desktop_test or args.discovery_desktop:
+        if pair:
+            desktop, cli = (path.resolve(strict=True) for path in pair)
+            shared = "shared_crash" if args.shared_crash else "shared_clients"
+        elif args.desktop_test or args.discovery_desktop:
             desktop = (args.desktop_test or args.discovery_desktop).resolve(strict=True)
         else:
             cli = (args.foreground_cli or args.cli_test).resolve(strict=True)
@@ -1252,7 +1376,7 @@ def main():
         verify_daemon(Path(args.daemon_inside[0]), *args.daemon_inside[1:])
     elif args.candidate_inside:
         verify_candidate(Path(args.candidate_inside[0]), *args.candidate_inside[1:], desktop=desktop, cli=cli,
-                                foreground=foreground)
+                                foreground=foreground, shared=shared)
     elif args.session_inside:
         verify_session(Path(args.session_inside[0]), args.session_inside[1])
     elif args.session_fault_inside:
@@ -1267,7 +1391,7 @@ def main():
         print("[START]", datetime.datetime.now(datetime.timezone.utc).isoformat(), flush=True)
         try:
             result = isolated_run(binary, candidate=True, desktop=desktop, cli=cli,
-                                foreground=foreground)
+                                foreground=foreground, shared=shared)
         finally:
             print("[END]", datetime.datetime.now(datetime.timezone.utc).isoformat(),
                   f"elapsed={time.monotonic() - started:.3f}s exit={result}", flush=True)
