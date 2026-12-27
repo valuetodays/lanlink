@@ -194,3 +194,14 @@ fn disconnect_clears_display_and_requires_explicit_restart() {
     assert!(!inbox.poll());
     assert!(inbox.worker.is_none());
 }
+
+#[test]
+fn only_end_of_subscription_clears_drafts_once() {
+    let mut inbox = Inbox::default();
+    inbox.reset();
+    assert!(!inbox.take_clear_drafts());
+    assert!(inbox.apply(Update::Accepted(7)));
+    inbox.reset();
+    assert!(inbox.take_clear_drafts());
+    assert!(!inbox.take_clear_drafts());
+}

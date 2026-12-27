@@ -51,6 +51,7 @@ pub struct Inbox {
     outbox: outbox::Outbox,
     session: Option<u64>,
     history: history::History,
+    clear_drafts: bool,
     error: Option<ReceiveError>,
 }
 
@@ -84,7 +85,12 @@ impl Inbox {
         }
     }
 
+    pub fn take_clear_drafts(&mut self) -> bool {
+        std::mem::take(&mut self.clear_drafts)
+    }
+
     pub fn reset(&mut self) {
+        self.clear_drafts |= self.worker.is_some() || self.session.is_some();
         if let Some(worker) = &self.worker {
             worker.cancel.store(true, Ordering::Relaxed);
         }
@@ -131,8 +137,8 @@ impl Inbox {
         };
         if let Some(reason) = ended {
             let error = self.error.or_else(|| (!self.stopping()).then_some(reason));
-            self.worker = None;
             self.reset();
+            self.worker = None;
             self.error = error;
             return true;
         }
