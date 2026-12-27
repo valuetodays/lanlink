@@ -1,6 +1,6 @@
 # 26 · P03 文本消息实施计划
 
-状态：2026-12-26 · P03.01A/B、P03.02A/B/C 已通过自动化研发门禁；P03.03A–E3 的已实施自动化范围完成（Linux 原生隔离正例、Windows 自动化及 D2c 拒绝门禁通过，Windows 私有网络正例 BLOCKED）。普通产品文本入口尚关闭，P03.04 正式文本 IPC/GUI/CLI 未实施，P03 全阶段及实机尚未验收。见 §42。依据 [产品路线](01-product-roadmap.md)、[通信协议设计](06-protocol-design.md) 和 [并行研发计划](25-parallel-development-and-desktop-plan.md) §0，GUI 为主要产品入口，CLI 为调试、自动化、无桌面环境的正式核心辅助入口。
+状态：2026-12-27 · P03.01、P03.02、P03.03 已实施自动化及 P03.04 A～C、D Linux 显式前台入口门禁见 §42～68。Windows D2c 私网正例仍 BLOCKED，普通启动保持关闭，实机与 P03 全阶段待验收。下一步见 [Desktop 06A](27-desktop-06a-conversation.md)。依据 [产品路线](01-product-roadmap.md)、[通信协议设计](06-protocol-design.md) 和 [并行研发计划](25-parallel-development-and-desktop-plan.md) §0，GUI 为主要产品入口，CLI 为调试、自动化、无桌面环境的正式核心辅助入口。
 
 ## 1. 研发基线与边界
 
