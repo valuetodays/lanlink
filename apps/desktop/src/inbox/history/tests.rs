@@ -74,9 +74,10 @@ fn three_sends_two_replies_and_exact_peer_switch() {
         let output = ctx.run(egui::RawInput::default(), |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| inbox.draw(ui, &target));
         });
-        let has_other = output.shapes.iter().any(
-            |s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == "fixture-9"),
-        );
+        let has_other = output
+            .shapes
+            .iter()
+            .any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == "fixture-9"));
         assert_eq!(has_other, target == other);
     }
     inbox.reset();
