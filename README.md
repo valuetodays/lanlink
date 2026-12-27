@@ -36,6 +36,13 @@ lanlink-daemon --foreground --text INDEX IPV4/PREFIX NAME HOST --ack-plaintext -
 
 发送请求仅提交一次。--subscribe 临时订阅当前会话，丢弃其他消息，结束即释放。收到受理后，stdout 的单条结果含 accepted、字符串 session / sequence 及 status。仅 ack_matched 退出 0，ACK 不能证明身份、已读或送达。13 表示明确未提交，14 表示结果未知。受理后超时、断流、中断等保留原错误码和 stderr 诊断，stdout 报 outcome_unknown。受理响应丢失时 stderr 中 accepted 为 null。禁止根据非零退出码盲目重发。
 
+## 主窗口与托盘
+
+- 普通启动时，同一用户状态目录只运行一个桌面实例。再次启动会请求恢复已有窗口。
+- 托盘菜单提供 Show LanLink、Minimize 和 Exit Desktop...。点窗口关闭按钮可取消、最小化或确认退出。最小化保留任务栏入口，退出桌面不会停止 Daemon。
+- 正常退出时记住最近的普通窗口尺寸和可用位置。系统未提供位置时使用默认定位。托盘显示和前台激活取决于桌面环境。
+- [窗口、单实例与托盘验证](docs/28-desktop-02d-window.md) 列出了状态目录、自动化范围和待实机项目。
+
 ## 桌面会话
 
 显式订阅后，双击设备查看本次订阅的消息。收件靠左，发件靠右，每条消息显示时间，发件单独显示状态。设备列表的未读数只统计仍保留的本地收件。有焦点的会话显示到底部时清除该设备的未读标记，不发送已读通知。
