@@ -8,6 +8,8 @@ use std::{io, time::Instant};
 #[cfg(target_os = "linux")]
 pub mod linux;
 #[cfg(any(target_os = "linux", target_os = "windows"))]
+pub mod private_fs;
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 pub mod subscription;
 #[cfg(all(
     feature = "native-test-fixture",

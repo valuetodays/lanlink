@@ -206,7 +206,7 @@ fn only_end_of_subscription_clears_drafts_once() {
     assert!(!inbox.take_clear_drafts());
 }
 
-pub(super) fn click(
+pub(crate) fn click(
     output: &egui::FullOutput,
     text: &str,
     mut frame: impl FnMut(Vec<egui::Event>),

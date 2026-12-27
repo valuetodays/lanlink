@@ -84,7 +84,7 @@ fn validate_home(home: &Path, uid: u32) -> io::Result<()> {
     Ok(())
 }
 
-fn create_private(path: &Path, uid: u32) -> io::Result<()> {
+pub(crate) fn create_private(path: &Path, uid: u32) -> io::Result<()> {
     DirBuilder::new().mode(0o700).create(path)?;
     private_dir(path, uid)?;
     File::open(path.parent().ok_or_else(denied)?)?.sync_all()

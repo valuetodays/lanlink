@@ -99,6 +99,10 @@ impl Shell {
         Ok(())
     }
 
+    pub fn state_directory(&self) -> Option<&std::path::Path> {
+        self.owner.as_ref().map(|owner| owner.directory.as_path())
+    }
+
     pub fn tray_unavailable(&self) -> bool {
         self.owner.is_some() && self.tray.is_none()
     }
