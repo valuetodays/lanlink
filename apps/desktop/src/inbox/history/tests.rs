@@ -140,3 +140,56 @@ fn local_date_rollover_and_explicit_utc_fallback() {
     assert_eq!(timestamp(time, Some(east)), "1970-01-02 07:00:00");
     assert_eq!(timestamp(time, None), "1970-01-01 23:00:00 UTC");
 }
+
+#[test]
+fn unread_is_local_to_retained_messages_and_the_focused_conversation() {
+    let mut inbox = Inbox::default();
+    assert!(inbox.apply(Update::Accepted(7)));
+    let mut other = key();
+    other.interface_scope += 1;
+    for n in 0..RECENT as u32 {
+        assert!(inbox.apply(Update::Message(incoming(other.clone(), n))));
+    }
+    assert!(inbox.apply(Update::Message(incoming(key(), 0))));
+    send(&mut inbox, 1, SendStatus::AckMatched);
+    assert_eq!(inbox.unread(&key()), 1);
+    assert_eq!(inbox.unread(&other), RECENT - 1);
+    let ctx = egui::Context::default();
+    let draw = |focused, enabled: bool| {
+        let input = egui::RawInput {
+            focused,
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                if !enabled {
+                    ui.disable();
+                }
+                inbox.draw(ui, &key());
+            });
+        });
+    };
+    draw(false, true);
+    draw(true, false);
+    assert_eq!(inbox.unread(&key()), 1);
+    draw(true, true);
+    assert_eq!(inbox.unread(&key()), 0);
+    assert_eq!(inbox.unread(&other), RECENT - 1);
+    inbox.reset();
+    assert_eq!(inbox.unread(&other), 0);
+}
+
+#[test]
+fn oldest_in_flight_row_survives_outbound_eviction() {
+    let mut history = History::default();
+    let first = Rc::new(Cell::new(Phase::Requesting));
+    history.send(&key(), "waiting", Rc::clone(&first));
+    for _ in 0..RECENT {
+        history.send(&key(), "done", Rc::new(Cell::new(Phase::Denied)));
+    }
+    assert_eq!(history.len(), RECENT);
+    assert_eq!(history.phases()[0], Phase::Requesting);
+    first.set(Phase::Unknown);
+    history.send(&key(), "another", Rc::new(Cell::new(Phase::Denied)));
+    assert!(history.phases().iter().all(|p| *p == Phase::Denied));
+}

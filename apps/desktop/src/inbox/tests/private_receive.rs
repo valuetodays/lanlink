@@ -129,8 +129,29 @@ fn send_and_match(ctx: &egui::Context, inbox: &mut Inbox, peer: &PeerKey) {
     wait_for_ack(inbox, &mut frame, 2);
     assert_eq!(inbox.history.len(), 3);
     assert_eq!(inbox.count(peer), 1);
-    assert!(draft.text_for(peer) == Some(""));
     println!("[PASS] C1d IME confirmation, multiline Enter send and matched ACK");
+    io::stdout().flush().unwrap();
+
+    // Hold both ACKs until the controller observes both datagrams.
+    use crate::inbox::outbox::Phase::{Accepted, Terminal};
+    for (index, body) in [(2, "first"), (3, "second")] {
+        let _ = frame(inbox, vec![egui::Event::Paste(body.into())]);
+        let _ = frame(inbox, tap(egui::Modifiers::NONE).to_vec());
+        until(inbox, |i| {
+            matches!(i.history.phases().get(index), Some(Accepted(_)))
+        });
+    }
+    assert!(draft.text_for(peer) == Some(""));
+    println!("D06B_BOTH_ACCEPTED");
+    io::stdout().flush().unwrap();
+    let matched = Terminal(SendStatus::AckMatched);
+    until(inbox, |i| i.history.phases().get(3) == Some(&matched));
+    assert!(matches!(inbox.history.phases()[2], Accepted(_)));
+    println!("D06B_SECOND_ONLY");
+    io::stdout().flush().unwrap();
+    until(inbox, |i| i.history.phases().get(2) == Some(&matched));
+    assert_eq!(inbox.history.phases(), vec![matched; 4]);
+    println!("[PASS] 06B both sends accepted, reverse ACKs matched independently");
     io::stdout().flush().unwrap();
 }
 

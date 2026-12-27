@@ -586,7 +586,10 @@ impl DevicesPanel {
                     let row = &snapshot.rows()[indices[index]];
                     let mut text = row_text(row);
                     let received = self.inbox.count(&row.key);
-                    if received > 0 {
+                    let unread = self.inbox.unread(&row.key);
+                    if unread > 0 {
+                        text = format!("[{unread} unread] {text}");
+                    } else if received > 0 {
                         text = format!("[{received} received] {text}");
                     }
                     // Stable widget identity across filter/sort/refresh, including

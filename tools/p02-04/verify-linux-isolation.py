@@ -251,6 +251,17 @@ def peer(network, name, host_ns):
                         "C1d keyboard SENDMSG source, number or multiline UTF-8 mismatch")
                 sock.sendto(b"1:203:allowed:host:33:5\0", (network + ".1", PORT))
                 print("KEYBOARD-WIRE-PASS", flush=True)
+            elif command == "desktop-pair":
+                for number, body in [(6, "first"), (7, "second")]:
+                    data, source = receive_peer(sock, network, name, 3)
+                    expected = f"1:{number}:fixture:host:8388896:{body}\0".encode()
+                    require(source == (network + ".1", PORT) and data == expected,
+                            "06B unexpected consecutive SENDMSG")
+                sock.sendto(b"1:204:allowed:host:33:7\0", (network + ".1", PORT))
+                print("ACK-7", flush=True)
+            elif command == "desktop-first-ack":
+                sock.sendto(b"1:205:allowed:host:33:6\0", (network + ".1", PORT))
+                print("ACK-6", flush=True)
             elif command == "ipc-outbound":
                 data, source = receive_peer(sock, network, name, 3)
                 require(source == (network + ".1", PORT)
@@ -901,6 +912,13 @@ def verify_bound_ipc(binary, env, processes, allowed, denied, scenario, desktop=
             prefix += candidate_active_prefix(client, marker=b"[PASS] C1d IME confirmation, "
                                                             b"multiline Enter send and matched ACK\n")
             print("[PASS] C1d Desktop keyboard SENDMSG 5 with exact multiline bytes", flush=True)
+            if "D06B_BOTH_ACCEPTED\n" not in prefix:
+                prefix += candidate_active_prefix(client, marker=b"D06B_BOTH_ACCEPTED\n")
+            require(command_line(allowed, "desktop-pair") == "ACK-7", "06B send pair failed")
+            prefix += candidate_active_prefix(client, marker=b"D06B_SECOND_ONLY\n")
+            require(command_line(allowed, "desktop-first-ack") == "ACK-6", "06B first ACK failed")
+            prefix += candidate_active_prefix(client, marker=b"[PASS] 06B both sends accepted, "
+                                                            b"reverse ACKs matched independently\n")
         require(command_line(allowed, "candidate-revoke") == "SENT", "peer EXIT failed")
     else:
         require(scenario == "ipc-kill" and client.poll() is None,

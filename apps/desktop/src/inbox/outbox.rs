@@ -1,4 +1,4 @@
-//! One explicit submission at a time across all conversations.
+//! Serialize IPC submissions while tracking several independent ACK deadlines.
 use super::history::History;
 use super::{Inbox, MAILBOX};
 use crate::draft::Draft;
@@ -10,7 +10,7 @@ use lanlink_core::ipmsg_text::TextEncoding;
 use lanlink_core::peer_table::PeerKey;
 use lanlink_core::text_send::{MessageId, SEND_DEADLINE, SendStatus};
 use std::cell::Cell;
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::rc::Rc;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{Receiver, TryRecvError, sync_channel};
@@ -51,35 +51,36 @@ impl Phase {
     }
 }
 
-struct Attempt {
-    session: u64,
+const IN_FLIGHT: usize = 8;
+
+struct Waiting {
     phase: Rc<Cell<Phase>>,
     deadline: Instant,
 }
 
 #[derive(Default)]
 pub(super) struct Outbox {
-    last: Option<Attempt>,
     pending: Option<Receiver<Reply>>,
-    // A terminal event can precede the reply on the other connection.
+    requesting: Option<(u64, Rc<Cell<Phase>>)>,
+    waiting: BTreeMap<MessageId, Waiting>,
+    // One request at a time, so accepted sequences must strictly increase.
+    sequence: u64,
     early: VecDeque<TextSendStatusEvent>,
     pub(super) interrupted: bool,
 }
 
 impl Outbox {
     fn busy(&self) -> bool {
-        self.pending.is_some()
-            || self
-                .last
-                .as_ref()
-                .is_some_and(|a| matches!(a.phase.get(), Phase::Accepted(_)))
+        self.pending.is_some() || self.waiting.len() >= IN_FLIGHT
     }
 
     pub(super) fn reset(&mut self) {
-        self.interrupted |= self.last.is_some() && self.busy();
-        self.last = None;
+        self.interrupted |= self.requesting.is_some() || !self.waiting.is_empty();
+        self.requesting = None;
+        self.waiting.clear();
+        self.sequence = 0;
         self.early.clear();
-        // Keep the worker slot until the old reply is drained and discarded.
+        // Drain the old worker before permitting another submission.
     }
 
     pub(super) fn submit(
@@ -116,65 +117,65 @@ impl Outbox {
         self.interrupted = false;
         let phase = Rc::new(Cell::new(phase));
         history.send(peer, body, Rc::clone(&phase));
-        self.last = Some(Attempt {
-            session,
-            phase,
-            deadline: Instant::now() + SEND_DEADLINE,
-        });
+        if started {
+            self.requesting = Some((session, phase));
+        }
         started
     }
 
     pub(super) fn event(&mut self, event: TextSendStatusEvent) {
-        let Some(last) = &mut self.last else {
-            return;
-        };
-        if event.id.session != last.session || !event.status.is_terminal() {
+        if !event.status.is_terminal() {
             return;
         }
-        match last.phase.get() {
-            Phase::Requesting => {
-                if self.early.len() == MAILBOX {
-                    self.early.pop_front();
-                }
-                self.early.push_back(event);
+        if let Some(waiting) = self.waiting.remove(&event.id) {
+            waiting.phase.set(Phase::Terminal(event.status));
+        } else if let Some((session, _)) = &self.requesting
+            && *session == event.id.session
+            && event.id.sequence > self.sequence
+        {
+            if self.early.len() == MAILBOX {
+                self.early.pop_front();
             }
-            Phase::Accepted(id) if id == event.id => {
-                last.phase.set(Phase::Terminal(event.status));
-            }
-            _ => {}
+            self.early.push_back(event);
         }
     }
 
     pub(super) fn poll(&mut self, now: Instant) {
-        if let Some(rx) = &self.pending {
-            let reply = match rx.try_recv() {
-                Ok(reply) => reply,
-                Err(TryRecvError::Disconnected) => Err(ErrorCode::Internal),
-                Err(TryRecvError::Empty) => return,
-            };
-            self.pending = None;
-            let Some(last) = &mut self.last else {
-                return;
-            };
-            last.phase.set(match reply {
-                Ok(id) if id.session == last.session && id.sequence != 0 => {
-                    last.deadline = now + SEND_DEADLINE;
-                    self.early
-                        .iter()
-                        .find(|event| event.id == id)
-                        .map_or(Phase::Accepted(id), |event| Phase::Terminal(event.status))
+        // Expiration must not depend on the next request completing.
+        self.waiting.retain(|_, waiting| {
+            if now >= waiting.deadline {
+                waiting.phase.set(Phase::Unknown);
+                return false;
+            }
+            true
+        });
+        let Some(rx) = &self.pending else {
+            return;
+        };
+        let reply = match rx.try_recv() {
+            Ok(reply) => reply,
+            Err(TryRecvError::Disconnected) => Err(ErrorCode::Internal),
+            Err(TryRecvError::Empty) => return,
+        };
+        self.pending = None;
+        let Some((session, phase)) = self.requesting.take() else {
+            return;
+        };
+        match reply {
+            Ok(id) if id.session == session && id.sequence > self.sequence => {
+                self.sequence = id.sequence;
+                if let Some(event) = self.early.iter().find(|event| event.id == id) {
+                    phase.set(Phase::Terminal(event.status));
+                } else {
+                    phase.set(Phase::Accepted(id));
+                    let deadline = now + SEND_DEADLINE;
+                    self.waiting.insert(id, Waiting { phase, deadline });
                 }
-                Err(ErrorCode::AccessDenied) => Phase::Denied,
-                _ => Phase::Unknown,
-            });
-            self.early.clear();
+            }
+            Err(ErrorCode::AccessDenied | ErrorCode::ResourceLimit) => phase.set(Phase::Denied),
+            _ => phase.set(Phase::Unknown),
         }
-        if let Some(last) = &mut self.last
-            && matches!(last.phase.get(), Phase::Accepted(_))
-            && now >= last.deadline
-        {
-            last.phase.set(Phase::Unknown);
-        }
+        self.early.clear();
     }
 }
 
@@ -189,8 +190,10 @@ impl Inbox {
     }
 
     pub fn compose(&mut self, ui: &mut egui::Ui, peer: &PeerKey, online: bool, draft: &mut Draft) {
-        if self.outbox.busy() {
-            ui.small("Waiting for the previous send.");
+        if self.outbox.waiting.len() >= IN_FLIGHT {
+            ui.small("Send limit reached. Your draft is kept.");
+        } else if self.outbox.pending.is_some() {
+            ui.small("Submitting to the daemon...");
         }
         let enter = draft.draw(ui);
         let Some(session) = self.send_session(online) else {

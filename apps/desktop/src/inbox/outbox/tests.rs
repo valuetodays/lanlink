@@ -35,8 +35,8 @@ fn drain(outbox: &mut Outbox) {
     }
 }
 
-fn phase(outbox: &Outbox) -> Phase {
-    outbox.last.as_ref().unwrap().phase.get()
+fn phase(log: &History) -> Phase {
+    *log.phases().last().unwrap()
 }
 
 #[test]
@@ -84,9 +84,9 @@ fn one_request_exact_target_and_early_terminal() {
     assert!(!out.submit(&mut log, 7, &peer(), "duplicate", never));
     out.event(event(1, SendStatus::LocalFailure));
     out.event(event(3, SendStatus::AckMatched));
-    assert_eq!(phase(&out), Phase::Requesting);
+    assert_eq!(phase(&log), Phase::Requesting);
     drain(&mut out);
-    assert_eq!(phase(&out), Phase::Terminal(SendStatus::AckMatched));
+    assert_eq!(phase(&log), Phase::Terminal(SendStatus::AckMatched));
     assert!(out.early.is_empty() && !out.busy());
 }
 
@@ -101,11 +101,11 @@ fn accepted_is_not_ack_and_only_matching_terminal_can_finish() {
     out.event(stale);
     out.event(event(2, SendStatus::WaitingForAck));
     out.event(event(1, SendStatus::AckMatched));
-    assert_eq!(phase(&out), Phase::Accepted(id(2)));
-    assert!(!out.submit(&mut log, 7, &peer(), "duplicate", |_| panic!()));
+    assert_eq!(phase(&log), Phase::Accepted(id(2)));
+    assert!(!out.busy());
     out.event(event(2, SendStatus::LocalFailure));
     out.event(event(2, SendStatus::AckMatched));
-    assert_eq!(phase(&out), Phase::Terminal(SendStatus::LocalFailure));
+    assert_eq!(phase(&log), Phase::Terminal(SendStatus::LocalFailure));
 }
 
 #[test]
@@ -118,11 +118,11 @@ fn bounded_early_events_and_missing_result_become_unknown() {
     }
     assert_eq!(out.early.len(), MAILBOX);
     drain(&mut out);
-    assert_eq!(phase(&out), Phase::Accepted(id(1)));
-    let deadline = out.last.as_ref().unwrap().deadline;
+    assert_eq!(phase(&log), Phase::Accepted(id(1)));
+    let deadline = out.waiting[&id(1)].deadline;
     out.poll(deadline);
     out.event(event(1, SendStatus::AckMatched));
-    assert_eq!(phase(&out), Phase::Unknown);
+    assert_eq!(phase(&log), Phase::Unknown);
     assert!(!out.busy());
 }
 
@@ -143,7 +143,7 @@ fn denial_and_ambiguous_reply_never_claim_success() {
         assert!(out.submit(&mut log, 7, &peer(), "draft", move |_| reply));
         out.event(event(1, SendStatus::AckMatched));
         drain(&mut out);
-        assert_eq!(phase(&out), expected);
+        assert_eq!(phase(&log), expected);
         assert!(out.early.is_empty());
     }
 }
@@ -159,9 +159,63 @@ fn reset_discards_late_reply_without_reusing_worker_slot() {
     }));
     out.event(event(1, SendStatus::AckMatched));
     out.reset();
-    assert!(out.interrupted && out.early.is_empty() && out.last.is_none());
+    assert!(out.interrupted && out.early.is_empty() && out.requesting.is_none());
     assert!(!out.submit(&mut log, 8, &peer(), "other", |_| panic!()));
     release.send(()).unwrap();
     drain(&mut out);
-    assert!(out.last.is_none() && !out.busy());
+    assert!(out.requesting.is_none() && !out.busy());
+}
+
+#[test]
+fn accepted_sends_finish_independently_and_release_capacity() {
+    let mut out = Outbox::default();
+    let mut log = History::default();
+    for sequence in 1..=IN_FLIGHT as u64 {
+        let send = move |_| Ok(id(sequence));
+        assert!(out.submit(&mut log, 7, &peer(), "same", send));
+        drain(&mut out);
+    }
+    assert!(out.busy());
+    assert!(!out.submit(&mut log, 7, &peer(), "full", |_| panic!()));
+    assert_eq!(log.len(), IN_FLIGHT);
+    out.event(event(3, SendStatus::AckMatched));
+    out.event(event(1, SendStatus::LocalFailure));
+    out.event(event(1, SendStatus::AckMatched));
+    assert!(!out.busy());
+    let phases = log.phases();
+    assert_eq!(phases[0], Phase::Terminal(SendStatus::LocalFailure));
+    assert_eq!(phases[1], Phase::Accepted(id(2)));
+    assert_eq!(phases[2], Phase::Terminal(SendStatus::AckMatched));
+    assert!(out.submit(&mut log, 7, &peer(), "reused", |_| Ok(id(3))));
+    drain(&mut out);
+    assert_eq!(phase(&log), Phase::Unknown);
+    out.reset();
+    assert!(out.interrupted && out.waiting.is_empty());
+}
+
+#[test]
+fn prior_timeout_and_ack_progress_during_next_request() {
+    let mut out = Outbox::default();
+    let mut log = History::default();
+    for sequence in [1, 2] {
+        let send = move |_| Ok(id(sequence));
+        assert!(out.submit(&mut log, 7, &peer(), "old", send));
+        drain(&mut out);
+    }
+    let (release, wait) = sync_channel(1);
+    let send = move |_| {
+        wait.recv_timeout(Duration::from_secs(3)).unwrap();
+        Ok(id(3))
+    };
+    assert!(out.submit(&mut log, 7, &peer(), "new", send));
+    out.event(event(2, SendStatus::AckMatched));
+    out.event(event(3, SendStatus::LocalFailure));
+    out.poll(out.waiting[&id(1)].deadline);
+    out.event(event(1, SendStatus::AckMatched));
+    assert_eq!(log.phases()[0], Phase::Unknown);
+    assert_eq!(log.phases()[1], Phase::Terminal(SendStatus::AckMatched));
+    assert_eq!(phase(&log), Phase::Requesting);
+    release.send(()).unwrap();
+    drain(&mut out);
+    assert_eq!(phase(&log), Phase::Terminal(SendStatus::LocalFailure));
 }
