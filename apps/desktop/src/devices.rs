@@ -682,6 +682,8 @@ impl DevicesPanel {
         }
         self.draw_details(ui.ctx());
         self.draw_conversation(ui.ctx());
+        self.toast
+            .message(ui.ctx(), self.inbox.take_alert(), Instant::now());
     }
 }
 

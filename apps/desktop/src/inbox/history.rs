@@ -53,6 +53,7 @@ static NEXT_WIDGET: AtomicU64 = AtomicU64::new(0);
 
 struct Row {
     widget: u64,
+    notify: bool,
     stamp: String,
     unread: Cell<bool>,
     content: Content,
@@ -143,9 +144,10 @@ impl History {
         self.rows.push_back(row);
     }
 
-    pub(super) fn receive(&mut self, item: Incoming) {
+    pub(super) fn receive(&mut self, item: Incoming, notify: bool) {
         self.append(Row {
             widget: NEXT_WIDGET.fetch_add(1, Ordering::Relaxed),
+            notify,
             stamp: stamp(item.received),
             unread: Cell::new(true),
             content: Content::Received(item),
@@ -155,6 +157,7 @@ impl History {
     pub(super) fn send(&mut self, peer: &PeerKey, body: &str, phase: Rc<Cell<Phase>>) {
         self.append(Row {
             widget: NEXT_WIDGET.fetch_add(1, Ordering::Relaxed),
+            notify: false,
             stamp: stamp(SystemTime::now()),
             unread: Cell::new(false),
             content: Content::Sent {
@@ -163,6 +166,23 @@ impl History {
                 phase,
             },
         });
+    }
+
+    // Consume the whole burst after drawing, including rows read in this frame.
+    pub(super) fn take_alert(&mut self, enabled: bool) -> crate::toast::Alert {
+        use crate::toast::Alert;
+        let mut alert = Alert::Clear;
+        for row in &mut self.rows {
+            let fresh = std::mem::take(&mut row.notify);
+            if enabled && row.unread.get() {
+                if fresh {
+                    alert = Alert::New;
+                } else if alert == Alert::Clear {
+                    alert = Alert::Keep;
+                }
+            }
+        }
+        alert
     }
 
     pub(super) fn len(&self) -> usize {

@@ -52,6 +52,7 @@ pub struct Inbox {
     session: Option<u64>,
     history: history::History,
     clear_drafts: bool,
+    alerts: bool,
     error: Option<ReceiveError>,
 }
 
@@ -116,7 +117,7 @@ impl Inbox {
                 self.outbox.event(event);
             }
             Update::Message(item) if self.session == Some(item.message.session) => {
-                self.history.receive(item);
+                self.history.receive(item, self.alerts);
             }
             _ => return false,
         }
@@ -161,6 +162,7 @@ impl Inbox {
 
     pub fn controls(&mut self, ui: &mut egui::Ui, status: Option<TextAvailability>) {
         self.observed = status;
+        ui.checkbox(&mut self.alerts, "New message alerts (no preview)");
         if self.outbox.interrupted {
             ui.label("Previous send interrupted. Outcome unknown. No automatic resubmission.");
         }
@@ -203,6 +205,10 @@ impl Inbox {
                 _ => "Text connection ended. Messages were cleared. No automatic retry.",
             });
         }
+    }
+
+    pub fn take_alert(&mut self) -> crate::toast::Alert {
+        self.history.take_alert(self.alerts)
     }
 
     pub fn unread(&self, key: &PeerKey) -> usize {

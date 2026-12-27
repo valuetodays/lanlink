@@ -227,3 +227,34 @@ fn click(output: &egui::FullOutput, text: &str, mut frame: impl FnMut(Vec<egui::
         frame(vec![egui::Event::PointerMoved(pos), button]);
     }
 }
+
+#[test]
+fn alerts_are_opt_in_coalesced_and_never_replayed() {
+    use crate::toast::Alert;
+    let mut inbox = Inbox::default();
+    assert!(inbox.apply(Update::Accepted(7)));
+    assert!(inbox.apply(Update::Message(incoming(key(), 1))));
+    assert_eq!(inbox.take_alert(), Alert::Clear);
+    inbox.alerts = true;
+    assert_eq!(inbox.take_alert(), Alert::Keep);
+    for n in [2, 3] {
+        assert!(inbox.apply(Update::Message(incoming(key(), n))));
+    }
+    assert_eq!(inbox.take_alert(), Alert::New);
+    assert_eq!(inbox.take_alert(), Alert::Keep);
+    assert!(inbox.apply(Update::Message(incoming(key(), 4))));
+    let ctx = egui::Context::default();
+    let _ = ctx.run(egui::RawInput::default(), |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            inbox.draw(ui, &key());
+        });
+    });
+    assert_eq!(inbox.take_alert(), Alert::Clear);
+    assert!(inbox.apply(Update::Message(incoming(key(), 5))));
+    inbox.alerts = false;
+    assert_eq!(inbox.take_alert(), Alert::Clear);
+    inbox.alerts = true;
+    assert_eq!(inbox.take_alert(), Alert::Keep);
+    inbox.reset();
+    assert_eq!(inbox.take_alert(), Alert::Clear);
+}

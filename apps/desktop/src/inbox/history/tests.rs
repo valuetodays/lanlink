@@ -121,7 +121,7 @@ fn direction_limits_are_independent_and_keep_pending_status() {
     let pending = Rc::new(Cell::new(Phase::Requesting));
     history.send(&key(), "pending", Rc::clone(&pending));
     for n in 0..=RECENT as u32 {
-        history.receive(incoming(key(), n));
+        history.receive(incoming(key(), n), false);
     }
     assert!(history.evicted);
     assert_eq!(history.len(), RECENT * 2);
