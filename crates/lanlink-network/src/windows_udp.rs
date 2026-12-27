@@ -666,7 +666,17 @@ impl WindowsScopedUdp {
     /// An exclusive wildcard bind is required to receive directed broadcast.
     /// Only one such socket per port; multi-interface orchestration is later.
     pub fn bind(selection: InterfaceSelection) -> io::Result<Self> {
+        Self::bind_checked(selection, None)
+    }
+
+    pub(crate) fn bind_checked(
+        selection: InterfaceSelection,
+        review: Option<&[u8]>,
+    ) -> io::Result<Self> {
         let mut authorization = NativeAuthorization::authorize(&[selection])?;
+        if let Some(bytes) = review {
+            authorization.check_review(bytes)?;
+        }
         let subnet = Subnet::new(selection.address, selection.prefix)
             .map_err(|_| input("invalid discovery subnet"))?;
         let entry = DiscoveryAction {
