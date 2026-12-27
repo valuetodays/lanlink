@@ -43,6 +43,12 @@ lanlink-daemon --foreground --text INDEX IPV4/PREFIX NAME HOST --ack-plaintext -
 - 正常退出时记住最近的普通窗口尺寸和可用位置。系统未提供位置时使用默认定位。托盘显示和前台激活取决于桌面环境。
 - [窗口、单实例与托盘验证](docs/28-desktop-02d-window.md) 列出了状态目录、自动化范围和待实机项目。
 
+## 本地偏好
+
+- 选择 New message alerts 后，点击 Save preferences 才会跨启动保留。首次启动缺少配置时使用浅色主题、默认字号和关闭通知。
+- 普通桌面实例读取状态目录下的 `preferences/settings.json`。格式、版本或权限异常时保留原文件，修复后点击 Reload preferences from disk。配置不保存聊天正文和通信授权。
+- [本地偏好字段、示例与恢复步骤](docs/29-desktop-04a-preferences.md) 说明主题、字号、通知以及后续设置界面的接入范围。
+
 ## 桌面会话
 
 显式订阅后，双击设备查看本次订阅的消息。收件靠左，发件靠右，每条消息显示时间，发件单独显示状态。设备列表的未读数只统计仍保留的本地收件。有焦点的会话显示到底部时清除该设备的未读标记，不发送已读通知。
@@ -52,7 +58,7 @@ lanlink-daemon --foreground --text INDEX IPV4/PREFIX NAME HOST --ack-plaintext -
 - 在同一聊天窗口切换设备，最多保留 16 份非空草稿。设备列表用 [draft] 标出。满额后请先清理一份草稿。设备从有效快照中移除时丢弃对应草稿。
 - 可选择部分文字，点击 Copy 请求复制整条正文。复制的内容可能留在系统剪贴板，停止接收不会清除剪贴板。
 - 若发送失败或结果未知，点击 Retry 将原文放入同设备的空草稿。请先检查目标和内容，确认接受可能重复的风险后再点 Send again。Enter 不会直接重发。
-- New message alerts 默认关闭，开启后只显示通用提示，应用在后台时还会请求系统提示窗口需要关注。开关仅本次运行有效。
+- New message alerts 默认关闭，开启后只显示通用提示，应用在后台时还会请求系统提示窗口需要关注。未保存的开关改动仅本次运行有效。
 
 ## 文档入口
 
