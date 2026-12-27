@@ -15,7 +15,7 @@ mod history;
 mod outbox;
 mod receive;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 const MAILBOX: usize = 32;
 const RECENT: usize = 64;
@@ -52,7 +52,7 @@ pub struct Inbox {
     session: Option<u64>,
     history: history::History,
     clear_drafts: bool,
-    alerts: bool,
+    pub(crate) alerts: bool,
     error: Option<ReceiveError>,
 }
 
@@ -162,7 +162,6 @@ impl Inbox {
 
     pub fn controls(&mut self, ui: &mut egui::Ui, status: Option<TextAvailability>) {
         self.observed = status;
-        ui.checkbox(&mut self.alerts, "New message alerts (no preview)");
         if self.outbox.interrupted {
             ui.label("Previous send interrupted. Outcome unknown. No automatic resubmission.");
         }

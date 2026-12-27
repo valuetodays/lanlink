@@ -16,6 +16,7 @@ mod dialogs;
 mod draft;
 mod inbox;
 mod live_devices;
+mod preferences;
 mod shell;
 mod status;
 mod text_status;
@@ -23,6 +24,8 @@ mod toast;
 mod watch;
 
 struct Desktop {
+    // Finish an explicit save before releasing the shell instance lock.
+    preferences: preferences::Session,
     shell: shell::Shell,
     panel: StatusPanel,
     devices: LiveDevices,
@@ -65,6 +68,7 @@ impl eframe::App for Desktop {
                 self.status_dialog.open();
             }
             ui.separator();
+            self.preferences.draw(ui, self.devices.message_alerts());
             self.devices.draw(ui);
         });
         if self.exit_dialog.pending() {
@@ -101,6 +105,7 @@ fn native(smoke: bool) -> Result<(), String> {
     let Some(mut shell) = shell::Shell::launch(smoke)? else {
         return Ok(());
     };
+    let preferences = preferences::Session::open(shell.state_directory());
     let done = smoke.then(|| Arc::new(AtomicBool::new(false)));
     let app_done = done.clone();
     eframe::run_native(
@@ -111,11 +116,12 @@ fn native(smoke: bool) -> Result<(), String> {
         },
         Box::new(move |cc| {
             shell.connect(&cc.egui_ctx)?;
-            cc.egui_ctx.set_visuals(egui::Visuals::light());
             let mut panel = StatusPanel::default();
             panel.refresh();
-            let devices = LiveDevices::start();
+            let mut devices = LiveDevices::start();
+            preferences.apply(&cc.egui_ctx, devices.message_alerts());
             Ok(Box::new(Desktop {
+                preferences,
                 shell,
                 panel,
                 devices,

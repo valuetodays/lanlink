@@ -58,8 +58,24 @@ def main():
         env.update(XDG_STATE_HOME=folder, LANLINK_LOG_DIR=str(root / "logs"),
                    DBUS_SESSION_BUS_ADDRESS="unix:path=" + str(root / "absent"),
                    WINIT_X11_SCALE_FACTOR="1")
-        for _ in range(2):
+        prefs = state / "preferences"
+        exercise(sys.argv[1], env, state)
+        if prefs.exists():
+            raise AssertionError("startup created preferences without a save action")
+        prefs.mkdir(mode=0o700)
+        settings = prefs / "settings.json"
+        sentinel = b"private-preference-fixture"
+        for version in (9, 1):
+            content = (b'{"version":%d,"theme":"dark","message_alerts":true,"nickname":"%s"}'
+                       % (version, sentinel))
+            settings.write_bytes(content)
+            settings.chmod(0o600)
             exercise(sys.argv[1], env, state)
+            if settings.read_bytes() != content:
+                raise AssertionError("startup rewrote preferences")
+        if any(sentinel in log.read_bytes() for log in (root / "logs").glob("*.log")):
+            raise AssertionError("private preference reached desktop logs")
+        print("[PASS] 04A Release startup preserved absent, future and current preferences", flush=True)
     print("[PASS] 02D Release Xvfb without tray, geometry, duplicate restore and crash restart",
           flush=True)
 
