@@ -12,7 +12,7 @@ def wait_for(proc, condition, message):
     deadline = time.monotonic() + 8
     while not condition():
         if proc.poll() is not None or time.monotonic() > deadline:
-            raise AssertionError(message)
+            raise AssertionError(f"{message}, status={proc.poll()}, windows={windows()}")
         time.sleep(0.05)
 
 
