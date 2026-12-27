@@ -205,3 +205,25 @@ fn only_end_of_subscription_clears_drafts_once() {
     assert!(inbox.take_clear_drafts());
     assert!(!inbox.take_clear_drafts());
 }
+
+fn click(output: &egui::FullOutput, text: &str, mut frame: impl FnMut(Vec<egui::Event>)) {
+    let pos = output
+        .shapes
+        .iter()
+        .find_map(|shape| match &shape.shape {
+            egui::Shape::Text(label) if label.galley.text() == text => {
+                Some(label.pos + label.galley.size() * 0.5)
+            }
+            _ => None,
+        })
+        .expect("missing button");
+    for pressed in [true, false] {
+        let button = egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(vec![egui::Event::PointerMoved(pos), button]);
+    }
+}

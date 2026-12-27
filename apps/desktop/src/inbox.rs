@@ -216,9 +216,8 @@ impl Inbox {
             .count()
     }
 
-    pub fn draw(&self, ui: &mut egui::Ui, key: &PeerKey) {
-        if self.session.is_some() {
-            self.history.draw(ui, key);
-        }
+    pub fn draw(&self, ui: &mut egui::Ui, key: &PeerKey) -> Option<&str> {
+        self.session?;
+        self.history.draw(ui, key)
     }
 }

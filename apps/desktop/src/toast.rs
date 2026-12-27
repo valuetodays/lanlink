@@ -6,6 +6,7 @@ const LIFETIME: Duration = Duration::from_secs(3);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ToastKind {
+    DraftBusy,
     IpCopyRequested,
     EndpointCopyRequested,
     UpdatesConnected,
@@ -15,6 +16,7 @@ pub enum ToastKind {
 impl ToastKind {
     fn label(self) -> &'static str {
         match self {
+            Self::DraftBusy => "Retry needs an empty draft and no active composition",
             Self::IpCopyRequested => "IP address copy requested",
             Self::EndpointCopyRequested => "Endpoint copy requested",
             Self::UpdatesConnected => "Device updates connected",

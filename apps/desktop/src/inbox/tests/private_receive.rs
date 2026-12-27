@@ -51,28 +51,6 @@ fn click_receive(ctx: &egui::Context, inbox: &mut Inbox) {
     assert!(inbox.worker.is_some());
 }
 
-fn click(output: &egui::FullOutput, text: &str, mut frame: impl FnMut(Vec<egui::Event>)) {
-    let pos = output
-        .shapes
-        .iter()
-        .find_map(|shape| match &shape.shape {
-            egui::Shape::Text(label) if label.galley.text() == text => {
-                Some(label.pos + label.galley.size() * 0.5)
-            }
-            _ => None,
-        })
-        .expect("missing button");
-    for pressed in [true, false] {
-        let button = egui::Event::PointerButton {
-            pos,
-            button: egui::PointerButton::Primary,
-            pressed,
-            modifiers: egui::Modifiers::NONE,
-        };
-        frame(vec![egui::Event::PointerMoved(pos), button]);
-    }
-}
-
 fn send_and_match(ctx: &egui::Context, inbox: &mut Inbox, peer: &PeerKey) {
     let mut draft = Draft::default();
     let mut frame = |inbox: &mut Inbox, events| {
@@ -84,7 +62,9 @@ fn send_and_match(ctx: &egui::Context, inbox: &mut Inbox, peer: &PeerKey) {
         ctx.run(input, |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
                 inbox.controls(ui, Some(Active(1)));
-                inbox.draw(ui, peer);
+                if let Some(body) = inbox.draw(ui, peer) {
+                    assert!(draft.stage_retry(ctx, peer, body));
+                }
                 inbox.compose(ui, peer, true, &mut draft);
             });
         })
@@ -141,7 +121,6 @@ fn send_and_match(ctx: &egui::Context, inbox: &mut Inbox, peer: &PeerKey) {
             matches!(i.history.phases().get(index), Some(Accepted(_)))
         });
     }
-    assert!(draft.text_for(peer) == Some(""));
     println!("D06B_BOTH_ACCEPTED");
     io::stdout().flush().unwrap();
     let matched = Terminal(SendStatus::AckMatched);
@@ -152,6 +131,28 @@ fn send_and_match(ctx: &egui::Context, inbox: &mut Inbox, peer: &PeerKey) {
     until(inbox, |i| i.history.phases().get(2) == Some(&matched));
     assert_eq!(inbox.history.phases(), vec![matched; 4]);
     println!("[PASS] 06B both sends accepted, reverse ACKs matched independently");
+    io::stdout().flush().unwrap();
+
+    // Seed only the ambiguous old row. The new attempt goes through real IPC.
+    use crate::inbox::outbox::Phase::Unknown;
+    use std::cell::Cell;
+    use std::rc::Rc;
+    let old = Rc::new(Cell::new(Unknown));
+    inbox.history.send(peer, "retry-测试", Rc::clone(&old));
+    let _ = frame(inbox, vec![]);
+    let output = frame(inbox, vec![]);
+    click(&output, "Retry", |events| {
+        let _ = frame(inbox, events);
+    });
+    let output = frame(inbox, vec![]);
+    assert_eq!(inbox.history.phases().len(), 5);
+    click(&output, "Send again", |events| {
+        let _ = frame(inbox, events);
+    });
+    until(inbox, |i| i.history.phases().get(5) == Some(&matched));
+    assert_eq!(old.get(), Unknown);
+    assert!(draft.text_for(peer) == Some(""));
+    println!("[PASS] 06C synthetic unknown row, explicit retry via IPC and independent ACK");
     io::stdout().flush().unwrap();
 }
 

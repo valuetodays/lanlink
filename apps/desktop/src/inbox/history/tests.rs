@@ -193,3 +193,76 @@ fn oldest_in_flight_row_survives_outbound_eviction() {
     history.send(&key(), "another", Rc::new(Cell::new(Phase::Denied)));
     assert!(history.phases().iter().all(|p| *p == Phase::Denied));
 }
+
+#[test]
+fn copy_only_requests_exact_body_and_retry_only_stages_the_failed_row() {
+    let ctx = egui::Context::default();
+    let mut history = History::default();
+    let body = "one\n二";
+    let phase = Rc::new(Cell::new(Phase::Denied));
+    history.send(&key(), body, Rc::clone(&phase));
+    let frame = |events| {
+        let mut retry = None;
+        let input = egui::RawInput {
+            events,
+            ..Default::default()
+        };
+        let output = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                retry = history.draw(ui, &key());
+            });
+        });
+        (output, retry)
+    };
+    let (output, retry) = frame(vec![]);
+    assert!(retry.is_none() && output.platform_output.commands.is_empty());
+    let mut copies = 0;
+    crate::inbox::tests::click(&output, "Copy", |events| {
+        let (output, retry) = frame(events);
+        assert!(retry.is_none());
+        for command in output.platform_output.commands {
+            if let egui::OutputCommand::CopyText(text) = command {
+                assert!(text == body);
+                copies += 1;
+            }
+        }
+    });
+    assert_eq!(copies, 1);
+    let mut staged = 0;
+    crate::inbox::tests::click(&output, "Retry", |events| {
+        let (output, retry) = frame(events);
+        assert!(output.platform_output.commands.is_empty());
+        if let Some(text) = retry {
+            assert!(text == body);
+            staged += 1;
+        }
+    });
+    assert_eq!(staged, 1);
+    assert_eq!(history.phases(), [Phase::Denied]);
+}
+
+#[test]
+fn retry_excludes_live_requests_and_successes() {
+    let id = MessageId {
+        session: 7,
+        sequence: 1,
+    };
+    for phase in [
+        Phase::Requesting,
+        Phase::Accepted(id),
+        Phase::Terminal(SendStatus::AckMatched),
+        Phase::Terminal(SendStatus::SentWithoutAck),
+    ] {
+        assert!(!phase.retryable());
+    }
+    for phase in [
+        Phase::NotStarted,
+        Phase::Denied,
+        Phase::Unknown,
+        Phase::Terminal(SendStatus::LocalFailure),
+        Phase::Terminal(SendStatus::ExpiredUnsent),
+        Phase::Terminal(SendStatus::CancelledUnsent),
+    ] {
+        assert!(phase.retryable());
+    }
+}

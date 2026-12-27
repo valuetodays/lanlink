@@ -10,6 +10,7 @@ mod input;
 
 #[derive(Default)]
 struct Body {
+    retry: bool,
     text: String,
     rejection: Option<&'static str>,
 }
@@ -126,6 +127,28 @@ impl Draft {
         }
     }
 
+    pub fn stage_retry(&mut self, ctx: &egui::Context, peer: &PeerKey, body: &str) -> bool {
+        if self.saved.len() >= LIMIT
+            || self.text_for(peer) != Some("")
+            || body.trim().is_empty()
+            || ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Ime(_))))
+        {
+            return false;
+        }
+        let mut candidate = Body::default();
+        if candidate.insert_text(body, 0) == 0 {
+            return false;
+        }
+        candidate.retry = true;
+        self.body = candidate;
+        reset_editor(ctx);
+        true
+    }
+
+    pub fn retrying(&self) -> bool {
+        self.body.retry
+    }
+
     fn finish_edit(&mut self, before: String) -> bool {
         if let Some(reason) = self.body.rejection.take() {
             // Replacing a selection deletes it before insert_text. Roll back
@@ -136,6 +159,9 @@ impl Draft {
         }
         if before != self.body.text {
             self.warning = None;
+            if self.body.text.is_empty() {
+                self.body.retry = false;
+            }
         }
         true
     }
@@ -163,7 +189,11 @@ impl Draft {
             ui.label("16 drafts in use. Clear a marked draft to start another.");
             return false;
         }
-        ui.label("Draft · Enter to send · Shift+Enter for a new line");
+        if self.retrying() {
+            ui.label("Possible duplicate. Check the recipient and text, then click Send again.");
+        } else {
+            ui.label("Draft · Enter to send · Shift+Enter for a new line");
+        }
         ui.small("Switching keeps drafts. Closing clears this one. Stop or disconnect clears all.");
         let enter = self.input.prepare(ui);
         let before = self.body.text.clone();
@@ -200,7 +230,7 @@ impl Draft {
         if let Some(reason) = self.warning {
             ui.label(reason);
         }
-        enter && ui.memory(|m| m.has_focus(editor_id()))
+        enter && !self.retrying() && ui.memory(|m| m.has_focus(editor_id()))
     }
 }
 
@@ -215,6 +245,28 @@ mod tests {
             sender_name: b"demo".to_vec(),
             sender_host: host.to_vec(),
         }
+    }
+
+    #[test]
+    fn retry_preserves_existing_edits_and_stays_explicit_across_switches() {
+        let ctx = egui::Context::default();
+        let mut draft = Draft::default();
+        let first = peer(b"first");
+        let second = peer(b"second");
+        draft.bind(&ctx, Some(&first));
+        assert!(!draft.stage_retry(&ctx, &second, "other"));
+        assert!(!draft.stage_retry(&ctx, &first, "bad\0body"));
+        draft.input.blocked = true;
+        assert!(!draft.stage_retry(&ctx, &first, "ime"));
+        draft.input.blocked = false;
+        assert!(draft.stage_retry(&ctx, &first, "one\n二"));
+        assert!(!draft.stage_retry(&ctx, &first, "replace"));
+        draft.bind(&ctx, Some(&second));
+        assert!(!draft.retrying());
+        draft.bind(&ctx, Some(&first));
+        assert!(draft.retrying() && draft.text_for(&first) == Some("one\n二"));
+        draft.submitted(&ctx);
+        assert!(!draft.retrying());
     }
 
     #[test]

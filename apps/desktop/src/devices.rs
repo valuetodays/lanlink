@@ -511,7 +511,11 @@ impl DevicesPanel {
                     ui.separator();
                     let key = row.key.clone();
                     let online = row.peer.state == PeerState::Online;
-                    self.inbox.draw(ui, &key);
+                    if let Some(body) = self.inbox.draw(ui, &key)
+                        && !self.draft.stage_retry(ctx, &key, body)
+                    {
+                        self.toast.show(ToastKind::DraftBusy, Instant::now());
+                    }
                     self.inbox.compose(ui, &key, online, &mut self.draft);
                 } else {
                     ui.label("Refreshing device observation...");

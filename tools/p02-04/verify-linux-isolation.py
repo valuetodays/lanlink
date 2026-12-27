@@ -262,6 +262,13 @@ def peer(network, name, host_ns):
             elif command == "desktop-first-ack":
                 sock.sendto(b"1:205:allowed:host:33:6\0", (network + ".1", PORT))
                 print("ACK-6", flush=True)
+            elif command == "desktop-retry":
+                data, source = receive_peer(sock, network, name, 3)
+                require(source == (network + ".1", PORT)
+                        and data == "1:8:fixture:host:8388896:retry-测试\0".encode(),
+                        "06C unexpected explicit retry")
+                sock.sendto(b"1:206:allowed:host:33:8\0", (network + ".1", PORT))
+                print("ACK-8", flush=True)
             elif command == "ipc-outbound":
                 data, source = receive_peer(sock, network, name, 3)
                 require(source == (network + ".1", PORT)
@@ -919,6 +926,9 @@ def verify_bound_ipc(binary, env, processes, allowed, denied, scenario, desktop=
             require(command_line(allowed, "desktop-first-ack") == "ACK-6", "06B first ACK failed")
             prefix += candidate_active_prefix(client, marker=b"[PASS] 06B both sends accepted, "
                                                             b"reverse ACKs matched independently\n")
+            require(command_line(allowed, "desktop-retry") == "ACK-8", "06C retry failed")
+            prefix += candidate_active_prefix(client, marker=b"[PASS] 06C synthetic unknown row, "
+                                                            b"explicit retry via IPC and independent ACK\n")
         require(command_line(allowed, "candidate-revoke") == "SENT", "peer EXIT failed")
     else:
         require(scenario == "ipc-kill" and client.poll() is None,

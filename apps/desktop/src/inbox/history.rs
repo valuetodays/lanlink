@@ -6,6 +6,7 @@ use lanlink_core::peer_table::PeerKey;
 use std::cell::Cell;
 use std::collections::VecDeque;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::SystemTime;
 use time::{OffsetDateTime, UtcOffset};
 
@@ -47,7 +48,11 @@ enum Content {
     },
 }
 
+// Preserve button identity across evictions, session resets and peer switches.
+static NEXT_WIDGET: AtomicU64 = AtomicU64::new(0);
+
 struct Row {
+    widget: u64,
     stamp: String,
     unread: Cell<bool>,
     content: Content,
@@ -74,7 +79,8 @@ impl Row {
         }
     }
 
-    fn draw(&self, ui: &mut egui::Ui) {
+    fn draw(&self, ui: &mut egui::Ui) -> Option<&str> {
+        let mut retry = false;
         let (side, role, body, status) = match &self.content {
             Content::Received(item) => (egui::Align::Min, "Received", &item.message.body, None),
             Content::Sent { body, phase, .. } => {
@@ -95,7 +101,17 @@ impl Row {
                 .show(ui, |ui| {
                     ui.set_max_width(width);
                     ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
-                        ui.small(format!("{role} · {}", self.stamp));
+                        ui.horizontal_wrapped(|ui| {
+                            ui.small(format!("{role} · {}", self.stamp));
+                            if ui.small_button("Copy").clicked() {
+                                ui.ctx().copy_text(body.clone());
+                            }
+                            if let Content::Sent { phase, .. } = &self.content
+                                && phase.get().retryable()
+                            {
+                                retry = ui.small_button("Retry").clicked();
+                            }
+                        });
                         ui.add(egui::Label::new(body.as_str()).wrap().selectable(true));
                         if let Some(label) = status {
                             ui.small(label);
@@ -103,6 +119,7 @@ impl Row {
                     });
                 });
         });
+        retry.then_some(body.as_str())
     }
 }
 
@@ -128,6 +145,7 @@ impl History {
 
     pub(super) fn receive(&mut self, item: Incoming) {
         self.append(Row {
+            widget: NEXT_WIDGET.fetch_add(1, Ordering::Relaxed),
             stamp: stamp(item.received),
             unread: Cell::new(true),
             content: Content::Received(item),
@@ -136,6 +154,7 @@ impl History {
 
     pub(super) fn send(&mut self, peer: &PeerKey, body: &str, phase: Rc<Cell<Phase>>) {
         self.append(Row {
+            widget: NEXT_WIDGET.fetch_add(1, Ordering::Relaxed),
             stamp: stamp(SystemTime::now()),
             unread: Cell::new(false),
             content: Content::Sent {
@@ -175,11 +194,11 @@ impl History {
             .count()
     }
 
-    pub(super) fn draw(&self, ui: &mut egui::Ui, key: &PeerKey) {
+    pub(super) fn draw(&self, ui: &mut egui::Ui, key: &PeerKey) -> Option<&str> {
         let mut messages = self.rows.iter().filter(|row| row.peer() == key).peekable();
         if messages.peek().is_none() {
             ui.small("No recent messages for this device.");
-            return;
+            return None;
         }
         let area = egui::ScrollArea::vertical()
             .id_salt((
@@ -192,9 +211,13 @@ impl History {
             .max_height(260.0)
             .stick_to_bottom(true)
             .show(ui, |ui| {
+                let mut retry = None;
                 for row in messages {
-                    row.draw(ui);
+                    if let Some(body) = ui.push_id(row.widget, |ui| row.draw(ui)).inner {
+                        retry = Some(body);
+                    }
                 }
+                retry
             });
 
         let bottom = area.state.offset.y + area.inner_rect.height();
@@ -209,5 +232,6 @@ impl History {
                 }
             }
         }
+        area.inner
     }
 }
