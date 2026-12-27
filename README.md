@@ -45,9 +45,11 @@ lanlink-daemon --foreground --text INDEX IPV4/PREFIX NAME HOST --ack-plaintext -
 
 ## 本地偏好
 
-- 选择 New message alerts 后，点击 Save preferences 才会跨启动保留。首次启动缺少配置时使用浅色主题、默认字号和关闭通知。
+- 点击 Settings 打开设置。Profile 修改本机昵称和设备显示名，Appearance 选择浅色、深色或跟随系统，并可将字号设为 12～24 逻辑点。Notifications 设置无正文预览的消息提醒。
+- 点击 Save settings 一次保存各页修改。未提交时点击 Cancel 或按 Esc 放弃编辑。昵称和设备名只在本机展示。保存设置不会开启发现或订阅消息。
+- 主窗口的 New message alerts 可临时切换提醒，点击 Save preferences 或在设置中保存即可跨启动保留。首次启动缺少配置时使用浅色主题、默认字号和关闭通知。
 - 普通桌面实例读取状态目录下的 `preferences/settings.json`。格式、版本或权限异常时保留原文件，修复后点击 Reload preferences from disk。配置不保存聊天正文和通信授权。
-- [本地偏好字段、示例与恢复步骤](docs/29-desktop-04a-preferences.md) 说明主题、字号、通知以及后续设置界面的接入范围。
+- [本地偏好字段、示例与恢复步骤](docs/29-desktop-04a-preferences.md)及[设置窗口操作与验证](docs/30-desktop-04b-settings.md)。
 
 ## 桌面会话
 
