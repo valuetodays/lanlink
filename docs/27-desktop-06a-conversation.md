@@ -65,3 +65,19 @@
 - 沿用一条 IPC 提交工作槽。受理后释放提交槽，允许下次显式发送，无须等待 ACK。跨会话合计最多 8 条在途，含提交中的一条。提交中或满额时保留草稿，不排队、不重放。每条独立以 session/sequence 和单调截止时间关联。较早消息的终态可在新请求等待受理期间到达。迟到、重复、错号不得覆盖另一个结果。清空后旧请求结果仍须丢弃。
 - 64 条发件上限内优先淘汰最早已结束的记录，保留全部在途。收件独立上限不变。设备列表标明当前保留的本地未读收件数，完整设备键隔离。仅应用有焦点、对应可交互会话显示到底部时清除该会话角标。上翻、隐藏、其他设备、发件与 ACK 均不得误清。淘汰、断线、清空后不保留孤立计数，不发已读通知。
 - 增加连续提交、逆序终态、超时、容量、关闭和未读回归，沿用双平台 PR 与独立 Main 产品、Desktop 门禁。多草稿和手动重发仍留 06C。
+
+## 9. Desktop 06B 自动化证据
+
+[PR #169](https://github.com/valuetodays/lanlink/pull/169) 提交 `43cebb0a12eee89a72f36739ae442ebeee61ff75` 的 [产品 #479](https://github.com/valuetodays/lanlink/actions/runs/52069272401) 与 [Desktop #187](https://github.com/valuetodays/lanlink/actions/runs/52069272308) 均通过。合并提交 `4d7a3d2eeea5bf0346ffdcc1224c2d61c333e9ce` 独立运行的 [Main 产品 #480](https://github.com/valuetodays/lanlink/actions/runs/52069747314) 与 [Desktop #188](https://github.com/valuetodays/lanlink/actions/runs/52069747337) 均通过。
+
+| Main 常规测试 | Windows Server 2022 | Ubuntu 22.04 |
+| --- | --- | --- |
+| Desktop | 78 passed / 0 ignored | 78 passed / 1 ignored |
+| 06B 新增，已计入 Desktop | 4/4 | 4/4 |
+| CLI / Core / IPC client | 23 / 186 / 36 通过 | 23 / 187 / 32 通过 |
+| Daemon | 68 passed / 3 ignored | 77 passed / 4 ignored |
+| Network | 76 passed / 2 ignored | 70 passed / 2 ignored |
+
+- 新增测试覆盖 8 条在途上限及释放、拒绝复用编号、逆序与重复终态、下一次提交期间的早到事件和独立超时、在途发件保留、按完整设备键隔离未读数、失焦和禁用时保留角标、收件淘汰与清空。
+- [Ubuntu Desktop 日志](https://github.com/valuetodays/lanlink/actions/runs/52069747337/job/161001601957) 中，常规测试忽略的隔离专项已单独执行通过，控制器用时 2.770 秒。在既有按钮和组合输入发送之后，连续通过 egui 发送 6、7，两个请求均受理后才由隔离 UDP 对端确认 7。此时 6 仍等待，确认 6 后四条发件均匹配。撤销后清空记录，退出时端口释放，持久编号恢复至 4097。CLI 隔离和正式 Release 双进程回归分别用时 3.923、6.128 秒。
+- 此处逆序确认验证本地关联，不证明身份、送达或已读。仅有显式订阅期间的内存记录。06B 取代 §2、§4 的单条在途限制，切换设备仍清空草稿。下一批为 06C。实机继续暂缓，§1 的授权和验收边界不变。
