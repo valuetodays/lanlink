@@ -41,8 +41,11 @@ impl Editor {
         let size = ctx.content_rect().size();
         let result = egui::Modal::new(self.id).show(ctx, |ui| {
             ui.set_width((size.x - 48.0).clamp(160.0, 500.0));
+            // Reserve room for validation and recovery controls as pages change.
+            let height = (size.y - 64.0).clamp(100.0, 420.0);
+            ui.set_height(height);
             egui::ScrollArea::vertical()
-                .max_height((size.y - 64.0).max(100.0))
+                .max_height(height)
                 .show(ui, |ui| self.contents(ui, busy, error))
                 .inner
         });

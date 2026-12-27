@@ -155,9 +155,9 @@ mod settings {
             self.frame(vec![]);
             self.frame(vec![]);
             let output = self.frame(vec![]);
-            let visible = output.shapes.iter().any(|shape| {
-                matches!(&shape.shape, egui::Shape::Text(t) if t.galley.text() == label)
-            });
+            let visible = output.shapes.iter().any(
+                |shape| matches!(&shape.shape, egui::Shape::Text(t) if t.galley.text() == label),
+            );
             assert!(visible, "missing settings control {label}");
             click(&output, label, |events| {
                 self.frame(events);
