@@ -1,0 +1,34 @@
+{
+  "x86_64-pc-windows-msvc": {
+    "commit": "c2137ac7ddfc38d650c863189b18857a2f91a764",
+    "version": "0.1.0-dev",
+    "product": {
+      "run": "52117552382",
+      "attempt": "1",
+      "artifact": "17978579301",
+      "sha256": "e4bf62a8f128de009f75c1d672b9d806509a3901a3cfca899476784487486181"
+    },
+    "desktop": {
+      "run": "52117552414",
+      "attempt": "1",
+      "artifact": "17979846607",
+      "sha256": "10c61e3e091673ce43191c4c90ac1f614c52ac13b76c00fe9bddf78da0b12611"
+    }
+  },
+  "x86_64-unknown-linux-gnu": {
+    "commit": "c2137ac7ddfc38d650c863189b18857a2f91a764",
+    "version": "0.1.0-dev",
+    "product": {
+      "run": "52117552382",
+      "attempt": "1",
+      "artifact": "17979148940",
+      "sha256": "e0e7a4c1d224f5037094529f4bb1c620aa18a17f97f95bcb9b2e5ef0907a3420"
+    },
+    "desktop": {
+      "run": "52117552414",
+      "attempt": "1",
+      "artifact": "17980040644",
+      "sha256": "74de351eaca0cd5d02d801d2e438b0a5c0e86db25befbbcbc02c70b90657722b"
+    }
+  }
+}
