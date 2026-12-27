@@ -102,3 +102,180 @@ fn read_only_probe_and_concurrent_requests_do_not_publish_another_save() {
     drop(session);
     assert!(Document::load(&root.path()).unwrap().value.message_alerts);
 }
+
+mod settings {
+    use super::*;
+    use crate::inbox::tests::click;
+    use model::Theme;
+
+    struct Window {
+        session: Session,
+        ctx: egui::Context,
+        alerts: bool,
+        root: Sandbox,
+    }
+
+    impl Window {
+        fn new() -> Self {
+            let root = Sandbox::new();
+            let session = Session::open(Some(&root.0));
+            let ctx = egui::Context::default();
+            let mut alerts = false;
+            session.apply(&ctx, &mut alerts);
+            Self {
+                session,
+                ctx,
+                alerts,
+                root,
+            }
+        }
+
+        fn frame(&mut self, events: Vec<egui::Event>) -> egui::FullOutput {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(680.0, 540.0),
+                )),
+                events,
+                ..Default::default()
+            };
+            self.ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    if self.session.editing() {
+                        ui.disable();
+                    }
+                    self.session.draw(ui, &mut self.alerts);
+                });
+                self.session.dialog(ctx);
+            })
+        }
+
+        fn press(&mut self, label: &str) {
+            // Allow the modal to measure and center the current page.
+            self.frame(vec![]);
+            self.frame(vec![]);
+            let output = self.frame(vec![]);
+            let visible = output.shapes.iter().any(
+                |shape| matches!(&shape.shape, egui::Shape::Text(t) if t.galley.text() == label),
+            );
+            assert!(visible, "missing settings control {label}");
+            click(&output, label, |events| {
+                self.frame(events);
+            });
+        }
+
+        fn draft(&mut self) -> &mut Preferences {
+            &mut self.session.editor.as_mut().unwrap().draft
+        }
+
+        fn finish(&mut self) {
+            wait(&mut self.session, &self.ctx, &mut self.alerts);
+        }
+    }
+
+    #[test]
+    fn pages_commit_together_only_after_save_and_survive_restart() {
+        let mut window = Window::new();
+        window.press("Settings");
+        window.draft().nickname = "示例昵称".into();
+        window.draft().device_alias = "测试终端".into();
+        window.press("Appearance");
+        window.press("Dark");
+        window.press("Custom size");
+        window.press("Notifications");
+        window.press("Show new message alerts");
+        assert!(!window.alerts && !window.ctx.style().visuals.dark_mode);
+        assert!(!window.root.path().exists());
+        window.press("Save settings");
+        window.finish();
+        assert!(window.session.saved && !window.session.editing());
+        assert!(window.alerts && window.ctx.style().visuals.dark_mode);
+        let body = window.ctx.style().text_styles[&egui::TextStyle::Body].size;
+        assert!((body - 16.0).abs() < 0.001);
+        let restored = Session::open(Some(&window.root.0));
+        let value = &restored.current.value;
+        assert_eq!(value.nickname, "示例昵称");
+        assert_eq!(value.device_alias, "测试终端");
+        assert!(value.message_alerts && value.theme == Theme::Dark);
+        assert_eq!(value.font_size, Some(16));
+    }
+
+    #[test]
+    fn cancel_and_escape_preserve_temporary_alerts_without_writing() {
+        let mut window = Window::new();
+        window.alerts = true;
+        window.press("Settings");
+        assert!(window.draft().message_alerts);
+        window.draft().nickname = "temporary".into();
+        window.press("Notifications");
+        window.press("Show new message alerts");
+        assert!(!window.draft().message_alerts);
+        window.press("Cancel");
+        assert!(!window.session.editing() && window.alerts);
+        window.press("Settings");
+        assert!(window.draft().nickname.is_empty());
+        window.press("Appearance");
+        window.press("System");
+        assert!(window.draft().theme == Theme::System);
+        window.frame(vec![egui::Event::Key {
+            key: egui::Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }]);
+        assert!(!window.session.editing() && window.alerts);
+        assert!(window.session.current.value.theme == Theme::Light);
+        assert!(!window.root.path().exists());
+    }
+
+    #[test]
+    fn invalid_profile_blocks_other_pages_until_corrected() {
+        let mut window = Window::new();
+        window.press("Settings");
+        window.draft().device_alias = "字".repeat(65);
+        window.press("Appearance");
+        window.press("Save settings");
+        assert!(window.session.editing() && window.session.work.is_none());
+        assert!(!window.root.path().exists());
+        window.press("Profile");
+        window.draft().device_alias.pop();
+        window.press("Save settings");
+        window.finish();
+        assert!(window.session.saved);
+        assert_eq!(window.session.current.value.device_alias, "字".repeat(64));
+    }
+
+    #[test]
+    fn conflict_keeps_draft_until_explicit_reload() {
+        let mut window = Window::new();
+        window.press("Settings");
+        window.draft().nickname = "local".into();
+        let mut external = Document::default();
+        external.value.nickname = "external".into();
+        external.value.message_alerts = true;
+        let directory = window.root.path();
+        external.save(&directory).unwrap();
+        window.press("Save settings");
+        window.finish();
+        assert_eq!(window.session.error, Some(Failure::Changed));
+        assert_eq!(window.draft().nickname, "local");
+        assert!(!window.alerts && window.session.current.value.nickname.is_empty());
+        let output = window.frame(vec![]);
+        assert!(!output.shapes.iter().any(|shape| {
+            matches!(&shape.shape, egui::Shape::Text(t) if t.galley.text() == "Save settings")
+        }));
+        window.session.start(false, true);
+        assert!(window.session.work.is_none());
+        assert!(window.session.editing(), "conflict closed the editor");
+        assert_eq!(window.draft().nickname, "local");
+        assert_eq!(
+            Document::load(&directory).unwrap().value.nickname,
+            "external"
+        );
+        window.press("Reload from disk");
+        window.finish();
+        assert!(window.alerts && !window.session.editing());
+        assert_eq!(window.session.current.value.nickname, "external");
+    }
+}

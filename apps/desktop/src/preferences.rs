@@ -1,8 +1,11 @@
 //! Ordinary GUI owners only. One background slot; no network side effects.
+mod editor;
 mod model;
 mod store;
 
+use editor::{Action, Editor};
 use eframe::egui;
+use model::Preferences;
 use std::path::{Path, PathBuf};
 use std::thread::{self, JoinHandle};
 use store::Document;
@@ -50,6 +53,8 @@ pub struct Session {
     error: Option<Failure>,
     work: Option<Work>,
     saved: bool,
+    editor: Option<Editor>,
+    generation: u64,
 }
 
 impl Session {
@@ -66,6 +71,8 @@ impl Session {
             error,
             work: None,
             saved: false,
+            editor: None,
+            generation: 0,
         }
     }
 
@@ -75,6 +82,12 @@ impl Session {
     }
 
     fn start(&mut self, reload: bool, alerts: bool) {
+        let mut value = self.current.value.clone();
+        value.message_alerts = alerts;
+        self.submit(reload, value);
+    }
+
+    fn submit(&mut self, reload: bool, value: Preferences) {
         let Some(dir) = self.directory.clone() else {
             return;
         };
@@ -83,7 +96,7 @@ impl Session {
         }
         self.saved = false;
         let mut doc = self.current.clone();
-        doc.value.message_alerts = alerts;
+        doc.value = value;
         let worker = thread::Builder::new()
             .name("desktop-preferences".to_owned())
             .spawn(move || {
@@ -111,11 +124,41 @@ impl Session {
                 self.current = doc;
                 self.error = None;
                 self.saved = !work.reload;
-                if work.reload {
-                    self.apply(ctx, alerts);
-                }
+                self.editor = None;
+                self.apply(ctx, alerts);
             }
             Err(reason) => self.error = Some(reason),
+        }
+    }
+
+    pub fn editing(&self) -> bool {
+        self.editor.is_some()
+    }
+
+    fn edit(&mut self, alerts: bool) {
+        if self.directory.is_none() || self.work.is_some() || self.editing() {
+            return;
+        }
+        let mut draft = self.current.value.clone();
+        draft.message_alerts = alerts;
+        // Keep text-edit undo state separate across cancelled sessions.
+        self.generation = self.generation.wrapping_add(1);
+        self.editor = Some(Editor::new(draft, self.generation));
+        self.saved = false;
+    }
+
+    pub fn dialog(&mut self, ctx: &egui::Context) {
+        let Some(editor) = &mut self.editor else {
+            return;
+        };
+        match editor.show(ctx, self.work.is_some(), self.error) {
+            Action::Cancel => self.editor = None,
+            Action::Save => {
+                let draft = editor.draft.clone();
+                self.submit(false, draft);
+            }
+            Action::Reload => self.start(true, false),
+            Action::None => {}
         }
     }
 
@@ -124,6 +167,24 @@ impl Session {
             return;
         }
         self.poll(ui.ctx(), alerts);
+        if self.editing() {
+            return;
+        }
+        ui.horizontal_wrapped(|ui| {
+            if ui
+                .add_enabled(self.work.is_none(), egui::Button::new("Settings"))
+                .clicked()
+            {
+                self.edit(*alerts);
+            }
+            let value = &self.current.value;
+            if !value.nickname.is_empty() {
+                ui.add(egui::Label::new(format!("Nickname: {}", value.nickname)).truncate());
+            }
+            if !value.device_alias.is_empty() {
+                ui.add(egui::Label::new(format!("Device: {}", value.device_alias)).truncate());
+            }
+        });
         ui.add_enabled(
             self.work.is_none(),
             egui::Checkbox::new(alerts, "New message alerts (no preview)"),
