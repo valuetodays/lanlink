@@ -90,3 +90,6 @@ fn ensure_private(path: &Path) -> io::Result<()> {
     }
     private_fs::verify_directory(path)
 }
+
+#[cfg(test)]
+mod tests;
