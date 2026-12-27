@@ -49,3 +49,11 @@ GUI 是主入口，CLI 供调试、自动化和无桌面环境使用。只由 Da
 每批按精确 PR head 检查 Windows / Ubuntu 产品与 Desktop 两套 workflow，全部成功才合并，再检查独立 main push、关键日志和 ignored 专项，补入本文。仅文档受 Desktop 路径过滤时单列最近实际代码证据。新增验证入口必须触发对应工作流。失败和未执行项分开列示。
 
 [P02 固定 #249](https://github.com/valuetodays/lanlink/actions/runs/51605936870) 保留 `e1ccdec2707f083abcad0da9c7c93197f1a58e8f`，P03 不得替换。B3、普通账户、物理断链、飞秋、Windows D2c 私网正例与多网卡授权、中文输入法/字体/候选窗、跨机双入口、托盘通知、剪贴板、多屏和 DPI 暂缓。Windows 正式文本启动继续拒绝。P02、P03 保持开放，不扩到图片、文件、群聊或持久历史。
+
+## 4. A1 实际证据
+
+[PR #188](https://github.com/valuetodays/lanlink/pull/188) head `5e64fe077156cb23d67e15135922cf9ba36a88cb`，产品 [#530](https://github.com/valuetodays/lanlink/actions/runs/52115292872)、Desktop [#219](https://github.com/valuetodays/lanlink/actions/runs/52115292819)。独立 main `48ef3e8e353cee2d02055b2d4848c8287eca5ba1`，产品 [#531](https://github.com/valuetodays/lanlink/actions/runs/52116041657)、Desktop [#220](https://github.com/valuetodays/lanlink/actions/runs/52116041707)。两轮 Windows 和 Ubuntu 均成功。
+
+- [Windows](https://github.com/valuetodays/lanlink/actions/runs/52116041707/job/161149749799) 和 [Ubuntu](https://github.com/valuetodays/lanlink/actions/runs/52116041707/job/161149749627) 的 Release 进程脚本分别为 14.547 秒、47.855 秒。含既有专项，不能当作重连延迟。两端均记录 A1 通过，正常退出路径仍在。
+- 在专用 CI 账户启动默认 Daemon，同一 Desktop live probe 观察 ABSENT、CONNECTED、LOST、RECONNECTED。自有进程强退前和新进程就绪后各查两次 textstatus，均 disabled 且 session 为空。receivetext 和 sendtext 均退出 4，stdout 为空，stderr 为 ACCESS_DENIED。CLI 日志存在且未发现测试正文、目标地址和指定名称编码。
+- 常规 Rust 计数与 [04B6 §8.2](30-desktop-04b-settings.md) 一致。两平台均保留两轮 31 槽位和 512 条有序最大键事件压力回归。仅普通设备观察重连，不开启文本。P02 #249、实机与 Windows D2c 保留。
