@@ -1,4 +1,4 @@
-# 27 · Desktop 06A 会话消息与后续研发顺序
+# 27 · Desktop 06A～06C 会话消息与后续研发顺序
 
 2026-12-27 维护者确认。基线为 [PR #166](https://github.com/valuetodays/lanlink/pull/166) 合并提交 `c2601482d809e7aaa1cf4ff68943b4f9f0002515`，产品 Main #473，最近实际 Desktop #183。本文先确定计划，门禁结果另行记录。沿用 [Desktop 功能表](25-parallel-development-and-desktop-plan.md) §0 和 [P03 交接](26-phase-03-implementation-plan.md) §68。
 
@@ -91,3 +91,21 @@
 3. **失败重发**。仅对本机失败、拒绝、未启动、未提交或结果未知的发件显示 Retry。只能放入同设备的空草稿，不能覆盖编辑或输入法合成。保留原记录，提示可能重复，须另行点击 Send again，Enter 不确认。沿用在线状态、同一有效订阅、权限、在途上限及独立编号，不自动重放。
 4. **新消息通知**。本次应用运行内显式开关，默认关闭。合并尚未查看的新入站事件，使用不含正文和身份的窗口提示。后台额外请求系统提示窗口需要关注。不开启声音、不抢焦点，不回放旧未读，不以 ACK 触发。系统实际呈现及剪贴板留待实机，设置持久化留待 04A/B。
 5. **门禁**。双平台 egui 合成输入、完整键和容量边界、异常清理、复制请求、重发保护与通知正反例。保留 Ubuntu 私有 IPC/UDP 的按钮、输入法、多条在途和逆序 ACK 回归。按精确 PR、独立 Main 的产品和 Desktop 工作流分别归档。继续暂缓实机，不推进 02D 或后续阶段。
+
+## 11. Desktop 06C 自动化证据
+
+[PR #171](https://github.com/valuetodays/lanlink/pull/171) 首轮 [Desktop #189](https://github.com/valuetodays/lanlink/actions/runs/52072046636) 在 Windows 和 Ubuntu 均报 E0603。合成点击辅助函数的可见范围未覆盖同级测试模块，调整为测试模块内的 pub(super) 后重新执行完整门禁，未跳过检查。
+
+修复提交 `7d8e6632582e8aa57e90e59ad1c16d4424a01cd0` 的 [PR 产品 #485](https://github.com/valuetodays/lanlink/actions/runs/52072204270)、[Desktop #190](https://github.com/valuetodays/lanlink/actions/runs/52072204319) 均通过。合并提交 `92395e236f98ad952b6b6ac9ada8c5c3ed9c2a64` 的 [Main 产品 #486](https://github.com/valuetodays/lanlink/actions/runs/52072728417)、[Desktop #191](https://github.com/valuetodays/lanlink/actions/runs/52072728405) 独立通过。
+
+| Main 常规测试 | Windows Server 2022 | Ubuntu 22.04 |
+| --- | --- | --- |
+| Desktop | 87 passed / 0 ignored | 87 passed / 1 ignored |
+| 06C 新增，计入 Desktop | 9/9 | 9/9 |
+| CLI / Core / IPC client | 23 / 186 / 36 通过 | 23 / 187 / 32 通过 |
+| Daemon | 68 passed / 3 ignored | 77 passed / 4 ignored |
+| Network | 76 passed / 2 ignored | 70 passed / 2 ignored |
+
+- 桌面测试检查完整键、草稿容量及释放、校验拒绝、断流清理信号、保留已有草稿、重发资格及 Enter 防误发、复制正文、通知开关、合并提示与窗口关注请求。只验证 egui 命令，尚未验证真实系统剪贴板与窗口提示。通知采用应用内 Toast 和无焦点时的系统窗口关注请求，不含原生通知中心推送。
+- [Ubuntu Desktop 日志](https://github.com/valuetodays/lanlink/actions/runs/52072728405/job/161011019454) 中的 ignored 隔离专项已独立执行通过，控制器耗时 3.019 秒。延续按钮、输入法、6/7 逆序 ACK，在测试内插入一条合成的结果未知记录，点击 Retry 后发件数未增加，再点击 Send again。真实 IPC、Daemon 和隔离 UDP 对端核对编号 8 和完整 UTF-8 报文。新记录匹配 ACK，旧记录保持未知。此步骤没有模拟或声称发生真实断链。会话撤销、端口释放和持久编号恢复至 4097 通过。
+- CLI 隔离及正式 Release 双进程回归分别耗时 4.071、6.176 秒。实机继续暂缓，§1 中列出的 P02、P03 遗留与固定候选保持不变。下一批为 Desktop 02D，先核对双平台托盘可用性和窗口恢复路径。
