@@ -206,7 +206,11 @@ fn only_end_of_subscription_clears_drafts_once() {
     assert!(!inbox.take_clear_drafts());
 }
 
-fn click(output: &egui::FullOutput, text: &str, mut frame: impl FnMut(Vec<egui::Event>)) {
+pub(super) fn click(
+    output: &egui::FullOutput,
+    text: &str,
+    mut frame: impl FnMut(Vec<egui::Event>),
+) {
     let pos = output
         .shapes
         .iter()
