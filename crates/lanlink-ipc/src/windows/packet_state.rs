@@ -103,7 +103,7 @@ fn account_local_data() -> io::Result<PathBuf> {
     Err(denied())
 }
 
-fn validate_parent(path: &Path) -> io::Result<()> {
+pub(crate) fn validate_parent(path: &Path) -> io::Result<()> {
     if !path.is_absolute()
         || !matches!(
             path.components().next(),
@@ -135,7 +135,7 @@ fn path_wide(path: &Path) -> io::Result<Vec<u16>> {
     Ok(units)
 }
 
-fn create_private(path: &Path) -> io::Result<()> {
+pub(crate) fn create_private(path: &Path) -> io::Result<()> {
     let sid = current_sid()?;
     // Protected DACL; only current user has full control. Children inherit
     // both file and directory permissions; no broad inherited parent ACL.
@@ -167,7 +167,7 @@ fn create_private(path: &Path) -> io::Result<()> {
     verify_private(path)
 }
 
-fn verify_private(path: &Path) -> io::Result<()> {
+pub(crate) fn verify_private(path: &Path) -> io::Result<()> {
     // READ_CONTROL, BACKUP_SEMANTICS | OPEN_REPARSE_POINT. Inspect the opened
     // object, not a directory junction's target.
     let file = OpenOptions::new()

@@ -1386,6 +1386,9 @@ dependencies = [
  "eframe",
  "lanlink-core",
  "lanlink-ipc",
+ "libc",
+ "serde",
+ "serde_json",
  "time",
  "tray-icon",
 ]
