@@ -172,3 +172,29 @@ Windows D2c 私有网络正例、普通账户、真实断链、兼容性、跨�
 2. 点击 Copy build info 才向系统请求复制固定六行。不得包含用户名、网卡、目录、配置、消息或草稿。关于页不改变草稿或运行设置。离线 `lanlink-desktop --build-info` 在初始化窗口、托盘、日志及 IPC 前返回相同字段，不查询正在运行的 Daemon。
 3. Desktop CI 先核对实际 checkout 与 GITHUB_SHA，再为构建注入编译信息。PR 合成提交、PR 分支 head 和主线合并提交分别记录。验证双平台 Release 可执行文件的六个字段，并在运行时替换同名环境变量，确认输出不受影响。核对命令执行后没有日志或偏好副作用。
 4. 改动限于构建信息格式复用、Desktop 设置与离线入口、Desktop CI、验证脚本及文档。双平台锁定构建、格式、严格 Clippy、单测、进程与既有 Ubuntu 隔离回归全部通过后合并，另查独立 Main。实机剪贴板与显示体验暂缓。
+
+### 8.2 04B6 自动化证据与适用范围
+
+[PR #186](https://github.com/valuetodays/lanlink/pull/186) 分支末次提交为 `b2314ea5fe4638e1111e64e2cb0959579bafce70`。Windows Server 2022 和 Ubuntu 22.04 两轮均通过。两套 Desktop Release 进程在各自轮次报告相同的完整 Git 提交。
+
+| 构建 | 产品 | Desktop | Desktop 实际检出及报告的 git_commit |
+| --- | --- | --- | --- |
+| PR 合成提交 | [#526](https://github.com/valuetodays/lanlink/actions/runs/52111663734) | [#217](https://github.com/valuetodays/lanlink/actions/runs/52111663779) | `864c45d8116ea2e34f08803e3d41a6a4ecc7f6be` |
+| main 合并提交 | [#527](https://github.com/valuetodays/lanlink/actions/runs/52112413371) | [#218](https://github.com/valuetodays/lanlink/actions/runs/52112413409) | `0e8cbf3195602cdb3ae7b3535dde02f40b543b4b` |
+
+独立 Main 日志的常规测试计数如下。括号为常规运行中的 ignored，未计入通过数。
+
+| 模块 | Windows | Ubuntu |
+| --- | ---: | ---: |
+| CLI | 23 | 23 |
+| Core | 187 | 188 |
+| Daemon | 70（3） | 79（4） |
+| IPC client | 36 | 32 |
+| Network | 79（2） | 73（2） |
+| Desktop | 129 | 130（3） |
+
+- Core 新增独立版本格式测试。Desktop 新增三项，覆盖缺失标签和无标签的显示、六字段报告、点击复制并切回 Profile 保留草稿及取消不落盘。检查的是 egui 复制请求，系统剪贴板效果仍待实机。
+- [Windows 日志](https://github.com/valuetodays/lanlink/actions/runs/52112413409/job/161138246479) 与 [Ubuntu 日志](https://github.com/valuetodays/lanlink/actions/runs/52112413409/job/161138246882) 均经锁定构建后运行 `python tools/desktop/verify_status.py`。实际执行 `lanlink-desktop --build-info` 返回 0，标准错误为空。逐行比对产品 lanlink-desktop、版本 0.1.0-dev、上表提交、标签 none、目标 x86_64-pc-windows-msvc 或 x86_64-unknown-linux-gnu、配置 release。运行时覆盖构建变量未改变结果。追加 --window-smoke 被拒绝，退出 1。两次调用均未创建隔离日志或偏好目录。
+- Ubuntu 单独执行私有托盘菜单、发现启动与撤销、文本接收与撤销三项测试。发现、Desktop 文本、CLI 文本、正式前台配对控制器依次耗时 3.973 秒、2.969 秒、4.022 秒、6.176 秒，均退出 0。保留 ACK 乱序关联、显式重发、会话清理、UDP 释放和持久编号恢复回归。
+
+04B6 自动化通过。下一批按 docs/27 §1 推进 P03.05A，先细化 GUI/CLI 共用 Daemon 的综合自动化与独立候选追溯。暂缓真实剪贴板、系统显示与跨设备验收。Windows 文本 D2c 私网正例仍待验收。P02 固定候选 #249 保留，P02 和 P03 均保持开放。

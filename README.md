@@ -54,6 +54,8 @@ lanlink-daemon --foreground --text INDEX IPV4/PREFIX NAME HOST --ack-plaintext -
 - Settings → Network 查看最近的 Daemon 发现状态。点击 List interfaces 列举本机 IPv4，选中一行后用 Recheck selection 重新核对。切页会清除未提交的选择，保存不会启动发现或文本通信。
 - 如需启动明文发现，请仅在有权使用的受控子网上操作。将匹配的 lanlink-daemon 和桌面程序放在同一可信目录，确认当前没有运行中的 Daemon。复核后填写两个非秘密的公开别名，核对目标子网和广播地址，勾选授权并单独点击 Start discovery Daemon。别名在网络和本机命令行可见。此操作不会开启文本。
 - Settings → Network 中的 Stop this discovery Daemon 仅停止本次启动的子进程。关闭设置或退出桌面不会停止已启动的 Daemon。若已退出桌面，先确认当前实例，再使用 `lanlink stop`。
+- Settings → About 查看当前桌面程序的版本、提交、标签、目标平台和构建配置。点击 Copy build info 请求复制六行构建信息，不含聊天内容和偏好。切回其他可编辑页面即可继续修改或保存设置。
+- 无图形环境可运行 `lanlink-desktop --build-info`，无需启动 Daemon。`unknown` 表示构建时未提供，`none` 表示明确无标签。构建信息不能证明签名或正式发布。
 - [本地偏好字段、示例与恢复步骤](docs/29-desktop-04a-preferences.md)及[设置窗口操作与验证](docs/30-desktop-04b-settings.md)。
 
 ## 桌面会话
