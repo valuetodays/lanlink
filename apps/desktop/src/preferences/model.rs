@@ -17,7 +17,7 @@ pub(super) enum Theme {
 
 #[derive(Clone, Copy, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
-enum LogLevel {
+pub(super) enum LogLevel {
     Trace,
     Debug,
     Info,
@@ -41,8 +41,8 @@ pub(super) struct Preferences {
     pub(super) font_size: Option<u8>,
     #[serde(default)]
     pub(super) message_alerts: bool,
-    log_level: Option<LogLevel>,
-    log_directory: Option<String>,
+    pub(super) log_level: Option<LogLevel>,
+    pub(super) log_directory: Option<String>,
 }
 
 impl Default for Preferences {
@@ -71,7 +71,7 @@ fn clean(value: &str, limit: usize) -> bool {
 
 fn local_directory(value: &str) -> bool {
     let path = Path::new(value);
-    if !clean(value, 1024) || !path.is_absolute() {
+    if !clean(value, 1024) || !path.is_absolute() || path.file_name().is_none() {
         return false;
     }
     #[cfg(windows)]
@@ -85,12 +85,19 @@ fn local_directory(value: &str) -> bool {
 }
 
 impl Preferences {
-    pub(super) fn invalid_name(&self) -> Option<&'static str> {
+    pub(super) fn invalid_field(&self) -> Option<&'static str> {
         if !clean(&self.nickname, 64) {
             return Some("Check the nickname on the Profile tab.");
         }
         if !clean(&self.device_alias, 64) {
             return Some("Check the device name on the Profile tab.");
+        }
+        if self
+            .log_directory
+            .as_deref()
+            .is_some_and(|p| !local_directory(p))
+        {
+            return Some("Check the absolute directory on the Logging tab.");
         }
         None
     }
@@ -99,13 +106,9 @@ impl Preferences {
         if self.version != 1 {
             return Err(Failure::Version);
         }
-        if self.invalid_name().is_some()
+        if self.invalid_field().is_some()
             || !clean(&self.interface_hint, 128)
             || self.font_size.is_some_and(|n| !(12..=24).contains(&n))
-            || self
-                .log_directory
-                .as_deref()
-                .is_some_and(|p| !local_directory(p))
         {
             return Err(Failure::Invalid);
         }

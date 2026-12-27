@@ -1,6 +1,7 @@
 //! Bounded, read-only subscription bridge for the desktop refresh controller.
+use crate::preferences::Output;
 use lanlink_core::ipc::ErrorCode;
-use lanlink_core::logging::{Event, Level, LogConfig, Logger, Role};
+use lanlink_core::logging::{Event, Level};
 use lanlink_ipc::subscription::{ReceiveError, Subscription, SubscriptionEvent};
 use std::io::Write;
 use std::sync::{
@@ -64,7 +65,7 @@ impl Update {
     }
 }
 
-fn transition(shared: &Mutex<Update>, link: Link) {
+fn transition(shared: &Mutex<Update>, link: Link, output: &Output) {
     // No file operations or IPC while holding the mailbox lock.
     if shared
         .lock()
@@ -74,8 +75,8 @@ fn transition(shared: &Mutex<Update>, link: Link) {
     {
         return;
     }
-    let log_failed = LogConfig::from_env()
-        .and_then(|config| Logger::new(config, Role::Desktop))
+    let log_failed = output
+        .logger()
         .and_then(|logger| {
             logger.record(Event {
                 level: if link == Link::Connected {
@@ -97,12 +98,12 @@ fn transition(shared: &Mutex<Update>, link: Link) {
         .transition(link, log_failed);
 }
 
-fn run(shared: &Mutex<Update>, stop: &AtomicBool) {
+fn run(shared: &Mutex<Update>, stop: &AtomicBool, output: &Output) {
     let id = format!("desktop-{}-subscribe", std::process::id());
     while !stop.load(Ordering::Relaxed) {
         let error = match Subscription::connect(&id, stop) {
             Ok(mut subscription) => {
-                transition(shared, Link::Connected);
+                transition(shared, Link::Connected, output);
                 loop {
                     match subscription.receive_next(None, stop) {
                         Ok(event) => shared
@@ -118,7 +119,7 @@ fn run(shared: &Mutex<Update>, stop: &AtomicBool) {
         if stop.load(Ordering::Relaxed) {
             return;
         }
-        transition(shared, Link::Failed(error));
+        transition(shared, Link::Failed(error), output);
         let deadline = Instant::now() + RETRY;
         while !stop.load(Ordering::Relaxed) && Instant::now() < deadline {
             thread::sleep(Duration::from_millis(50));
@@ -133,14 +134,14 @@ pub struct Watch {
 }
 
 impl Watch {
-    pub fn start() -> Result<Self, ErrorCode> {
+    pub fn start(output: Output) -> Result<Self, ErrorCode> {
         let shared = Arc::new(Mutex::new(Update::default()));
         let stop = Arc::new(AtomicBool::new(false));
         let worker_shared = Arc::clone(&shared);
         let worker_stop = Arc::clone(&stop);
         let worker = thread::Builder::new()
             .name("desktop-subscription".to_owned())
-            .spawn(move || run(&worker_shared, &worker_stop))
+            .spawn(move || run(&worker_shared, &worker_stop, &output))
             .map_err(|_| ErrorCode::Internal)?;
         Ok(Self {
             shared,
@@ -180,7 +181,7 @@ impl Drop for Watch {
 // Dedicated CI entry, not a mock. The script owns daemon lifecycle.
 // Report only phases, never event payloads or device identities.
 pub fn probe() -> Result<(), String> {
-    let watch = Watch::start().map_err(|_| "watch start failed".to_owned())?;
+    let watch = Watch::start(Output::default()).map_err(|_| "watch start failed".to_owned())?;
     let deadline = Instant::now() + Duration::from_secs(45);
     let mut phase = 0;
     while Instant::now() < deadline {

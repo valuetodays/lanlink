@@ -1,5 +1,6 @@
 //! Device refresh controller. The event stream invalidates, but never patches, snapshots.
 use crate::devices::{DeviceView, DevicesPanel};
+use crate::preferences::Output;
 use crate::status::Status;
 use crate::text_status::TextStatus;
 use crate::toast::ToastKind;
@@ -74,15 +75,15 @@ pub struct LiveDevices {
 }
 
 impl LiveDevices {
-    pub fn start() -> Self {
-        let (watch, link) = match Watch::start() {
+    pub fn start(output: Output) -> Self {
+        let (watch, link) = match Watch::start(output.clone()) {
             Ok(watch) => (Some(watch), Link::Connecting),
             Err(error) => (None, Link::Failed(ReceiveError::Protocol(error))),
         };
         let mut schedule = Schedule::new(Instant::now());
         schedule.link = link;
         Self {
-            panel: DevicesPanel::default(),
+            panel: DevicesPanel::with_output(output),
             text: TextStatus::default(),
             watch,
             schedule,
@@ -190,7 +191,7 @@ impl LiveDevices {
 
 // Actual process probe uses the same controller as the GUI.
 pub fn probe() -> Result<(), String> {
-    let mut live = LiveDevices::start();
+    let mut live = LiveDevices::start(Output::default());
     let deadline = Instant::now() + Duration::from_secs(45);
     let mut phase = 0;
     while Instant::now() < deadline {

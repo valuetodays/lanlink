@@ -2,11 +2,12 @@
 use crate::device_list::{DeviceList, Filter, Sort};
 use crate::draft::Draft;
 use crate::inbox::Inbox;
+use crate::preferences::Output;
 use crate::status::Status;
 use crate::toast::{Toast, ToastKind};
 use eframe::egui;
 use lanlink_core::ipc::ErrorCode;
-use lanlink_core::logging::{Event, Level, LogConfig, Logger, Role};
+use lanlink_core::logging::{Event, Level};
 use lanlink_core::peer_snapshot::{PeerSnapshot, SnapshotRow};
 use lanlink_core::peer_table::{PeerKey, PeerState};
 use lanlink_ipc::users::{self, QueryResult};
@@ -261,13 +262,13 @@ pub struct Reading {
     pub log_failed: bool,
 }
 
-fn read_devices() -> Reading {
+fn read_devices(output: &Output) -> Reading {
     let start = Instant::now();
     let id = format!("desktop-{}-users", std::process::id());
     let view = DeviceView::from_query(users::query(&id));
     let failed = matches!(&view, DeviceView::Failed(_));
-    let log_failed = LogConfig::from_env()
-        .and_then(|config| Logger::new(config, Role::Desktop))
+    let log_failed = output
+        .logger()
         .and_then(|logger| {
             logger.record(Event {
                 level: if failed { Level::Warn } else { Level::Info },
@@ -283,6 +284,7 @@ fn read_devices() -> Reading {
 }
 
 pub struct DevicesPanel {
+    output: Output,
     pub reading: Reading,
     pending: Option<Receiver<Reading>>,
     discard_pending: bool,
@@ -300,6 +302,7 @@ pub struct DevicesPanel {
 impl Default for DevicesPanel {
     fn default() -> Self {
         Self {
+            output: Output::default(),
             reading: Reading {
                 view: DeviceView::Idle,
                 log_failed: false,
@@ -319,6 +322,13 @@ impl Default for DevicesPanel {
 }
 
 impl DevicesPanel {
+    pub fn with_output(output: Output) -> Self {
+        Self {
+            output,
+            ..Self::default()
+        }
+    }
+
     pub fn notify(&mut self, kind: ToastKind) {
         self.toast.show(kind, Instant::now());
     }
@@ -332,7 +342,8 @@ impl DevicesPanel {
     }
 
     pub fn refresh(&mut self) -> bool {
-        self.refresh_with(read_devices)
+        let output = self.output.clone();
+        self.refresh_with(move || read_devices(&output))
     }
 
     fn refresh_with(&mut self, query: impl FnOnce() -> Reading + Send + 'static) -> bool {

@@ -1,6 +1,7 @@
 //! One unsaved draft across all settings pages. No file or IPC operations.
 use super::Failure;
-use super::model::{Preferences, Theme};
+use super::logging::Overrides;
+use super::model::{LogLevel, Preferences, Theme};
 use eframe::egui;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -8,6 +9,7 @@ enum Page {
     Profile,
     Appearance,
     Notifications,
+    Logging,
 }
 
 pub(super) enum Action {
@@ -65,11 +67,13 @@ impl Editor {
                 ui.selectable_value(&mut self.page, Page::Profile, "Profile");
                 ui.selectable_value(&mut self.page, Page::Appearance, "Appearance");
                 ui.selectable_value(&mut self.page, Page::Notifications, "Notifications");
+                ui.selectable_value(&mut self.page, Page::Logging, "Logging");
             });
             ui.separator();
             match self.page {
                 Page::Profile => self.profile(ui),
                 Page::Appearance => self.appearance(ui),
+                Page::Logging => self.logging(ui),
                 Page::Notifications => {
                     ui.checkbox(&mut self.draft.message_alerts, "Show new message alerts");
                     ui.label("No message preview. This does not start receiving messages.");
@@ -85,7 +89,7 @@ impl Editor {
             ui.label(reason.label());
             ui.small("Reloading will discard your edits.");
         }
-        let invalid = self.draft.invalid_name();
+        let invalid = self.draft.invalid_field();
         if let Some(message) = invalid {
             ui.label(message);
         }
@@ -115,6 +119,45 @@ impl Editor {
         ui.label("Device display name");
         ui.add(egui::TextEdit::singleline(&mut self.draft.device_alias).char_limit(65));
         ui.small("64 characters max. No outer spaces, controls or direction overrides.");
+    }
+
+    fn logging(&mut self, ui: &mut egui::Ui) {
+        let overrides = Overrides::read();
+        ui.label("Desktop file logging");
+        if overrides.level {
+            ui.small("LANLINK_LOG_LEVEL overrides this choice.");
+        }
+        ui.horizontal_wrapped(|ui| {
+            let level = &mut self.draft.log_level;
+            ui.radio_value(level, None, "Default (Info)");
+            for (value, label) in [
+                (LogLevel::Trace, "Trace"),
+                (LogLevel::Debug, "Debug"),
+                (LogLevel::Info, "Info"),
+                (LogLevel::Warn, "Warn"),
+                (LogLevel::Error, "Error"),
+                (LogLevel::Off, "Off"),
+            ] {
+                ui.radio_value(level, Some(value), label);
+            }
+        });
+        ui.label("Log directory");
+        if overrides.directory {
+            ui.small("LANLINK_LOG_DIR overrides this location.");
+        }
+        let path = self.draft.log_directory.get_or_insert_with(String::new);
+        ui.add(
+            egui::TextEdit::singleline(path)
+                .desired_width(f32::INFINITY)
+                .hint_text("Leave blank for the default directory")
+                .char_limit(1025),
+        );
+        if path.is_empty() {
+            self.draft.log_directory = None;
+        }
+        ui.small("Use an absolute local path under an existing folder.");
+        ui.small("Choose a new or private folder. Old LanLink logs there may expire.");
+        ui.small("After saving, use Refresh status to check logging.");
     }
 
     fn appearance(&mut self, ui: &mut egui::Ui) {
