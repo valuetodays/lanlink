@@ -36,14 +36,14 @@ lanlink-daemon --foreground --text INDEX IPV4/PREFIX NAME HOST --ack-plaintext -
 
 发送请求仅提交一次。--subscribe 临时订阅当前会话，丢弃其他消息，结束即释放。收到受理后，stdout 的单条结果含 accepted、字符串 session / sequence 及 status。仅 ack_matched 退出 0，ACK 不能证明身份、已读或送达。13 表示明确未提交，14 表示结果未知。受理后超时、断流、中断等保留原错误码和 stderr 诊断，stdout 报 outcome_unknown。受理响应丢失时 stderr 中 accepted 为 null。禁止根据非零退出码盲目重发。
 
-## 文档入口
-
-### 桌面会话
+## 桌面会话
 
 显式订阅后，双击设备查看本次订阅的消息。收件靠左，发件靠右，每条消息显示时间，发件单独显示状态。设备列表的未读数只统计仍保留的本地收件。有焦点的会话显示到底部时清除该设备的未读标记，不发送已读通知。
 
 - Daemon 受理上一条后即可继续发送，所有设备合计最多 8 条在途。正在提交或达到上限时保留当前草稿，不自动排队。结果未知时不会自动重发。ACK 匹配不能证明身份、送达或已读。
 - 全部设备共享最多 64 条收件和 64 条发件，仅存于内存。切换设备或关闭会话窗口会清除草稿，保留本次订阅的记录。选择 Stop and clear 可停止并清空。
+
+## 文档入口
 
 [Desktop 06A/06B 设计与验证](docs/27-desktop-06a-conversation.md) 记录了双平台自动化证据和实机暂缓期间的研发顺序。
 
