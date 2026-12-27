@@ -43,9 +43,11 @@ impl Review {
         };
         self.notice = "";
         if let Some(selected) = self.selected {
-            let unchanged = self.catalog.as_ref().is_some_and(|old| old.rows == next.rows);
-            if unchanged && next.allows(selected)
-            {
+            let unchanged = self
+                .catalog
+                .as_ref()
+                .is_some_and(|old| old.rows == next.rows);
+            if unchanged && next.allows(selected) {
                 self.notice = "Snapshot unchanged at last check. No permission granted.";
             } else {
                 self.selected = None;
@@ -124,7 +126,11 @@ impl Network {
     }
 
     fn poll(&mut self) {
-        if self.pending.as_ref().is_none_or(|p| !p.handle.is_finished()) {
+        if self
+            .pending
+            .as_ref()
+            .is_none_or(|p| !p.handle.is_finished())
+        {
             return;
         }
         if let Some(job) = self.pending.take() {
