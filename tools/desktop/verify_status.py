@@ -196,6 +196,19 @@ def private_receive():
     require(refused.returncode != 0 and "private Desktop fixture required" in refused.stdout
             and "0 passed; 1 failed" in refused.stdout, "missing isolation refusal")
     print("[PASS] C1b2 direct Desktop fixture refused before IPC", flush=True)
+    discovery_case = "preferences::network::tests::private_discovery::launch_and_revoke"
+    refused = subprocess.run(
+        [desktop, "--ignored", "--exact", discovery_case],
+        env=env, capture_output=True, text=True, timeout=10,
+    )
+    require(refused.returncode != 0 and "private Desktop fixture required" in refused.stdout
+            and "0 passed; 1 failed" in refused.stdout, "missing discovery isolation refusal")
+    print("[PASS] 04B5c direct discovery fixture refused before IPC", flush=True)
+    subprocess.run(
+        [sys.executable, "tools/p02-04/verify-linux-isolation.py",
+         "--candidate-test", DAEMON.resolve(strict=True), "--discovery-desktop", desktop],
+        env=env, check=True, timeout=80,
+    )
     subprocess.run(
         [sys.executable, "tools/p02-04/verify-linux-isolation.py",
          "--candidate-test", daemon, "--desktop-test", desktop],

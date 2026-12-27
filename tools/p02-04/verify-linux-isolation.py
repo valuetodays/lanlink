@@ -964,6 +964,84 @@ def verify_bound_ipc(binary, env, processes, allowed, denied, scenario, desktop=
         print("[PASS] B2c3 last client SIGKILL, no reactivation and local stop", flush=True)
 
 
+def verify_desktop_discovery(daemon, desktop, env, processes, allowed, denied):
+    # Both binaries run from a sibling pair inside the fresh, private tmpfs.
+    folder = Path("/tmp/discovery-pair")
+    folder.mkdir(mode=0o700)
+    client = shutil.copy(desktop, folder / "desktop-test")
+    shutil.copy(daemon, folder / "lanlink-daemon")
+    index = json.loads(ip("-j", "link", "show", "dev", "chosen"))[0]["ifindex"]
+    case = "preferences::network::tests::private_discovery::launch_and_revoke"
+    child = subprocess.Popen(
+        [client, "--exact", case, "--ignored", "--nocapture"],
+        env={**env, "LANLINK_E3C_SCENARIO": "desktop-client", "LANLINK_C1B2_SCOPE": str(index),
+             "LANLINK_LOG_DIR": "/tmp/discovery-logs", "LANLINK_LOG_LEVEL": "INFO"},
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+    )
+    processes.append(child)
+
+    def marker(label):
+        output = candidate_active_prefix(child, timeout=18, marker=(label + "\n").encode())
+        print(output, end="", flush=True)
+
+    def proceed():
+        child.stdin.write("continue\n")
+        child.stdin.flush()
+
+    def quiet(peer):
+        require(command_line(peer, "quiet") == "QUIET", "unexpected discovery traffic")
+
+    def released():
+        require(not Path("/tmp/lanlink-0/v1.sock").exists(), "IPC endpoint not released")
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+            probe.bind(("", PORT))
+
+    marker("REVIEWED")
+    quiet(allowed)
+    quiet(denied)
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as occupied:
+        occupied.bind(("", PORT))
+        proceed()
+        marker("CONFLICT")
+    released()
+    quiet(allowed)
+    quiet(denied)
+    print("[PASS] 04B5c consent required, UDP conflict rejected, IPC released", flush=True)
+    proceed()
+    marker("FIRST_READY")
+    require(command_line(allowed, "announce") == "RECEIVED", "selected ENTRY missing")
+    require(command_line(denied, "entry") == "SENT", "excluded stimulus failed")
+    require(command_line(allowed, "entry") == "SENT", "selected stimulus failed")
+    require(command_line(allowed, "answer") == "RECEIVED", "selected ANSENTRY missing")
+    quiet(denied)
+    proceed()
+    marker("STOPPED")
+    require(command_line(allowed, "exit") == "RECEIVED", "selected EXIT missing")
+    quiet(denied)
+    released()
+    print("[PASS] 04B5c egui launch, Release ENTRY/ANSENTRY, one peer, text off, owned stop",
+          flush=True)
+    proceed()
+    marker("SECOND_READY")
+    require(command_line(allowed, "announce") == "RECEIVED", "second ENTRY missing")
+    ip("link", "set", "chosen", "down")
+    proceed()
+    require(child.wait(timeout=18) == 0, "Desktop did not observe revocation and exit")
+    result = child.stdout.read()
+    print(result, end="", flush=True)
+    require("test result: ok. 1 passed" in result, "missing isolated Desktop success")
+    quiet(denied)
+    released()
+    logs = list(Path("/tmp/discovery-logs").glob("lanlink-daemon-*.log"))
+    require(logs, "Daemon diagnostics missing")
+    data = b"".join(path.read_bytes() for path in logs)
+    require(b"event=discovery_revoked " in data, "missing revocation diagnostic")
+    require(all(value not in data for value in (b"fixture", b"192.0.2.", b"198.51.100.")),
+            "discovery aliases or addresses in logs")
+    print("[PASS] 04B5c fresh launch, revocation, IPC disabled, excluded link quiet, UDP released",
+          flush=True)
+
+
 def verify_candidate(binary, host_ns, host_mount, desktop=None, cli=None, foreground=False):
     require(namespace() != host_ns, "host networking refused")
     require(os.readlink("/proc/self/ns/mnt") != host_mount, "host mounts refused")
@@ -996,6 +1074,9 @@ def verify_candidate(binary, host_ns, host_mount, desktop=None, cli=None, foregr
         denied = add_peer(processes, "excluded", "198.51.100", "excluded", host_ns)
         require(not json.loads(ip("-j", "-4", "route", "show", "default")),
                 "default route refused")
+        if desktop is not None and foreground:
+            verify_desktop_discovery(binary, desktop, env, processes, allowed, denied)
+            return
         if foreground:
             verify_foreground(binary, cli, env, processes, allowed, denied)
             return
@@ -1117,7 +1198,7 @@ def isolated_run(binary, daemon=False, session=False, faults=False, candidate=Fa
     if daemon or candidate:
         args += [os.readlink("/proc/self/ns/mnt")]
     if desktop is not None:
-        args += ["--desktop-test", str(desktop)]
+        args += ["--discovery-desktop" if foreground else "--desktop-test", str(desktop)]
     if cli is not None:
         args += ["--foreground-cli" if foreground else "--cli-test", str(cli)]
     child = subprocess.Popen(args, start_new_session=True)
@@ -1141,6 +1222,7 @@ def main():
     parser.add_argument("--candidate-test", type=Path)
     client = parser.add_mutually_exclusive_group()
     client.add_argument("--desktop-test", type=Path)
+    client.add_argument("--discovery-desktop", type=Path)
     client.add_argument("--cli-test", type=Path)
     client.add_argument("--foreground-cli", type=Path)
     parser.add_argument("--session-inside", nargs=2)
@@ -1152,14 +1234,14 @@ def main():
     args = parser.parse_args()
     desktop = None
     cli = None
-    foreground = args.foreground_cli is not None
+    foreground = args.foreground_cli is not None or args.discovery_desktop is not None
     if args.desktop_test or args.cli_test or foreground:
         require(bool(args.candidate_test) != bool(args.candidate_inside)
                 and not any((args.peer, args.inside, args.daemon_inside, args.session_inside,
                              args.session_fault_inside, args.session_test, args.session_fault_test,
                              args.binary, args.release_dir)), "client requires a candidate pair")
-        if args.desktop_test:
-            desktop = args.desktop_test.resolve(strict=True)
+        if args.desktop_test or args.discovery_desktop:
+            desktop = (args.desktop_test or args.discovery_desktop).resolve(strict=True)
         else:
             cli = (args.foreground_cli or args.cli_test).resolve(strict=True)
     if args.peer:

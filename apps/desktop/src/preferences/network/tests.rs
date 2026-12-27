@@ -200,3 +200,6 @@ fn changing_pages_drops_review_and_consent_together() {
     assert!(!network.consent.accepted && !network.review.verified);
     assert!(network.take_request().is_none() && !network.manager.busy());
 }
+
+#[cfg(target_os = "linux")]
+mod private_discovery;

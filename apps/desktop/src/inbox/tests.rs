@@ -6,7 +6,7 @@ use lanlink_core::text_send::{MessageId, SendStatus};
 use std::time::{Duration, Instant};
 
 #[cfg(target_os = "linux")]
-mod private_receive;
+pub(crate) mod private_receive;
 
 pub(super) fn key() -> PeerKey {
     PeerKey {
