@@ -22,7 +22,7 @@ fn row(index: u32, last: u8) -> AdapterAddress {
     }
 }
 
-fn sample() -> Vec<AdapterAddress> {
+pub(super) fn sample() -> Vec<AdapterAddress> {
     vec![row(7, 10), row(8, 20)]
 }
 
@@ -156,4 +156,47 @@ fn network_tab_requires_a_click_and_never_serializes_the_selection() {
     press(&ctx, &mut editor, &mut network, "Profile");
     assert!(network.review.selected.is_none());
     assert!(network.review.catalog.is_none());
+}
+
+#[test]
+fn explicit_consent_is_single_use_and_requires_unchanged_recheck() {
+    let mut network = Network {
+        review: selected(),
+        ..Default::default()
+    };
+    network.consent.name = "fixture".into();
+    network.consent.host = "test-host".into();
+    network.consent.accepted = true;
+    assert!(network.take_request().is_none());
+    network.start(true, || Ok(sample()));
+    wait(&mut network);
+    assert!(network.review.verified && !network.consent.accepted);
+    network.consent.name = "fixture".into();
+    network.consent.host = "test-host".into();
+    assert!(network.take_request().is_none());
+    network.consent.accepted = true;
+    network.consent.host = "invalid host".into();
+    assert!(network.take_request().is_none());
+    network.consent.host = "test-host".into();
+    let request = network.take_request().unwrap();
+    assert_eq!(request.choice, row(7, 10).interface.selection);
+    assert!(network.take_request().is_none());
+    assert!(network.consent.name.is_empty() && !network.consent.accepted);
+}
+
+#[test]
+fn changing_pages_drops_review_and_consent_together() {
+    let ctx = egui::Context::default();
+    let mut editor = Editor::new(Preferences::default(), 2);
+    let mut network = Network::default();
+    press(&ctx, &mut editor, &mut network, "Network");
+    network.review = selected();
+    network.review.replace(Ok(Catalog::new(sample())));
+    network.consent.name = "public".into();
+    network.consent.host = "demo".into();
+    network.consent.accepted = true;
+    press(&ctx, &mut editor, &mut network, "Profile");
+    assert!(network.consent.name.is_empty() && network.consent.host.is_empty());
+    assert!(!network.consent.accepted && !network.review.verified);
+    assert!(network.take_request().is_none() && !network.manager.busy());
 }

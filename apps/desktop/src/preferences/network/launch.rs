@@ -252,3 +252,103 @@ impl Manager {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::preferences::network::tests::sample;
+
+    fn request() -> Request {
+        Request {
+            choice: sample()[0].interface.selection,
+            rows: sample(),
+            name: "alias".into(),
+            host: "host".into(),
+        }
+    }
+
+    #[test]
+    fn only_confirmed_absence_and_exact_snapshot_can_proceed() {
+        for status in [
+            Ok(State::Running),
+            Ok(State::Stopping),
+            Err(ErrorCode::AccessDenied),
+            Err(ErrorCode::Timeout),
+            Err(ErrorCode::InvalidFrame),
+        ] {
+            let result = request().check(status, || panic!("must not enumerate"));
+            assert!(result.is_err());
+        }
+        let absent = Err(ErrorCode::NotRunning);
+        let mut changed = sample();
+        changed[0].adapter_id = vec![99];
+        assert!(request().check(absent, || Ok(changed)).is_err());
+        assert!(request().check(absent, || Ok(sample())).is_ok());
+    }
+
+    #[test]
+    fn separate_foreground_arguments_never_select_text_or_background() {
+        let command = request().command(Path::new("fixture"));
+        let args: Vec<_> = command.get_args().map(|arg| arg.to_str().unwrap()).collect();
+        assert_eq!(
+            args,
+            [
+                "--foreground",
+                "--desktop-discovery-v1",
+                "7",
+                "192.0.2.10/24",
+                "alias",
+                "host",
+                "--ack-plaintext"
+            ]
+        );
+    }
+
+    #[test]
+    fn only_a_complete_private_ready_line_is_success() {
+        assert!(reply(&mut &b"READY\n"[..]).is_ok());
+        assert_eq!(reply(&mut &b"OCCUPIED\n"[..]), Err(EXISTING));
+        for invalid in ["", "READY", "private\n", "PORT\n", "REJECTED\n", "REVOKED\n"] {
+            assert!(reply(&mut invalid.as_bytes()).is_err());
+        }
+    }
+
+    #[test]
+    fn only_the_owned_job_can_receive_stop_and_only_once() {
+        let (tx, events) = mpsc::channel();
+        let (stop, rx) = mpsc::channel();
+        let (finish, hold) = mpsc::channel();
+        let handle = thread::spawn(move || {
+            hold.recv_timeout(Duration::from_secs(5)).unwrap();
+            Ok(())
+        });
+        let mut manager = Manager {
+            job: Some(Job {
+                handle,
+                events,
+                stop,
+            }),
+            ..Default::default()
+        };
+        manager.stop();
+        assert!(rx.try_recv().is_err());
+        tx.send(Event::Ready).unwrap();
+        manager.poll();
+        assert!(manager.can_stop);
+        tx.send(Event::Revoked).unwrap();
+        manager.poll();
+        assert_eq!(manager.notice, REVOKED);
+        manager.stop();
+        manager.stop();
+        assert!(rx.try_recv().is_ok());
+        assert!(rx.try_recv().is_err());
+        finish.send(()).unwrap();
+        let end = Instant::now() + Duration::from_secs(5);
+        while manager.busy() {
+            assert!(Instant::now() < end);
+            manager.poll();
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(!manager.can_stop);
+    }
+}
