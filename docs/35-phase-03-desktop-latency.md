@@ -596,3 +596,35 @@ Main 6c81b3fdc7b21f2df4aa3787fc14de6cc729caba 的[产品 #605](https://github.co
 1. 仅 Linux 隔离构建叠加短等待 cfg，测试显式启用。保留单快照、四张弱引用票、FIFO、原帧期限和 20 s 总预算。等待截止取入队后 800 ms 与原帧期限前 500 ms 中较早者。剩余不足时直接拒绝。轮询先验来源、硬期限和连接，软期限到达优先放弃取表，使用原请求 ID 返回 RESOURCE_LIMIT 并释放等待票。写阻塞不延长硬期限，重绘、授权、发送、ACK 和正式策略不变。50 ms 轮询和传输会使观测耗时超过 800 ms，硬期限或断链仍可能阻止写回。
 2. 双平台确定性测试覆盖软期限时租约已空、拒绝写阻塞、硬期限、剩余不足与排队清理。Linux Release 原生 IPC 复用 §28 的满表和慢读者。原版核对立即拒绝及恢复，FIFO 保留 EOF 复现，短等待重跑满队、撤销补位、逆序交接、128 页完整收集、恢复与停止。后三位均须收到关联 ID 的明确拒绝，不能以 EOF 当成功。
 3. first_send.py 保留 §26 单设备的原版与 FIFO，加入短等待，PR 正序、Main 反序。每档八对双 CLI 发送和八轮常驻 Desktop 与 CLI 查询。短等待要求 16 次发送及八轮双方查询均成功；检查额外 UDP、退出和资源释放。产品与 Desktop 双平台 PR 门禁通过后合并，复核独立 Main 并记录数据。仅评价该样本，不外推 Windows 原生延迟、持续公平或正式采用。
+
+## 31. E3c5 三档对照记录
+
+[PR #224](https://github.com/valuetodays/lanlink/pull/224) 首次 5079a18 的[产品 #612](https://github.com/valuetodays/lanlink/actions/runs/52319961676) 因 pressure.rs 新增断言换行未通过 rustfmt，[Desktop #269](https://github.com/valuetodays/lanlink/actions/runs/52319961644) 成功。按固定工具链修正换行后，分支 ff04a576dfe1b543893c9624f1b1216ec4c9965f，合成检出 ecfe9ea39b4cf9563160cd5346ceaa1ff9a7f7ce，[产品 #613](https://github.com/valuetodays/lanlink/actions/runs/52320140323)、[Desktop #270](https://github.com/valuetodays/lanlink/actions/runs/52320140265) 全部通过。独立 Main 31839b789fec8e0f22ac7bd31227c21cd76219dd 的[产品 #614](https://github.com/valuetodays/lanlink/actions/runs/52323584068)、[Desktop #271](https://github.com/valuetodays/lanlink/actions/runs/52323584028) 五项均成功。Windows 与 Ubuntu 均运行软截止、拒绝写阻塞及硬截止测试。
+
+### 31.1 满表原生 IPC
+
+Ubuntu 22.04 Release，50 ms，4096 行，128 页，按 §30 的三档运行。CI 入口 `python tools/p03-05/first_send.py`。分别见[正序](https://github.com/valuetodays/lanlink/actions/runs/52320140265/job/161812488256)和[反序](https://github.com/valuetodays/lanlink/actions/runs/52323584028/job/161824226749)。单测复核可用 §29.1 的命令，将测试名改为 native_stock_pressure 或 native_short_pressure。短等待压力测试 UTC 2026-12-28 PR 14:59:31.168 至 14:59:45.726，14.558 s，Main 15:17:46.667 至 15:18:01.205，14.538 s。共享交接日志仍用 E3c4 行前缀，按 START / END 的档位区分。
+
+| 观测值（ms） | PR | Main |
+| --- | ---: | ---: |
+| 原版慢读者占用时四次明确拒绝 | 50.759 / 50.735 / 50.742 / 50.750 | 50.731 / 50.703 / 45.628 / 50.707 |
+| FIFO 后三位观察 EOF | 5031.166 / 4980.745 / 4930.326 | 5028.701 / 4978.496 / 4928.285 |
+| 短等待后三位明确拒绝 | 856.557 / 856.925 / 857.283 | 856.512 / 857.020 / 857.419 |
+| FIFO 首位首帧至完成 | 6437.687 | 6432.702 |
+| 短等待首位首帧至完成 | 6442.520 | 6433.755 |
+| 短等待满队额外查询拒绝 / status | 51.160 / 50.869 | 50.701 / 50.707 |
+| 短等待队首取消 / stop 至退出 | 48.878 / 111.842 | 49.226 / 111.028 |
+
+原版慢读者保持占用，四次为串行独立查询。两个排队组均释放慢读者，第一位取满表，后面三位在其服务期间竞争。原版和排队组的请求节奏有差异。短等待两轮均按受理顺序通过四次中断交接，最长请求到首帧 506.585 ms。完整读取组后排六次都解码到匹配请求 ID 的 RESOURCE_LIMIT，未出现 EOF。800 ms 从受理排队起算，观测包含发送、轮询与回传。极端调度停顿和硬截止前断链仍可能没有响应。原版拒绝更快，短等待增加了约 0.8 s 的失败等待。三档均完成恢复和停止。
+
+### 31.2 单设备双 CLI 与常驻 Desktop
+
+| 策略 | 双 CLI 发送成功（PR / Main） | Desktop 刷新成功（PR / Main） | CLI 查询成功（PR / Main） | 同轮双方成功（PR / Main） |
+| --- | ---: | ---: | ---: | ---: |
+| 原版 | 8/16、8/16 | 8/8、8/8 | 0/8、0/8 | 0/8、0/8 |
+| FIFO | 16/16、16/16 | 8/8、8/8 | 8/8、8/8 | 8/8、8/8 |
+| 短等待 | 16/16、16/16 | 8/8、8/8 | 8/8、8/8 | 8/8、8/8 |
+
+沿用 §26，双 CLI 逐包检查报文与 ACK 匹配，未观察到重发或额外 UDP。Desktop 为常驻无窗口测试，未测原生呈现。短等待在这些样本保留了短查询的受理收益，但没有缩短满表服务，亦未验证持续负载、Windows 原生 IPC 和实机体验。
+
+下一步优先在隔离构建验证中等表规模与分批到达，定位从成功转向拒绝的边界和控制请求延迟。暂不叠加其他调度变量，不据此选定正式等待参数。正式忙拒绝、Linux 50 ms、Windows 10 ms、固定候选和实机暂缓范围不变。
