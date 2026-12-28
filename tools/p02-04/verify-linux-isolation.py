@@ -940,10 +940,15 @@ def measure_desktop(client, desktop, scope, env, processes, allowed, denied, roo
                 require(command_line(child, "REVOKE") == "E1_ARMED", "missing revoke arm")
                 require(command_line(allowed, "candidate-revoke") == "SENT", "missing revoke")
                 output, _ = child.communicate(timeout=8)
-                require(child.returncode == 0
-                        and output.count(f"[PASS] {label} resident conversation cleared after revoke") == 1
-                        and "1 passed; 0 failed; 0 ignored" in prefix + output,
-                        "Desktop latency client failed or unexpected exit")
+                cleared = output.count(f"[PASS] {label} resident conversation cleared after revoke")
+                passed = "1 passed; 0 failed; 0 ignored" in prefix + output
+                if native:
+                    print(f"[E1b] exit={child.returncode} cleared={cleared} passed={passed} "
+                          f"reset={output.count('E1_RESET')} returned={output.count('E1_RETURN')}",
+                          flush=True)
+                require(child.returncode == 0, f"Desktop latency exit {child.returncode}")
+                require(cleared == 1, "missing unique Desktop clearing marker")
+                require(passed, "missing Desktop libtest success")
                 require(state()["state"] == "closed", "Desktop text session not closed")
                 print(f"[PASS] {stage} epoch={epoch} first_packet={1 + batch * 4096}",
                       flush=True)

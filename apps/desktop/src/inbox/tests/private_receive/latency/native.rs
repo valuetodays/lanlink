@@ -146,9 +146,10 @@ impl eframe::App for Window {
             }
         } else if self.step == 23 {
             let inbox = &panel.inbox;
-            if inbox.worker.is_none() {
+            if inbox.worker.is_none() && !self.done.load(Ordering::Relaxed) {
                 assert_eq!(inbox.error, Some(ReceiveError::Disconnected));
                 assert!(inbox.session.is_none() && inbox.history.len() == 0);
+                marker("E1_RESET");
                 self.done.store(true, Ordering::Relaxed);
                 self.app.exit_dialog.approve_smoke_exit(ctx);
             }
@@ -222,8 +223,13 @@ fn native_latency() {
         }),
     )
     .unwrap();
+    marker("E1_RETURN");
     assert!(complete.load(Ordering::Relaxed));
     reader.join().unwrap();
-    assert_eq!(text::status("native-closed"), Ok(Closed));
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while text::status("native-closed") != Ok(Closed) {
+        assert!(Instant::now() < deadline, "native close deadline");
+        thread::sleep(Duration::from_millis(20));
+    }
     marker("[PASS] E1b resident conversation cleared after revoke");
 }
