@@ -7,6 +7,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
+#[cfg(any(test, lanlink_ci_poll_ms = "activity"))]
+mod activity;
+#[cfg(all(lanlink_ci_poll_ms = "activity", not(target_os = "linux")))]
+compile_error!("the activity experiment requires Linux");
 mod control;
 mod desktop_link;
 mod discovery;
@@ -25,9 +29,14 @@ pub mod text_delivery;
 static STOP: AtomicBool = AtomicBool::new(false);
 
 fn run_until(stop: &AtomicBool, mut poll: impl FnMut() -> io::Result<()>) -> io::Result<()> {
+    #[cfg(lanlink_ci_poll_ms = "activity")]
+    let mut window = activity::Window::default();
     while !stop.load(Ordering::Relaxed) {
         poll()?;
         // The Linux comparison sets this cfg only on disposable CI binaries.
+        #[cfg(lanlink_ci_poll_ms = "activity")]
+        let interval = window.interval(Instant::now(), &activity::ACTIVITY);
+        #[cfg(not(lanlink_ci_poll_ms = "activity"))]
         let interval = if cfg!(windows) || cfg!(lanlink_ci_poll_ms = "10") {
             10
         } else if cfg!(lanlink_ci_poll_ms = "20") {
