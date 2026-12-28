@@ -1169,6 +1169,11 @@ def verify_foreground(daemon, cli, env, processes, allowed, denied, latency=None
     initialize = [*server, "--initialize-packet-state", "--confirm-new-namespace"]
     run_checked(initialize)
     run_checked(initialize, 1)
+    if latency and latency[0] == "--snapshot-pair":
+        import fairness
+        fairness.exercise(client, scope, env, processes, allowed, denied, root, launch, stopped,
+                          run_checked, command_line, latency[1], True, desktop)
+        return
     if desktop is not None:
         measure_desktop(client, desktop, scope, env, processes, allowed, denied, root,
                         launch, stopped, run_checked)
@@ -1607,7 +1612,7 @@ def verify_candidate(binary, host_ns, host_mount, desktop=None, cli=None, foregr
         denied = add_peer(processes, "excluded", "198.51.100", "excluded", host_ns)
         require(not json.loads(ip("-j", "-4", "route", "show", "default")),
                 "default route refused")
-        if desktop is not None and foreground and latency != ("--desktop-latency",):
+        if desktop is not None and foreground and not latency:
             verify_desktop_discovery(binary, desktop, env, processes, allowed, denied)
             return
         if foreground:
@@ -1733,6 +1738,8 @@ def isolated_run(binary, daemon=False, session=False, faults=False, candidate=Fa
     if shared:
         args += ["--shared-crash" if shared == "shared_crash" else "--shared-clients",
                  str(desktop), str(cli)]
+    elif latency and latency[0] == "--snapshot-pair":
+        args += [*latency, str(desktop), str(cli)]
     elif latency == ("--desktop-latency",):
         args += ["--desktop-latency", str(desktop), str(cli)]
     elif desktop is not None:
@@ -1769,6 +1776,7 @@ def main():
     client.add_argument("--foreground-cli", type=Path)
     client.add_argument("--latency-cli", type=Path)
     client.add_argument("--timed-cli", type=Path)
+    client.add_argument("--snapshot-pair", nargs=3, metavar=("POLICY", "DESKTOP", "CLI"))
     client.add_argument("--contest-cli", nargs=2, metavar=("POLICY", "CLI"))
     client.add_argument("--fair-cli", nargs=2, metavar=("POLICY", "CLI"))
     client.add_argument("--poll-cli", nargs=2, metavar=("INTERVAL_MS", "CLI"))
@@ -1784,7 +1792,12 @@ def main():
     desktop = None
     cli = None
     latency = None
-    if args.desktop_latency:
+    if args.snapshot_pair:
+        policy, window, sender = args.snapshot_pair
+        require(policy in ("stock50", "queue50"), "unexpected snapshot policy")
+        desktop, cli = Path(window).resolve(strict=True), Path(sender).resolve(strict=True)
+        latency = ("--snapshot-pair", policy)
+    elif args.desktop_latency:
         desktop, cli = (path.resolve(strict=True) for path in args.desktop_latency)
         latency = ("--desktop-latency",)
     elif args.latency_cli:

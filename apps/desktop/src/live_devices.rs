@@ -80,6 +80,11 @@ impl LiveDevices {
         &mut self.panel
     }
 
+    #[cfg(all(test, target_os = "linux"))]
+    pub(crate) fn request_refresh(&mut self) {
+        self.schedule.manual();
+    }
+
     pub fn start(output: Output) -> Self {
         let (watch, link) = match Watch::start(output.clone()) {
             Ok(watch) => (Some(watch), Link::Connecting),

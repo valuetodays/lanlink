@@ -116,7 +116,7 @@ def report(rows):
                 a=summary(r[6] / 1e9 for r in rows), b=summary(r[7] / 1e9 for r in rows))
 
 def exercise(client, scope, env, processes, allowed, denied, root, launch, stopped,
-             run_checked, command_line, policy, contest):
+             run_checked, command_line, policy, contest, desktop=None):
     target = f"{scope}/192.0.2.2:2425/616c6c6f776564/686f7374"
     subscriptions, events = {}, set()
     rows = []
@@ -167,8 +167,10 @@ def exercise(client, scope, env, processes, allowed, denied, root, launch, stopp
         outcomes = []
         for index in range(8):
             start = time.monotonic()
-            children = [spawn("sendtext", "--subscribe", "--stdin", "--json", "--to", target)
-                        for _ in range(2)]
+            first = (index // 2) % 2 if desktop is not None else 0
+            children = [None, None]
+            for role in (first, 1 - first):
+                children[role] = spawn("sendtext", "--subscribe", "--stdin", "--json", "--to", target)
             for role in (index % 2, 1 - index % 2):
                 children[role].stdin.write(body(index, role))
                 children[role].stdin.close()
@@ -252,6 +254,8 @@ def exercise(client, scope, env, processes, allowed, denied, root, launch, stopp
     started = time.monotonic()
     result = dict(policy=policy, start_utc=datetime.now(timezone.utc).isoformat(), exit=1)
     label = "P03.05E3c2-admission" if contest else "P03.05E3c2"
+    if desktop is not None:
+        label = "P03.05E3c3"
     print("[START]", label, result["start_utc"], policy, flush=True)
     try:
         server = launch()
@@ -266,6 +270,11 @@ def exercise(client, scope, env, processes, allowed, denied, root, launch, stopp
         witness(0)
         if contest:
             result.update(original())
+            if desktop is not None:
+                from snapshot_contention import measure
+                result.update(measure(desktop, scope, env, processes, root, spawn))
+                if policy == "queue50":
+                    check(result["admitted"] == 16 and result["both"] == 8, "queued refusal")
         else:
             paused = readers.pop()
             paused.send_signal(signal.SIGSTOP)
