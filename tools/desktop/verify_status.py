@@ -238,11 +238,17 @@ def test_binary(name, *selection):
         stdout=subprocess.PIPE, text=True, check=True, timeout=180,
     )
     artifacts = [json.loads(line) for line in result.stdout.splitlines()]
-    paths = [item["executable"] for item in artifacts
-             if item["reason"] == "compiler-artifact" and item["target"]["name"] == name
-             and item["profile"]["test"] and item["executable"]]
-    require(len(paths) == 1, "expected exactly one test binary for " + name)
-    return Path(paths[0]).resolve(strict=True)
+    candidates = [item for item in artifacts
+                  if item["reason"] == "compiler-artifact" and item["target"]["name"] == name
+                  and item["profile"]["test"] and item["executable"]]
+    require(len(candidates) == 1, "expected exactly one test binary for " + name)
+    candidate = candidates[0]
+    if "--release" in selection:
+        profile = candidate["profile"]
+        require(profile["opt_level"] == "3" and not profile["debug_assertions"],
+                "expected optimized Release test profile")
+        print("[PASS] Cargo selected optimized Release test artifact", flush=True)
+    return Path(candidate["executable"]).resolve(strict=True)
 
 
 def private_receive():
@@ -314,6 +320,24 @@ def private_receive():
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "p03-05"))
     from poll_comparison import compare
     compare(DAEMON.resolve(strict=True), CLI.resolve(strict=True), env)
+    verify_desktop_latency(env)
+
+
+def verify_desktop_latency(env):
+    case = "inbox::tests::private_receive::latency::resident_latency"
+    desktop = test_binary("lanlink-desktop", "--release", "--manifest-path",
+                          "apps/desktop/Cargo.toml")
+    require(desktop != DESKTOP.resolve(strict=True), "test executable must not be product binary")
+    refused = subprocess.run([desktop, "--ignored", "--exact", case], env=env,
+                             capture_output=True, text=True, timeout=10)
+    require(refused.returncode != 0 and "private Desktop fixture required" in refused.stdout
+            and "0 passed; 1 failed" in refused.stdout, "missing E1a isolation refusal")
+    subprocess.run(
+        [sys.executable, "tools/p02-04/verify-linux-isolation.py",
+         "--candidate-test", DAEMON.resolve(strict=True), "--desktop-latency",
+         desktop, CLI.resolve(strict=True)],
+        env=env, check=True, timeout=110,
+    )
 
 
 def verify_send_timing(env):

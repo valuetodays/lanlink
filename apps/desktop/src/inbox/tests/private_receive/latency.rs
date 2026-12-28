@@ -1,0 +1,185 @@
+//! Resident headless conversation timing, only under the private controller.
+use super::{click_receive, private_scope};
+use crate::draft::Draft;
+use crate::inbox::outbox::Phase;
+use crate::inbox::tests::{click, until};
+use crate::inbox::{Inbox, ReceiveError};
+use eframe::egui;
+use lanlink_core::ipc::text::TextAvailability::{Active, Closed, Pending};
+use lanlink_core::ipmsg_text::TextEncoding;
+use lanlink_core::peer_table::PeerKey;
+use lanlink_core::text_send::SendStatus;
+use lanlink_ipc::text;
+use std::io::{self, Write};
+use std::thread;
+use std::time::{Duration, Instant};
+
+const CADENCE: Duration = Duration::from_millis(100);
+
+struct Conversation {
+    ctx: egui::Context,
+    inbox: Inbox,
+    draft: Draft,
+    peer: PeerKey,
+    epoch: u64,
+}
+
+impl Conversation {
+    fn frame(&mut self, events: Vec<egui::Event>) -> egui::FullOutput {
+        self.inbox.poll();
+        self.draft.bind(&self.ctx, Some(&self.peer));
+        let input = egui::RawInput {
+            events,
+            ..Default::default()
+        };
+        self.ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                self.inbox.controls(ui, Some(Active(self.epoch)));
+                assert!(self.inbox.draw(ui, &self.peer).is_none());
+                self.inbox.compose(ui, &self.peer, true, &mut self.draft);
+            });
+        })
+    }
+
+    fn wait_output(
+        &mut self,
+        started: Instant,
+        mut previous: Instant,
+        ready: impl Fn(&Inbox, &egui::FullOutput) -> bool,
+    ) -> (u128, u128) {
+        loop {
+            assert!(
+                started.elapsed() < Duration::from_secs(5),
+                "conversation output deadline"
+            );
+            thread::sleep(CADENCE.saturating_sub(previous.elapsed()));
+            let now = Instant::now();
+            let gap = now.duration_since(previous);
+            previous = now;
+            let output = self.frame(vec![]);
+            if ready(&self.inbox, &output) {
+                return (started.elapsed().as_nanos(), gap.as_nanos());
+            }
+        }
+    }
+}
+
+fn has_label(output: &egui::FullOutput, body: &str, ack: bool) -> bool {
+    let mut texts = output.shapes.iter().filter_map(|clipped| {
+        if let egui::Shape::Text(label) = &clipped.shape {
+            let rect = egui::Rect::from_min_size(label.pos, label.galley.size());
+            if clipped.clip_rect.intersects(rect) {
+                return Some(label);
+            }
+        }
+        None
+    });
+    let Some(message) = texts.clone().find(|label| label.galley.text() == body) else {
+        return false;
+    };
+    if !ack {
+        return true;
+    }
+    texts.any(|label| {
+        label.pos.y >= message.pos.y && label.galley.text().starts_with("ACK matched.")
+    })
+}
+
+fn expect_command(expected: &str) {
+    let mut line = String::new();
+    io::stdin().read_line(&mut line).unwrap();
+    assert!(line.trim_end() == expected, "unexpected latency command");
+}
+
+fn marker(line: &str) {
+    println!("{line}");
+    io::stdout().flush().unwrap();
+}
+
+#[test]
+#[ignore = "requires private namespace, temporary account and candidate controller"]
+fn resident_latency() {
+    let scope = private_scope();
+    let epoch: u64 = std::env::var("LANLINK_E1_EPOCH").unwrap().parse().unwrap();
+    assert!((1..=3).contains(&epoch));
+    assert_eq!(text::status("e1-initial"), Ok(Pending));
+    let mut conversation = Conversation {
+        ctx: egui::Context::default(),
+        inbox: Inbox::default(),
+        draft: Draft::default(),
+        peer: PeerKey {
+            interface_scope: scope,
+            endpoint: "192.0.2.2:2425".parse().unwrap(),
+            sender_name: b"allowed".to_vec(),
+            sender_host: b"host".to_vec(),
+        },
+        epoch,
+    };
+    click_receive(&conversation.ctx, &mut conversation.inbox, Pending);
+    until(&mut conversation.inbox, |inbox| {
+        inbox.session == Some(epoch) && text::status("e1-active") == Ok(Active(epoch))
+    });
+    marker("E1_ACTIVE");
+    for index in 0..11 {
+        expect_command(&format!("IN {index}"));
+        let incoming = format!("probe-in-{index}");
+        let previous = Instant::now();
+        let _ = conversation.frame(vec![]);
+        let started = Instant::now();
+        marker("E1_ARMED");
+        let peer = conversation.peer.clone();
+        let (elapsed, gap) = conversation.wait_output(started, previous, |inbox, output| {
+            inbox.count(&peer) == index + 1 && has_label(output, &incoming, false)
+        });
+        let message = &conversation
+            .inbox
+            .history
+            .received()
+            .last()
+            .unwrap()
+            .message;
+        assert!(message.session == epoch);
+        assert!(message.packet_number == 500 + 2 * index as u32);
+        assert!(message.peer == peer);
+        assert!(message.encoding == TextEncoding::Ascii && message.request_ack);
+        assert!(message.body == incoming);
+        assert_eq!(conversation.inbox.history.len(), 2 * index + 1);
+        marker(&format!("E1_IN {index} {elapsed} {gap}"));
+
+        expect_command(&format!("OUT {index}"));
+        let body = format!("测量-{index}");
+        conversation
+            .ctx
+            .memory_mut(|m| m.request_focus(egui::Id::new("conversation-draft")));
+        let _ = conversation.frame(vec![egui::Event::Paste(body.clone())]);
+        assert!(conversation.draft.text_for(&peer) == Some(body.as_str()));
+        let output = conversation.frame(vec![]);
+        marker("E1_ARMED");
+        let started = Instant::now();
+        let mut previous = started;
+        click(&output, "Send", |events| {
+            previous = Instant::now();
+            let _ = conversation.frame(events);
+        });
+        assert_eq!(conversation.inbox.history.len(), 2 * index + 2);
+        assert!(conversation.draft.text_for(&peer) == Some(""));
+        let matched = Phase::Terminal(SendStatus::AckMatched);
+        let (elapsed, gap) = conversation.wait_output(started, previous, |inbox, output| {
+            inbox.history.phases() == vec![matched; index + 1] && has_label(output, &body, true)
+        });
+        assert_eq!(conversation.inbox.outbox.sequence(), index as u64 + 1);
+        marker(&format!("E1_OUT {index} {elapsed} {gap}"));
+    }
+    expect_command("REVOKE");
+    marker("E1_ARMED");
+    until(&mut conversation.inbox, |inbox| inbox.worker.is_none());
+    assert_eq!(conversation.inbox.error, Some(ReceiveError::Disconnected));
+    assert!(conversation.inbox.session.is_none() && conversation.inbox.history.len() == 0);
+    until(&mut conversation.inbox, |_| {
+        text::status("e1-closed") == Ok(Closed)
+    });
+    let output = conversation.frame(vec![]);
+    assert!(!has_label(&output, "probe-in-10", false));
+    assert!(!has_label(&output, "测量-10", true));
+    marker("[PASS] E1a resident conversation cleared after revoke");
+}

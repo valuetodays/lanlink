@@ -859,7 +859,97 @@ def measure_text(client, scope, env, processes, allowed, denied, root, launch, s
         print("[END]", label, json.dumps(result, sort_keys=True), flush=True)
 
 
-def verify_foreground(daemon, cli, env, processes, allowed, denied, latency=None):
+def measure_desktop(client, desktop, scope, env, processes, allowed, denied, root,
+                    launch, stopped, run_checked):
+    sys.path.insert(0, str(SCRIPT.parents[1] / "p03-05"))
+    from desktop_latency import report, sample
+
+    def state():
+        return json.loads(run_checked([*client, "textstatus", "--json"]))
+
+    def wire(direction, batch, index):
+        require(command_line(allowed, f"sample-{direction}:{batch}:{index}", timeout=6)
+                == "MATCH", "Desktop latency peer check failed")
+
+    # Only expose the owned IPC directory from the chroot into the existing
+    # private tmpfs. The Desktop test stays outside chroot to retain its
+    # original namespace/mount/route refusal checks; no host path is mounted.
+    endpoint = Path("/tmp/lanlink-0")
+    source = root / "tmp/lanlink-0"
+    received, sent = [], []
+    started = time.monotonic()
+    result = dict(start_utc=datetime.datetime.now(datetime.timezone.utc).isoformat(), exit=1)
+    print("[START] P03.05E1a", result["start_utc"], flush=True)
+    try:
+        for batch in range(3):
+            server = launch()
+            wire("discover", batch, 0)
+            require(state() == {"ok": True, "state": "pending", "session": None},
+                    "unexpected implicit Desktop authorization")
+            require(not endpoint.exists() and source.is_dir() and not source.is_symlink(),
+                    "unexpected Desktop IPC directory")
+            endpoint.mkdir(mode=0o700)
+            run("mount", "--bind", str(source), str(endpoint))
+            try:
+                require(endpoint.samefile(source), "private IPC mount mismatch")
+                epoch = str(batch + 1)
+                child = subprocess.Popen(
+                    [str(desktop), "--exact",
+                     "inbox::tests::private_receive::latency::resident_latency",
+                     "--ignored", "--nocapture"],
+                    env={**env, "LANLINK_E3C_SCENARIO": "desktop-client",
+                         "LANLINK_C1B2_SCOPE": str(scope), "LANLINK_E1_EPOCH": epoch},
+                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1,
+                )
+                processes.append(child)
+                prefix = candidate_active_prefix(child, marker=b"E1_ACTIVE\n")
+                require(state() == {"ok": True, "state": "active", "session": epoch},
+                        "Desktop latency subscription inactive")
+                require(command_line(denied, "candidate-stimulus") == "SENT"
+                        and command_line(denied, "quiet") == "QUIET", "excluded traffic")
+                for index in range(11):
+                    pair_start = time.monotonic_ns()
+                    for direction, rows in (("IN", received), ("OUT", sent)):
+                        require(command_line(child, f"{direction} {index}") == "E1_ARMED",
+                                "missing Desktop arm")
+                        before = time.monotonic_ns()
+                        wire(direction.lower(), batch, index)
+                        line = command_line(child, timeout=6)
+                        row = sample(line, direction, batch, index, time.monotonic_ns() - before)
+                        if index:
+                            rows.append(row)
+                    time.sleep(max(0, 0.60 - (time.monotonic_ns() - pair_start) / 1_000_000_000))
+                require(command_line(child, "REVOKE") == "E1_ARMED", "missing revoke arm")
+                require(command_line(allowed, "candidate-revoke") == "SENT", "missing revoke")
+                output, _ = child.communicate(timeout=8)
+                require(child.returncode == 0
+                        and output.count("[PASS] E1a resident conversation cleared after revoke") == 1
+                        and "1 passed; 0 failed; 0 ignored" in prefix + output,
+                        "Desktop latency client failed or unexpected exit")
+                require(state()["state"] == "closed", "Desktop text session not closed")
+                print(f"[PASS] P03.05E1a epoch={epoch} first_packet={1 + batch * 4096}",
+                      flush=True)
+            finally:
+                run("umount", str(endpoint))
+                endpoint.rmdir()
+            run_checked([*client, "stop", "--json"])
+            stopped(server)
+            require(command_line(allowed, "quiet") == "QUIET", "post-revoke traffic")
+        logs = b"".join(p.read_bytes() for directory in
+                        (root / "tmp/server-logs", Path("/tmp/server-logs"))
+                        for p in directory.glob("*.log"))
+        require(b"text_revoked" in logs and b"command_completed" in logs
+                and b"probe-in-" not in logs and "测量-".encode() not in logs
+                and b"192.0.2." not in logs and b"616c6c6f776564" not in logs, "log privacy")
+        result.update(report(received, sent), exit=0)
+    finally:
+        result.update(inbound_completed=len(received), outbound_completed=len(sent),
+                      end_utc=datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                      elapsed_seconds=round(time.monotonic() - started, 3))
+        print("[END] P03.05E1a", json.dumps(result, sort_keys=True), flush=True)
+
+
+def verify_foreground(daemon, cli, env, processes, allowed, denied, latency=None, desktop=None):
     # The production journal uses getpwuid_r and checks every ancestor.
     # Use a fresh account filesystem inside the already private tmpfs.
     root = Path("/tmp/foreground-root")
@@ -916,6 +1006,10 @@ def verify_foreground(daemon, cli, env, processes, allowed, denied, latency=None
     initialize = [*server, "--initialize-packet-state", "--confirm-new-namespace"]
     run_checked(initialize)
     run_checked(initialize, 1)
+    if desktop is not None:
+        measure_desktop(client, desktop, scope, env, processes, allowed, denied, root,
+                        launch, stopped, run_checked)
+        return
     if latency:
         measure_text(client, scope, env, processes, allowed, denied, root, launch, stopped, run_checked,
                      timed=latency[0] == "--timed-cli",
@@ -1343,11 +1437,11 @@ def verify_candidate(binary, host_ns, host_mount, desktop=None, cli=None, foregr
         denied = add_peer(processes, "excluded", "198.51.100", "excluded", host_ns)
         require(not json.loads(ip("-j", "-4", "route", "show", "default")),
                 "default route refused")
-        if desktop is not None and foreground:
+        if desktop is not None and foreground and latency != ("--desktop-latency",):
             verify_desktop_discovery(binary, desktop, env, processes, allowed, denied)
             return
         if foreground:
-            verify_foreground(binary, cli, env, processes, allowed, denied, latency)
+            verify_foreground(binary, cli, env, processes, allowed, denied, latency, desktop)
             return
         if cli is not None and not shared:
             verify_bound_ipc(binary, env, processes, allowed, denied, "cli", cli=cli)
@@ -1469,6 +1563,8 @@ def isolated_run(binary, daemon=False, session=False, faults=False, candidate=Fa
     if shared:
         args += ["--shared-crash" if shared == "shared_crash" else "--shared-clients",
                  str(desktop), str(cli)]
+    elif latency == ("--desktop-latency",):
+        args += ["--desktop-latency", str(desktop), str(cli)]
     elif desktop is not None:
         args += ["--discovery-desktop" if foreground else "--desktop-test", str(desktop)]
     elif latency:
@@ -1477,7 +1573,8 @@ def isolated_run(binary, daemon=False, session=False, faults=False, candidate=Fa
         args += ["--foreground-cli" if foreground else "--cli-test", str(cli)]
     child = subprocess.Popen(args, start_new_session=True)
     try:
-        return child.wait(timeout=60 if daemon or candidate else 40)
+        return child.wait(timeout=90 if latency == ("--desktop-latency",) else
+                          60 if daemon or candidate else 40)
     finally:
         # Kill only the private process group, including remaining peer helpers.
         try:
@@ -1496,6 +1593,7 @@ def main():
     parser.add_argument("--candidate-test", type=Path)
     client = parser.add_mutually_exclusive_group()
     client.add_argument("--desktop-test", type=Path)
+    client.add_argument("--desktop-latency", nargs=2, type=Path, metavar=("DESKTOP", "CLI"))
     client.add_argument("--discovery-desktop", type=Path)
     client.add_argument("--cli-test", type=Path)
     client.add_argument("--foreground-cli", type=Path)
@@ -1514,7 +1612,10 @@ def main():
     desktop = None
     cli = None
     latency = None
-    if args.latency_cli:
+    if args.desktop_latency:
+        desktop, cli = (path.resolve(strict=True) for path in args.desktop_latency)
+        latency = ("--desktop-latency",)
+    elif args.latency_cli:
         latency = ("--latency-cli",)
     elif args.timed_cli:
         latency = ("--timed-cli",)
