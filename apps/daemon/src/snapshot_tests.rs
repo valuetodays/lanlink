@@ -19,6 +19,8 @@ use std::rc::Rc;
 use std::sync::mpsc::{self, Receiver};
 
 #[cfg(target_os = "linux")]
+mod arrival;
+#[cfg(target_os = "linux")]
 mod pressure;
 
 struct Guard(Child);
