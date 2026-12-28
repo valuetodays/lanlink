@@ -168,7 +168,10 @@ fn finish(
 
 pub fn run(options: Options, out: &mut impl Write, err: &mut impl Write) -> io::Result<u8> {
     let json = options.json;
-    let Some(body) = read_body(io::stdin().lock()) else {
+    let input = io::stdin().lock();
+    #[cfg(lanlink_ci_prepared)]
+    let input = input.take(16);
+    let Some(body) = read_body(input) else {
         if json {
             writeln!(err, "{{\"ok\":false,\"error\":\"INVALID_INPUT\"}}")?;
         } else {
@@ -185,6 +188,19 @@ pub fn run(options: Options, out: &mut impl Write, err: &mut impl Write) -> io::
         Ok(prepared) => prepared,
         Err(error) => return report(error, json, err),
     };
+    #[cfg(lanlink_ci_prepared)]
+    {
+        // Private E3c2 controller. An EOF or malformed release never submits.
+        if body.len() != 16 || !body.starts_with("fair-probe-") {
+            return Ok(2);
+        }
+        writeln!(err, "PREPARED")?;
+        err.flush()?;
+        let mut gate = [0; 1];
+        if io::stdin().read_exact(&mut gate).is_err() || gate[0] != b'+' {
+            return Ok(2);
+        }
+    }
     if stop.load(Ordering::Relaxed) {
         return report(ReceiveError::Cancelled, json, err);
     }

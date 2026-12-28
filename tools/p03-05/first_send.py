@@ -1,5 +1,6 @@
 """Run fresh isolated controllers in a separate Linux job. No production flags."""
 from datetime import datetime, timezone
+import filecmp
 import os
 from pathlib import Path
 import subprocess
@@ -9,6 +10,21 @@ import time
 
 from directional import matrix
 from poll_comparison import CONTROLLER, compile_variants
+
+
+def prepared_sender(root, original, env):
+    target = root / "prepared"
+    args = ["--release", "--locked", "--offline", "-p", "lanlink", "--bin", "lanlink",
+            "--target-dir", str(target), "--", "--cfg", "lanlink_ci_prepared"]
+    for command in ("clippy", "rustc"):
+        extra = ["-D", "warnings"] if command == "clippy" else []
+        subprocess.run(["cargo", command, *args, *extra], check=True, timeout=180)
+    binary = (target / "release/lanlink").resolve(strict=True)
+    ids = [subprocess.check_output([path, "--build-info"], env=env, timeout=5)
+           for path in (original, binary)]
+    if not ids[0] or ids[0] != ids[1] or filecmp.cmp(binary, original, shallow=False):
+        raise RuntimeError("prepared sender identity mismatch")
+    return binary
 
 
 def run():
@@ -24,7 +40,17 @@ def run():
     cli = CLI.resolve(strict=True)
     with tempfile.TemporaryDirectory(dir=daemon.parent.parent, prefix="first-") as path:
         builds = compile_variants(Path(path), daemon, dict(env, LANLINK_LOG_DIR=path))
-        for kind, policy, repeat in matrix(env.get("GITHUB_EVENT_NAME")):
+        prepared = prepared_sender(Path(path), cli, dict(env, LANLINK_LOG_DIR=path))
+        event = env.get("GITHUB_EVENT_NAME")
+        policies = [50, "activity", 10]
+        if event == "push":
+            policies.reverse()
+        for policy in policies:
+            subprocess.run([sys.executable, CONTROLLER, "--candidate-test", builds[policy],
+                            "--contest-cli", str(policy), cli], env=env, check=True, timeout=80)
+            subprocess.run([sys.executable, CONTROLLER, "--candidate-test", builds[policy],
+                            "--fair-cli", str(policy), prepared], env=env, check=True, timeout=80)
+        for kind, policy, repeat in matrix(event):
             print(f"[CHECK] E3c1 {kind} policy={policy} repeat={repeat}", flush=True)
             options = dict(env, LANLINK_E3_FIRST=str(repeat))
             args = [sys.executable, CONTROLLER, "--candidate-test", builds[policy]]
@@ -39,10 +65,10 @@ def run():
 if __name__ == "__main__":
     started = time.monotonic()
     code = 1
-    print("[START] E3c1", datetime.now(timezone.utc).isoformat(), flush=True)
+    print("[START] E3c1+E3c2", datetime.now(timezone.utc).isoformat(), flush=True)
     try:
         run()
         code = 0
     finally:
-        print("[END] E3c1", datetime.now(timezone.utc).isoformat(),
+        print("[END] E3c1+E3c2", datetime.now(timezone.utc).isoformat(),
               f"elapsed={time.monotonic() - started:.3f}s exit={code}", flush=True)
