@@ -91,7 +91,10 @@ fn full_transfer(name: &str, rx: &Receiver<String>, short: bool) {
             let us = age.as_micros();
             if short {
                 let frame = decode_frame(&result.unwrap(), &ticket.id).unwrap();
-                assert!(matches!(frame, UsersFrame::Failure(ErrorCode::ResourceLimit)));
+                assert!(matches!(
+                    frame,
+                    UsersFrame::Failure(ErrorCode::ResourceLimit)
+                ));
                 assert!(age < ipc::FRAME_BUDGET);
                 println!("E3c5 refused={} observed_us={us}", ticket.id);
             } else {
