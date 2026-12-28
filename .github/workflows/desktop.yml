@@ -173,3 +173,57 @@ jobs:
             seconds=600
           fi
           python tools/p03-05/stability.py "$seconds"
+
+  first-send:
+    name: First send and one-way text (ubuntu-22.04)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 25
+    env:
+      MANIFEST: apps/desktop/Cargo.toml
+      LANLINK_BUILD_COMMIT: ${{ github.sha }}
+      LANLINK_BUILD_TAG: ${{ github.ref_type == 'tag' && github.ref_name || 'none' }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Verify build identity before compiling
+        shell: bash
+        run: |
+          set -euo pipefail
+          checkout="$(git rev-parse HEAD)"
+          test "$checkout" = "$GITHUB_SHA"
+          test "$LANLINK_BUILD_COMMIT" = "$checkout"
+          if [[ "$GITHUB_REF_TYPE" = tag ]]; then
+            test "$LANLINK_BUILD_TAG" = "$GITHUB_REF_NAME"
+            test "$(git rev-parse "$GITHUB_REF^{commit}")" = "$checkout"
+          else
+            test "$LANLINK_BUILD_TAG" = none
+          fi
+          echo "Verified Desktop checkout $checkout"
+      - name: Install pinned Rust
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy
+          rustc -Vv
+          cargo -V
+      - name: Require committed desktop lock
+        shell: bash
+        run: test -f apps/desktop/Cargo.lock
+      - name: Linux GUI dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libgl1-mesa-dev libgl1-mesa-dri libx11-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev xvfb xauth x11-utils dbus-daemon python3-dbus python3-gi
+          python -c 'import ctypes; ctypes.CDLL("libxkbcommon-x11.so")'
+      - name: Verify isolated first sends and directional streams
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m unittest discover -s tools/p03-05 -p 'test_first_send.py' -v
+          cargo build --workspace --release --locked
+          cargo build --manifest-path "$MANIFEST" --release --locked
+          python tools/p03-05/first_send.py
+          git diff --exit-code -- Cargo.lock apps/desktop/Cargo.lock
