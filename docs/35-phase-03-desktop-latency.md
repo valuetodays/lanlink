@@ -65,12 +65,38 @@ E1 后先定位 Desktop 邮箱等待与 Daemon 固定休眠的相对贡献；优
 
 不替换 P02 #249 或 P03 #535 / Desktop #224；P02、P03 仍开放。Windows D2c 正例、普通账户、真实断链、飞秋和真实跨设备、IME、字体、真实托盘/通知/剪贴板/多屏/DPI 等实机验收仍暂缓。ACK 匹配不证明身份、送达或已读。图片、文件、群聊、持久会话暂不开展。
 
-## 7. E1a1 首个增量（待 CI 验证）
+## 7. E1a1 首个增量（自动化通过）
 
 先实施 100 ms headless cadence 的会话输出基线，不改产品。Desktop Release test 与正式 Release Daemon 共用已隔离的 native IPC；将 chroot 内的私有 IPC 目录 bind 到同一私有 tmpfs 中的固定端点，保留 Desktop 原隔离检查，三批均撤销后解挂载再停止 Daemon。不会挂载宿主 IPC。控制器复用 D 的 sample-discover/in/out 报文验证及 journal 编号，逐批显式激活。使用真实 Draft/Inbox/Outbox 和 egui 点击，验证最新会话正文、对应终态与 FullOutput 文本，不声称屏幕呈现。
 
 每批 11 对（索引 0 预热，1～10 统计）；每对起点间隔至少 600 ms。收到 ARMED 后，控制器记录至真实 wire 校验及客户端输出标记均通过的时间；出站子进程内部记录点击 dispatch 至 ACK 状态输出，入站为 arm 至收件输出，另记最终等待帧的实际起点间隔。两种时钟及边界不相减；输入准备、进程启动和授权不计入内部出站。空闲等待控制指令时测试进程不模拟原生连续重绘。W0/W1、R1、M1 尚未分别打点，10 ms cadence 对照与原生窗口留后续。仅合成数据，报告记录逐条纳秒、最近秩统计、UTC 和耗时。测试目标 Release 编译，不作为分发二进制。
 
-双平台常规 Rust 格式、Clippy、单元测试与统计测试保持；Ubuntu 另验证 Release 测试直接执行拒绝和有界隔离控制器。未实际执行新 CI 前不标为通过。
+双平台常规 Rust 格式、Clippy、单元测试与统计测试保持；Ubuntu 另验证 Release 测试直接执行拒绝和有界隔离控制器。
 
-进度：E1a1 代码待 CI；E1a 分段、E1b/E2/E3 尚无本批实测证据。
+## 8. E1a1 实测与复核（2026-12-28）
+
+[PR #201](https://github.com/valuetodays/lanlink/pull/201) 前两次 Desktop 运行均未开始 E1a 采样。[#237](https://github.com/valuetodays/lanlink/actions/runs/52201310629) 在 rustfmt 检查失败，按差异修正两处换行。[#238](https://github.com/valuetodays/lanlink/actions/runs/52201420263/job/161423858498) Ubuntu 在 Release 测试程序路径断言失败。改为检查本次 Cargo 唯一测试目标、优化等级 3、关闭调试断言及与分发程序不同的路径。两次失败提交均列入[脱敏明细](acceptance/p03-05e1a1-desktop-latency.json)的 excluded。
+
+- PR head `07db7e2235365ece391ddd18a84c0a6662fcdf3c`，合成签出 `6e5f2aba25263cc6a57e66ec4387620ef658a708`。[产品 #560](https://github.com/valuetodays/lanlink/actions/runs/52203448027) 与 [Desktop #239](https://github.com/valuetodays/lanlink/actions/runs/52203448125) 双平台成功。
+- 独立 main `a864565536eae3f090722799abcad0a2c7d85aba`。[产品 #561](https://github.com/valuetodays/lanlink/actions/runs/52204534747) 与 [Desktop #240](https://github.com/valuetodays/lanlink/actions/runs/52204534809) 双平台成功。专项限 Ubuntu 22.04。复跑入口为 Desktop client 的 `python tools/desktop/verify_status.py`，需工作流前置构建与专用 CI 账户。
+
+两轮各 3 批，每批去掉 1 对预热后保留 10 对。各轮 30/30 收、30/30 发，三次会话号 1、2、3 和首包号 1、4097、8193 均通过检查。每批均验证撤销、清空、关闭、端口回收和排除链路，日志脱敏检查通过。PR / main 专项循环分别耗时 25.450 / 25.463 秒。明细保留 UTC 起止、耗时、退出码及原始行。按批次与序号检查覆盖后，各列独立排序取第 15、29、30 项，复算与日志相符。下表单位为 ms。
+
+| Ubuntu 日志 | 测量区间 | p50 | p95 | 最大 |
+| --- | --- | ---: | ---: | ---: |
+| [PR #239](https://github.com/valuetodays/lanlink/actions/runs/52203448125/job/161430339585) | 控制器收件 | 200.139 | 200.189 | 200.224 |
+| [PR #239](https://github.com/valuetodays/lanlink/actions/runs/52203448125/job/161430339585) | 准备就绪至收件输出 | 200.108 | 200.173 | 200.173 |
+| [PR #239](https://github.com/valuetodays/lanlink/actions/runs/52203448125/job/161430339585) | 收件末帧间隔 | 100.069 | 100.072 | 100.074 |
+| [PR #239](https://github.com/valuetodays/lanlink/actions/runs/52203448125/job/161430339585) | 控制器发件 | 200.421 | 200.550 | 200.573 |
+| [PR #239](https://github.com/valuetodays/lanlink/actions/runs/52203448125/job/161430339585) | 点击至 ACK 输出 | 200.371 | 200.498 | 200.515 |
+| [PR #239](https://github.com/valuetodays/lanlink/actions/runs/52203448125/job/161430339585) | 发件末帧间隔 | 100.069 | 100.073 | 100.076 |
+| [main #240](https://github.com/valuetodays/lanlink/actions/runs/52204534809/job/161433854529) | 控制器收件 | 200.198 | 200.317 | 200.335 |
+| [main #240](https://github.com/valuetodays/lanlink/actions/runs/52204534809/job/161433854529) | 准备就绪至收件输出 | 200.166 | 200.280 | 200.298 |
+| [main #240](https://github.com/valuetodays/lanlink/actions/runs/52204534809/job/161433854529) | 收件末帧间隔 | 100.093 | 100.119 | 100.122 |
+| [main #240](https://github.com/valuetodays/lanlink/actions/runs/52204534809/job/161433854529) | 控制器发件 | 200.618 | 200.802 | 200.810 |
+| [main #240](https://github.com/valuetodays/lanlink/actions/runs/52204534809/job/161433854529) | 点击至 ACK 输出 | 200.563 | 200.728 | 200.753 |
+| [main #240](https://github.com/valuetodays/lanlink/actions/runs/52204534809/job/161433854529) | 发件末帧间隔 | 100.098 | 100.120 | 100.122 |
+
+两轮每批第 1 个计入统计的收件约 100 ms，其余 9 个约 200 ms。出站均约 200 ms。入站命令在测试帧后发出，末帧间隔约 100 ms，固定采样节奏和滚动区域可见性都可能影响结果。这里测到 egui 输出中满足裁剪检查的文本，无法据此拆分 IPC、Daemon、UDP、邮箱与布局等待，也无法推断原生屏幕显示延迟。ACK 匹配不证明身份、送达或已读。
+
+E1a1 自动化通过。下一步补测工作线程、终态投递、会话应用与不同帧间隔，再评估原生窗口。维持正式调度和 §6 的候选及实机边界。
