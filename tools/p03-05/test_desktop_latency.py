@@ -30,6 +30,12 @@ class DesktopLatencyTests(unittest.TestCase):
                 for b in range(3) for i in range(1, 11)]
         sent = [row + [1, 2, 200000, 100000, 300000, 0] for row in rows]
         rows = [row + [0, 0, 0, 100000, 300000, 1] for row in rows]
+        native = report(rows, sent, None)
+        self.assertIsNone(native["cadence_ms"])
+        self.assertEqual(native["observation"], "native-xvfb-update-clip")
+        self.assertNotIn("outbound_model_to_output", native)
+        self.assertEqual(native["outbound_final_update_gap"]["p50_ms"], 100.0)
+        self.assertEqual(native["inbound_delayed_rows"], 30)
         result = report(rows, sent, 100)
         self.assertEqual(result["outbound_ready_to_model"]["p50_ms"], 0.1)
         self.assertEqual(result["inbound_delayed_rows"], 30)

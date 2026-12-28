@@ -34,7 +34,7 @@ def validate(row, direction):
 
 
 def report(received, sent, cadence):
-    if type(cadence) is not int or cadence not in (10, 100):
+    if cadence is not None and (type(cadence) is not int or cadence not in (10, 100)):
         raise ValueError("invalid cadence")
     expected = [(batch, index) for batch in range(3) for index in range(1, 11)]
     for direction, rows in (("IN", received), ("OUT", sent)):
@@ -47,6 +47,10 @@ def report(received, sent, cadence):
                            "missed_frames"],
                   received_rows=received, sent_rows=sent, cadence_ms=cadence,
                   profile="release-test", observation="headless-egui-output")
+    if cadence is None:
+        result["observation"] = "native-xvfb-update-clip"
+        result["columns"][4] = "final_update_gap_ns"
+        result["columns"][10] = "missed_updates"
     for name, rows in (("inbound", received), ("outbound", sent)):
         for field, index in (("outer", 2), ("inner", 3), ("final_frame_gap", 4)):
             result[name + "_" + field] = summary(row[index] / 1_000_000_000 for row in rows)
@@ -59,4 +63,8 @@ def report(received, sent, cadence):
         for field, value in stages.items():
             result[name + "_" + field] = summary(value(r) / 1_000_000_000 for r in rows)
         result[name + "_delayed_rows"] = sum(r[10] > 0 for r in rows)
+    if cadence is None:
+        for name in ("inbound", "outbound"):
+            result[name + "_final_update_gap"] = result.pop(name + "_final_frame_gap")
+            result[name + "_model_to_visible_update"] = result.pop(name + "_model_to_output")
     return result

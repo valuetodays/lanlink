@@ -75,6 +75,11 @@ pub struct LiveDevices {
 }
 
 impl LiveDevices {
+    #[cfg(all(test, target_os = "linux"))]
+    pub(crate) fn native_panel(&mut self) -> &mut DevicesPanel {
+        &mut self.panel
+    }
+
     pub fn start(output: Output) -> Self {
         let (watch, link) = match Watch::start(output.clone()) {
             Ok(watch) => (Some(watch), Link::Connecting),
