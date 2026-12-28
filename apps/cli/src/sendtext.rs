@@ -197,7 +197,7 @@ pub fn run(options: Options, out: &mut impl Write, err: &mut impl Write) -> io::
         writeln!(err, "PREPARED")?;
         err.flush()?;
         let mut gate = [0; 1];
-        if io::stdin().read_exact(&mut gate).is_err() || gate != [b'+'] {
+        if io::stdin().read_exact(&mut gate).is_err() || gate[0] != b'+' {
             return Ok(2);
         }
     }
