@@ -11,7 +11,10 @@ import time
 CONTROLLER = "tools/p02-04/verify-linux-isolation.py"
 INPUTS = ("apps/daemon/src/main.rs", "apps/daemon/Cargo.toml", CONTROLLER,
           "tools/desktop/verify_status.py", "tools/p03-05/poll_comparison.py",
-          "tools/p03-05/poll_stats.py", "tools/p03-05/test_poll_stats.py")
+          "tools/p03-05/poll_stats.py", "tools/p03-05/test_poll_stats.py",
+          "tools/p03-05/desktop_poll.py", "tools/p03-05/test_desktop_poll.py",
+          "tools/p03-05/desktop_latency.py", "apps/desktop/src/inbox",
+          "apps/daemon/src/text_delivery", "apps/daemon/src/platform")
 
 
 def order(event):
@@ -53,7 +56,8 @@ def compile_variants(root, original, env):
     return builds
 
 
-def compare(daemon, cli, env):
+def compare(daemon, cli, env, desktop):
+    from desktop_poll import matrix
     event = os.environ.get("GITHUB_EVENT_NAME")
     if not relevant(event):
         print("[P03.05D] comparison inputs unchanged; manual Desktop run available", flush=True)
@@ -70,6 +74,12 @@ def compare(daemon, cli, env):
                 print(f"[CHECK] polling interval_ms={ms}", flush=True)
                 subprocess.run([sys.executable, CONTROLLER, "--candidate-test", builds[ms],
                                 "--poll-cli", str(ms), cli], env=env, check=True, timeout=80)
+            for ms, mode in matrix(event):
+                print(f"[CHECK] E3a daemon_ms={ms} mode={mode}", flush=True)
+                subprocess.run([sys.executable, CONTROLLER, "--candidate-test", builds[ms],
+                                "--desktop-latency", desktop, cli],
+                               env=dict(env, LANLINK_E1_MS=mode, LANLINK_E3_POLL=str(ms)),
+                               check=True, timeout=110)
         code = 0
     finally:
         print("[END] poll comparison", datetime.now(timezone.utc).isoformat(),

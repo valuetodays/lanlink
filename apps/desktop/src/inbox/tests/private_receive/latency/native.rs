@@ -155,6 +155,11 @@ impl eframe::App for Window {
             }
             if inbox.session == Some(self.epoch) && inbox.observed == Some(Active(self.epoch)) {
                 self.active = true;
+                if std::env::var_os("LANLINK_E3_IDLE").is_some() {
+                    let task = std::fs::read_link("/proc/thread-self").unwrap();
+                    let tid = task.file_name().unwrap().to_str().unwrap();
+                    marker(&format!("E3_THREAD {} {tid}", std::process::id()));
+                }
                 marker("E1_ACTIVE");
             }
         } else if self.step == 23 {

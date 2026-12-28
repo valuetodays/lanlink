@@ -872,6 +872,13 @@ def measure_desktop(client, desktop, scope, env, processes, allowed, denied, roo
         stage = "P03.05E2a"
     elif worker:
         stage = f"P03.05E2b-{cadence}"
+    interval = os.environ.get("LANLINK_E3_POLL")
+    if interval is not None:
+        import desktop_poll
+        require(interval in ("10", "50") and (int(interval), cadence) in desktop_poll.matrix(None),
+                "invalid E3a matrix cell")
+        stage = f"P03.05E3a-{interval}-{cadence}"
+        windows, waits, first = [], [], []
     label = "E1b" if native else "E1a"
 
     def state():
@@ -907,6 +914,8 @@ def measure_desktop(client, desktop, scope, env, processes, allowed, denied, roo
                 case += "native::native_latency" if native else "resident_latency"
                 command = [str(desktop), "--exact", case, "--ignored", "--nocapture"]
                 window_env = env.copy()
+                if interval is not None:
+                    window_env["LANLINK_E3_IDLE"] = "1"
                 if native:
                     home = Path(f"/tmp/native-{epoch}")
                     home.mkdir(mode=0o700)
@@ -930,17 +939,23 @@ def measure_desktop(client, desktop, scope, env, processes, allowed, denied, roo
                         "Desktop latency subscription inactive")
                 require(command_line(denied, "candidate-stimulus") == "SENT"
                         and command_line(denied, "quiet") == "QUIET", "excluded traffic")
+                if interval is not None:
+                    windows.append(desktop_poll.idle_pair(server, child, desktop, prefix))
                 for index in range(11):
                     pair_start = time.monotonic_ns()
                     for direction, rows in (("IN", received), ("OUT", sent)):
                         require(command_line(child, f"{direction} {index}") == "E1_ARMED",
                                 "missing Desktop arm")
+                        if interval is not None and index and direction == "IN":
+                            waits.append(desktop_poll.delay(batch, index))
                         before = time.monotonic_ns()
                         wire(direction.lower(), batch, index)
                         line = command_line(child, timeout=6)
                         row = sample(line, direction, batch, index, time.monotonic_ns() - before)
                         if index:
                             rows.append(row)
+                        elif interval is not None and direction == "IN":
+                            first.append(row)
                     time.sleep(max(0, 0.60 - (time.monotonic_ns() - pair_start) / 1_000_000_000))
                 require(command_line(child, "REVOKE") == "E1_ARMED", "missing revoke arm")
                 require(command_line(allowed, "candidate-revoke") == "SENT", "missing revoke")
@@ -983,7 +998,10 @@ def measure_desktop(client, desktop, scope, env, processes, allowed, denied, roo
         require(b"text_revoked" in logs and b"command_completed" in logs
                 and b"probe-in-" not in logs and "测量-".encode() not in logs
                 and b"192.0.2." not in logs and b"616c6c6f776564" not in logs, "log privacy")
-        result.update(report(received, sent, None if native else int(cadence)), exit=0)
+        result.update(report(received, sent, None if native else int(cadence)))
+        if interval is not None:
+            result.update(daemon_ms=int(interval),
+                          **desktop_poll.evidence(windows, waits, first, received))
         if native:
             order = dict(reply_first=sum(row[7] < row[8] for row in sent),
                          ack_first=sum(row[7] > row[8] for row in sent),
@@ -991,6 +1009,7 @@ def measure_desktop(client, desktop, scope, env, processes, allowed, denied, roo
             require(sum(order.values()) == 30, "incomplete worker chronology")
             result.update(mode=cadence, extra_requests_per_batch=expected,
                           wakes_per_batch=wake_count, worker_order=order)
+        result.update(exit=0)
     finally:
         result.update(inbound_completed=len(received), outbound_completed=len(sent),
                       end_utc=datetime.datetime.now(datetime.timezone.utc).isoformat(),
