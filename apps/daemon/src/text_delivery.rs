@@ -230,14 +230,19 @@ impl TextConsumer for Consumer {
         if !state.live(epoch) {
             return false;
         }
-        state.publish(TextEventData::Received(TextReceivedEvent {
+        let published = state.publish(TextEventData::Received(TextReceivedEvent {
             session: epoch,
             encoding: item.encoding(),
             request_ack: item.request_ack(),
             peer: item.peer,
             packet_number: item.packet_number,
             body: item.body,
-        }))
+        }));
+        #[cfg(lanlink_ci_poll_ms = "activity")]
+        if published {
+            crate::activity::ACTIVITY.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        published
     }
 
     fn revoke_peer(&mut self, _: u64, _: &PeerKey) {
@@ -339,7 +344,8 @@ impl TextOwner {
         if !self.state().is_ok_and(|state| state.live(request.session)) {
             return Err(ErrorCode::AccessDenied);
         }
-        self.source
+        let queued = self
+            .source
             .queue_text(
                 now,
                 TextQueueRequest {
@@ -350,7 +356,12 @@ impl TextOwner {
                     request_ack: request.request_ack,
                 },
             )
-            .map_err(queue_error)
+            .map_err(queue_error);
+        #[cfg(lanlink_ci_poll_ms = "activity")]
+        if queued.is_ok() {
+            crate::activity::ACTIVITY.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        queued
     }
 
     pub fn poll(&mut self, now: Duration) -> io::Result<Vec<PeerChange>> {

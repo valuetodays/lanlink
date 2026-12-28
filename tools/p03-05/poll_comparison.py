@@ -9,7 +9,8 @@ import tempfile
 import time
 
 CONTROLLER = "tools/p02-04/verify-linux-isolation.py"
-INPUTS = ("apps/daemon/src/main.rs", "apps/daemon/Cargo.toml", CONTROLLER,
+INPUTS = ("apps/daemon/src/activity.rs", "apps/daemon/src/text_delivery.rs",
+          "apps/daemon/src/main.rs", "apps/daemon/Cargo.toml", CONTROLLER,
           "tools/desktop/verify_status.py", "tools/p03-05/poll_comparison.py",
           "tools/p03-05/poll_stats.py", "tools/p03-05/test_poll_stats.py",
           "tools/p03-05/desktop_poll.py", "tools/p03-05/test_desktop_poll.py",
@@ -39,7 +40,7 @@ def compile_variants(root, original, env):
 
     builds = {50: original}
     expected = identity(original)
-    for ms in (20, 10):
+    for ms in (20, 10, "activity"):
         target = root / str(ms)
         # Inherit checkout metadata for compilation. Only the final crate gets the cfg.
         options = ["--release", "--offline", "--locked", "-p", "lanlink-daemon",
@@ -57,7 +58,7 @@ def compile_variants(root, original, env):
 
 
 def compare(daemon, cli, env, desktop):
-    from desktop_poll import matrix
+    from desktop_poll import activity_matrix
     event = os.environ.get("GITHUB_EVENT_NAME")
     if not relevant(event):
         print("[P03.05D] comparison inputs unchanged; manual Desktop run available", flush=True)
@@ -70,12 +71,14 @@ def compare(daemon, cli, env, desktop):
         with tempfile.TemporaryDirectory(dir=daemon.parent.parent, prefix="poll-") as path:
             root = Path(path)
             builds = compile_variants(root, daemon, dict(env, LANLINK_LOG_DIR=path))
-            for ms in order(event):
+            intervals = list(order(event))
+            intervals.insert(2 if event == "push" else 1, "activity")
+            for ms in intervals:
                 print(f"[CHECK] polling interval_ms={ms}", flush=True)
                 subprocess.run([sys.executable, CONTROLLER, "--candidate-test", builds[ms],
                                 "--poll-cli", str(ms), cli], env=env, check=True, timeout=80)
-            for ms, mode in matrix(event):
-                print(f"[CHECK] E3a daemon_ms={ms} mode={mode}", flush=True)
+            for ms, mode in activity_matrix(event):
+                print(f"[CHECK] E3 daemon_policy={ms} mode={mode}", flush=True)
                 subprocess.run([sys.executable, CONTROLLER, "--candidate-test", builds[ms],
                                 "--desktop-latency", desktop, cli],
                                env=dict(env, LANLINK_E1_MS=mode, LANLINK_E3_POLL=str(ms)),

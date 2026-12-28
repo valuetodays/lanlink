@@ -769,12 +769,17 @@ def measure_text(client, scope, env, processes, allowed, denied, root, launch, s
     idle, disconnect_ns = [], []
     if poll_ms is not None:
         label = "P03.05D"
+        if poll_ms == "activity":
+            label = "P03.05E3b-cli"
     inbox_ns, outbox_ns, rows = [], [], []
     target = f"{scope}/192.0.2.2:2425/616c6c6f776564/686f7374"
     start = time.monotonic()
     result = dict(start_utc=datetime.datetime.now(datetime.timezone.utc).isoformat(), exit=1)
     if poll_ms is not None:
-        result["interval_ms"] = poll_ms
+        if poll_ms == "activity":
+            result["policy"] = "activity"
+        else:
+            result["interval_ms"] = poll_ms
     print("[START]", label, result["start_utc"], flush=True)
     try:
         for batch in range(3):
@@ -875,10 +880,15 @@ def measure_desktop(client, desktop, scope, env, processes, allowed, denied, roo
     interval = os.environ.get("LANLINK_E3_POLL")
     if interval is not None:
         import desktop_poll
-        require(interval in ("10", "50") and (int(interval), cadence) in desktop_poll.matrix(None),
+        policy = "activity" if interval == "activity" else int(interval)
+        require((policy, cadence) in desktop_poll.activity_matrix(None),
                 "invalid E3a matrix cell")
         stage = f"P03.05E3a-{interval}-{cadence}"
+        if policy == "activity":
+            stage = "P03.05E3b-activity"
         windows, waits, first = [], [], []
+        active, recovered, updates = [], [], []
+    tracking = interval is not None and cadence == "receive-ack"
     label = "E1b" if native else "E1a"
 
     def state():
@@ -941,6 +951,8 @@ def measure_desktop(client, desktop, scope, env, processes, allowed, denied, roo
                         and command_line(denied, "quiet") == "QUIET", "excluded traffic")
                 if interval is not None:
                     windows.append(desktop_poll.idle_pair(server, child, desktop, prefix))
+                if tracking:
+                    baseline = desktop_poll.snapshot(server.pid, server.pid)
                 for index in range(11):
                     pair_start = time.monotonic_ns()
                     for direction, rows in (("IN", received), ("OUT", sent)):
@@ -957,12 +969,21 @@ def measure_desktop(client, desktop, scope, env, processes, allowed, denied, roo
                         elif interval is not None and direction == "IN":
                             first.append(row)
                     time.sleep(max(0, 0.60 - (time.monotonic_ns() - pair_start) / 1_000_000_000))
+                if tracking:
+                    end = desktop_poll.snapshot(server.pid, server.pid)
+                    active.append([b - a for a, b in zip(baseline, end)])
+                    time.sleep(1)
+                    recovered.append(desktop_poll.idle_pair(server, child, desktop, prefix))
+                    require(state() == {"ok": True, "state": "active", "session": epoch},
+                            "Desktop subscription lost after activity")
                 require(command_line(child, "REVOKE") == "E1_ARMED", "missing revoke arm")
                 require(command_line(allowed, "candidate-revoke") == "SENT", "missing revoke")
                 output, _ = child.communicate(timeout=8)
                 cleared = output.count(f"[PASS] {label} resident conversation cleared after revoke")
                 passed = "1 passed; 0 failed; 0 ignored" in prefix + output
                 if native:
+                    if tracking:
+                        updates.append(desktop_poll.update_counts(output))
                     expected = 22 if cadence == "append" else 0
                     requests = [line for line in output.splitlines() if line.startswith("E2_REQUESTS")]
                     require(requests == [f"E2_REQUESTS {expected}"], "repaint count mismatch")
@@ -1000,8 +1021,14 @@ def measure_desktop(client, desktop, scope, env, processes, allowed, denied, roo
                 and b"192.0.2." not in logs and b"616c6c6f776564" not in logs, "log privacy")
         result.update(report(received, sent, None if native else int(cadence)))
         if interval is not None:
-            result.update(daemon_ms=int(interval),
-                          **desktop_poll.evidence(windows, waits, first, received))
+            result.update(desktop_poll.evidence(windows, waits, first, received))
+            if policy == "activity":
+                result.update(policy=policy)
+            else:
+                result.update(daemon_ms=policy)
+            if tracking:
+                result.update(desktop_poll.recovery(windows, active, recovered, updates,
+                                                    os.sysconf("SC_CLK_TCK")))
         if native:
             order = dict(reply_first=sum(row[7] < row[8] for row in sent),
                          ack_first=sum(row[7] > row[8] for row in sent),
@@ -1079,9 +1106,11 @@ def verify_foreground(daemon, cli, env, processes, allowed, denied, latency=None
                         launch, stopped, run_checked)
         return
     if latency:
+        poll_ms = None
+        if latency[0] == "--poll-cli":
+            poll_ms = "activity" if latency[1] == "activity" else int(latency[1])
         measure_text(client, scope, env, processes, allowed, denied, root, launch, stopped, run_checked,
-                     timed=latency[0] == "--timed-cli",
-                     poll_ms=int(latency[1]) if latency[0] == "--poll-cli" else None)
+                     timed=latency[0] == "--timed-cli", poll_ms=poll_ms)
         return
     first = launch()
     require(command_line(allowed, "candidate-discover") == "CANDIDATE-DISCOVERED",
@@ -1689,7 +1718,7 @@ def main():
         latency = ("--timed-cli",)
     elif args.poll_cli:
         interval, binary_path = args.poll_cli
-        require(interval in ("50", "20", "10"), "unexpected comparison interval")
+        require(interval in ("50", "20", "10", "activity"), "unexpected comparison interval")
         latency = ("--poll-cli", interval)
         cli = Path(binary_path).resolve(strict=True)
     foreground = latency is not None or args.foreground_cli is not None or args.discovery_desktop is not None

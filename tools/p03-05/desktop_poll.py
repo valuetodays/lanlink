@@ -14,6 +14,12 @@ def matrix(event):
     return cells
 
 
+def activity_matrix(event):
+    cells = matrix(event)
+    cells.insert(3, ("activity", "receive-ack"))
+    return cells
+
+
 def offset_ms(batch, index):
     if not 0 <= batch < 3 or not 1 <= index <= 10:
         raise ValueError("invalid stimulus position")
@@ -55,10 +61,18 @@ def idle_pair(server, child, desktop, prefix):
             raise RuntimeError("idle subject exited")
         return {"daemon": snapshot(server.pid, server.pid), "desktop": snapshot(pid, tid)}
 
+    def ui_ticks():
+        fields = Path(f"/proc/{pid}/task/{tid}/stat").read_text().rsplit(")", 1)[1].split()
+        # Field 3 is state. Fields 14 and 15 count thread user and kernel ticks.
+        return int(fields[11]) + int(fields[12])
+
+    ticks = ui_ticks()
     before = read()
     time.sleep(5)
     after = read()
-    return {key: [b - a for a, b in zip(before[key], after[key])] for key in before}
+    result = {key: [b - a for a, b in zip(before[key], after[key])] for key in before}
+    result["ui_ticks"] = ui_ticks() - ticks
+    return result
 
 
 def resources(windows):
@@ -87,4 +101,36 @@ def evidence(windows, waits, first, rows):
                   idle_columns=["wall_ns", "cpu_ns", "voluntary_switches"])
     for name, column in (("adjusted_post", 8), ("adjusted_inner", 3)):
         result[name] = summary((r[column] - w) / 1e9 for r, w in zip(rows, waits))
+    return result
+
+
+def update_counts(output):
+    rows = [line.split()[1:] for line in output.splitlines() if line.startswith("E3_UPDATES ")]
+    if len(rows) != 1 or len(rows[0]) != 4 or not all(v.isdecimal() for v in rows[0]):
+        raise ValueError("invalid update marker")
+    values = list(map(int, rows[0]))
+    if min(values) <= 0 or min(values[1], values[3]) < 5_000_000_000:
+        raise ValueError("short update observation")
+    return values
+
+
+def recovery(initial, active, recovered, updates, hz):
+    if (len(initial) != 3 or len(updates) != 3 or type(hz) is not int or hz <= 0
+            or any(len(row) != 4 or any(type(v) is not int or v <= 0 for v in row)
+                   for row in updates)):
+        raise ValueError("invalid activity coverage")
+    result = dict(active_daemon=resources(active), ticks_per_second=hz,
+                  update_rows=updates, update_columns=["before_count", "before_ns",
+                                                       "after_count", "after_ns"])
+    for key in ("daemon", "desktop"):
+        result["after_" + key] = resources([w[key] for w in recovered])
+    for phase, group, index in (("before", initial, 0), ("after", recovered, 2)):
+        ticks = [w["ui_ticks"] for w in group]
+        if any(type(v) is not int or v < 0 for v in ticks):
+            raise ValueError("invalid UI thread CPU")
+        wall = sum(w["desktop"][0] for w in group)
+        result[phase + "_ticks"] = ticks
+        result[phase + "_ui_cpu_pct"] = round(100 * sum(ticks) * 1e9 / (hz * wall), 5)
+        result[phase + "_updates_s"] = round(sum(r[index] for r in updates) * 1e9
+                                             / sum(r[index + 1] for r in updates), 3)
     return result

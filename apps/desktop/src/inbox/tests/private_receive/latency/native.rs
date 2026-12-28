@@ -25,6 +25,9 @@ struct Window {
     expected_wakes: usize,
     repaint: bool,
     requests: usize,
+    idle_start: Instant,
+    idle_counts: [usize; 2],
+    idle_ns: [u128; 2],
     previous: Instant,
     done: Arc<AtomicBool>,
 }
@@ -37,9 +40,17 @@ impl Window {
         let index = self.step / 2;
         let outgoing = self.step % 2 == 1;
         if !self.pasted {
+            let idle = matches!(self.step, 0 | 22);
+            let slot = usize::from(self.step == 22);
             let Ok(command) = self.commands.try_recv() else {
+                if idle {
+                    self.idle_counts[slot] += 1;
+                }
                 return;
             };
+            if idle {
+                self.idle_ns[slot] = self.idle_start.elapsed().as_nanos();
+            }
             if self.step == 22 {
                 assert!(command == "REVOKE");
                 self.step += 1;
@@ -123,6 +134,9 @@ impl Window {
         ));
         self.sample = None;
         self.step += 1;
+        if self.step == 22 {
+            self.idle_start = now;
+        }
     }
 }
 
@@ -155,6 +169,7 @@ impl eframe::App for Window {
             }
             if inbox.session == Some(self.epoch) && inbox.observed == Some(Active(self.epoch)) {
                 self.active = true;
+                self.idle_start = now;
                 if std::env::var_os("LANLINK_E3_IDLE").is_some() {
                     let task = std::fs::read_link("/proc/thread-self").unwrap();
                     let tid = task.file_name().unwrap().to_str().unwrap();
@@ -179,6 +194,9 @@ impl eframe::App for Window {
                 let count = self.wake.as_ref().map_or(0, |wake| wake.count());
                 assert_eq!(count, self.expected_wakes);
                 marker(&format!("E2_WAKES {count}"));
+                let [before, after] = self.idle_counts;
+                let [first, last] = self.idle_ns;
+                marker(&format!("E3_UPDATES {before} {first} {after} {last}"));
                 marker("E1_RESET");
                 self.done.store(true, Ordering::Relaxed);
                 self.app.exit_dialog.approve_smoke_exit(ctx);
@@ -270,6 +288,9 @@ fn native_latency() {
                 },
                 repaint,
                 requests: 0,
+                idle_start: Instant::now(),
+                idle_counts: [0; 2],
+                idle_ns: [0; 2],
                 previous: Instant::now(),
                 done,
             }))
