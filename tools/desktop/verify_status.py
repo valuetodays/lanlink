@@ -319,8 +319,8 @@ def private_receive():
     verify_send_timing(env)
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "p03-05"))
     from poll_comparison import compare
-    compare(DAEMON.resolve(strict=True), CLI.resolve(strict=True), env)
-    verify_desktop_latency(env)
+    desktop = verify_desktop_latency(env)
+    compare(DAEMON.resolve(strict=True), CLI.resolve(strict=True), env, desktop)
 
 
 def verify_desktop_latency(env):
@@ -348,6 +348,7 @@ def verify_desktop_latency(env):
              desktop, CLI.resolve(strict=True)],
             env=dict(env, LANLINK_E1_MS=str(ms)), check=True, timeout=110,
         )
+    return desktop
 
 
 def verify_send_timing(env):
