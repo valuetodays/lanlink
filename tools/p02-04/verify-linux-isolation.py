@@ -15,6 +15,8 @@ import time
 
 PORT = 2425
 SCRIPT = Path(__file__).resolve()
+sys.path.insert(0, str(SCRIPT.parents[1] / "p03-05"))
+import directional
 
 
 def require(condition, reason):
@@ -261,6 +263,13 @@ def peer(network, name, host_ns):
                 first = 1 + 4096 * batch
                 remote = 500 + index * 2
                 number = first + 2 + index * 2
+                if direction in ("streamout", "streamin"):
+                    direction = direction[6:]
+                    number = directional.packet(direction, batch, index)
+                    if direction == "out":
+                        # Existing wire encoder uses number + 1 for SENDMSG.
+                        number -= 1
+                        remote = 399 + index
                 if direction == "discover":
                     data, source = receive_peer(sock, network, name, 4)
                     require(source == address and data == f"1:{first}:fixture:host:1:".encode(),
@@ -752,6 +761,8 @@ def measure_text(client, scope, env, processes, allowed, denied, root, launch, s
         return child
 
     def wire(direction, batch, index):
+        if separate and direction != "discover":
+            direction = "stream" + direction
         reply = command_line(allowed, f"sample-{direction}:{batch}:{index}", timeout=6)
         require(reply == "MATCH", "latency peer check failed")
 
@@ -771,6 +782,12 @@ def measure_text(client, scope, env, processes, allowed, denied, root, launch, s
         label = "P03.05D"
         if poll_ms == "activity":
             label = "P03.05E3b-cli"
+    separate = "LANLINK_E3_FIRST" in os.environ
+    if separate:
+        repeat = int(os.environ["LANLINK_E3_FIRST"])
+        periods, cold = [], {"out": [], "in": []}
+        require(poll_ms in (10, 50, "activity") and not timed, "invalid E3c1 CLI policy")
+        label = "P03.05E3c1-cli"
     inbox_ns, outbox_ns, rows = [], [], []
     target = f"{scope}/192.0.2.2:2425/616c6c6f776564/686f7374"
     start = time.monotonic()
@@ -801,17 +818,19 @@ def measure_text(client, scope, env, processes, allowed, denied, root, launch, s
             print(f"[PASS] {label} epoch={epoch} first_packet={1 + 4096 * batch}", flush=True)
             require(command_line(denied, "candidate-stimulus") == "SENT"
                     and command_line(denied, "quiet") == "QUIET", "excluded traffic")
-            for index in range(11):
-                if index == 1 and poll_ms is not None:
-                    # Both readers proved active by consuming the warm-up event.
-                    idle.append(poll_stats.idle_window(server))
-                tick = time.monotonic_ns()
-                wire("in", batch, index)
-                for reader in readers:
-                    receive(reader, epoch, index)
-                if index:
-                    inbox_ns.append(time.monotonic_ns() - tick)
 
+            def one(direction, index):
+                if direction == "in":
+                    tick = time.monotonic_ns()
+                    wire("in", batch, index)
+                    for reader in readers:
+                        receive(reader, epoch, index)
+                    elapsed = time.monotonic_ns() - tick
+                    if index:
+                        inbox_ns.append(elapsed)
+                    elif separate:
+                        cold["in"].append(elapsed)
+                    return
                 before = time.monotonic_ns()
                 sender = spawn("sendtext", "--subscribe", "--stdin", "--json", "--to", target)
                 sender.stdin.write(f"测量-{index}".encode())
@@ -831,8 +850,21 @@ def measure_text(client, scope, env, processes, allowed, denied, root, launch, s
                         rows.append(row)
                 if index:
                     outbox_ns.append(elapsed_ns)
-                # Never make up missed slots. ACKs and sends share the original peer budget.
-                time.sleep(max(0, 0.60 - (time.monotonic_ns() - tick) / 1_000_000_000))
+                elif separate:
+                    cold["out"].append(elapsed_ns)
+
+            if separate:
+                periods.append(directional.stream(repeat, batch, one))
+            else:
+                for index in range(11):
+                    if index == 1 and poll_ms is not None:
+                        # Both readers consumed the warm-up event.
+                        idle.append(poll_stats.idle_window(server))
+                    tick = time.monotonic_ns()
+                    one("in", index)
+                    one("out", index)
+                    # No catch-up. ACKs and sends share the original peer budget.
+                    time.sleep(max(0, 0.60 - (time.monotonic_ns() - tick) / 1_000_000_000))
             if poll_ms is not None:
                 disconnect_ns.append(poll_stats.revoke_both(readers, revoke))
             else:
@@ -852,7 +884,12 @@ def measure_text(client, scope, env, processes, allowed, denied, root, launch, s
         require(len(inbox_ns) == len(outbox_ns) == 30, "incomplete sample")
         if timed:
             result.update(breakdown(rows, outbox_ns))
-        if poll_ms is not None:
+        if separate:
+            require(len(disconnect_ns) == 3 and min(disconnect_ns) > 0, "missing dual revoke")
+            result.update(directional.report(repeat, periods, cold))
+            result.update(sent_ns=outbox_ns, received_ns=inbox_ns, disconnect_ns=disconnect_ns,
+                          subscribers=2)
+        elif poll_ms is not None:
             result.update(poll_stats.report(idle, disconnect_ns, inbox_ns, outbox_ns))
         result.update(inbound=summary(v / 1_000_000_000 for v in inbox_ns),
                       outbound=summary(v / 1_000_000_000 for v in outbox_ns),
@@ -888,13 +925,22 @@ def measure_desktop(client, desktop, scope, env, processes, allowed, denied, roo
             stage = "P03.05E3b-activity"
         windows, waits, first = [], [], []
         active, recovered, updates = [], [], []
-    tracking = interval is not None and cadence == "receive-ack"
+    separate = "LANLINK_E3_FIRST" in os.environ
+    if separate:
+        repeat = int(os.environ["LANLINK_E3_FIRST"])
+        periods, cold = [], {"out": [], "in": []}
+        require(interval in ("10", "50", "activity") and cadence == "receive-ack",
+                "invalid E3c1 Desktop policy")
+        stage = "P03.05E3c1-desktop"
+    tracking = not separate and interval is not None and cadence == "receive-ack"
     label = "E1b" if native else "E1a"
 
     def state():
         return json.loads(run_checked([*client, "textstatus", "--json"]))
 
     def wire(direction, batch, index):
+        if separate and direction != "discover":
+            direction = "stream" + direction
         require(command_line(allowed, f"sample-{direction}:{batch}:{index}", timeout=6)
                 == "MATCH", "Desktop latency peer check failed")
 
@@ -924,7 +970,9 @@ def measure_desktop(client, desktop, scope, env, processes, allowed, denied, roo
                 case += "native::native_latency" if native else "resident_latency"
                 command = [str(desktop), "--exact", case, "--ignored", "--nocapture"]
                 window_env = env.copy()
-                if interval is not None:
+                if separate:
+                    window_env["LANLINK_FIRST_STREAM"] = "1"
+                elif interval is not None:
                     window_env["LANLINK_E3_IDLE"] = "1"
                 if native:
                     home = Path(f"/tmp/native-{epoch}")
@@ -949,26 +997,38 @@ def measure_desktop(client, desktop, scope, env, processes, allowed, denied, roo
                         "Desktop latency subscription inactive")
                 require(command_line(denied, "candidate-stimulus") == "SENT"
                         and command_line(denied, "quiet") == "QUIET", "excluded traffic")
-                if interval is not None:
-                    windows.append(desktop_poll.idle_pair(server, child, desktop, prefix))
-                if tracking:
-                    baseline = desktop_poll.snapshot(server.pid, server.pid)
-                for index in range(11):
-                    pair_start = time.monotonic_ns()
-                    for direction, rows in (("IN", received), ("OUT", sent)):
-                        require(command_line(child, f"{direction} {index}") == "E1_ARMED",
-                                "missing Desktop arm")
-                        if interval is not None and index and direction == "IN":
-                            waits.append(desktop_poll.delay(batch, index))
-                        before = time.monotonic_ns()
-                        wire(direction.lower(), batch, index)
-                        line = command_line(child, timeout=6)
-                        row = sample(line, direction, batch, index, time.monotonic_ns() - before)
-                        if index:
-                            rows.append(row)
-                        elif interval is not None and direction == "IN":
-                            first.append(row)
-                    time.sleep(max(0, 0.60 - (time.monotonic_ns() - pair_start) / 1_000_000_000))
+
+                def one(direction, index):
+                    direction = direction.upper()
+                    require(command_line(child, f"{direction} {index}") == "E1_ARMED",
+                            "missing Desktop arm")
+                    if not separate and interval is not None and index and direction == "IN":
+                        waits.append(desktop_poll.delay(batch, index))
+                    before = time.monotonic_ns()
+                    wire(direction.lower(), batch, index)
+                    line = command_line(child, timeout=6)
+                    row = sample(line, direction, batch, index, time.monotonic_ns() - before)
+                    if index:
+                        rows = received if direction == "IN" else sent
+                        rows.append(row)
+                    elif separate:
+                        cold[direction.lower()].append(row[2] if direction == "IN" else row[3])
+                    elif interval is not None and direction == "IN":
+                        first.append(row)
+
+                if separate:
+                    periods.append(directional.stream(repeat, batch, one))
+                else:
+                    if interval is not None:
+                        windows.append(desktop_poll.idle_pair(server, child, desktop, prefix))
+                    if tracking:
+                        baseline = desktop_poll.snapshot(server.pid, server.pid)
+                    for index in range(11):
+                        pair_start = time.monotonic_ns()
+                        one("in", index)
+                        one("out", index)
+                        elapsed = (time.monotonic_ns() - pair_start) / 1_000_000_000
+                        time.sleep(max(0, 0.60 - elapsed))
                 if tracking:
                     end = desktop_poll.snapshot(server.pid, server.pid)
                     active.append([b - a for a, b in zip(baseline, end)])
@@ -1020,7 +1080,10 @@ def measure_desktop(client, desktop, scope, env, processes, allowed, denied, roo
                 and b"probe-in-" not in logs and "测量-".encode() not in logs
                 and b"192.0.2." not in logs and b"616c6c6f776564" not in logs, "log privacy")
         result.update(report(received, sent, None if native else int(cadence)))
-        if interval is not None:
+        if separate:
+            result.update(directional.report(repeat, periods, cold))
+            result.update(policy=policy)
+        elif interval is not None:
             result.update(desktop_poll.evidence(windows, waits, first, received))
             if policy == "activity":
                 result.update(policy=policy)

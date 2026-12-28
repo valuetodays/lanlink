@@ -19,6 +19,7 @@ struct Window {
     commands: mpsc::Receiver<String>,
     active: bool,
     step: usize,
+    send_first: bool,
     pasted: bool,
     sample: Option<Sample>,
     wake: Option<Arc<Wake>>,
@@ -33,12 +34,18 @@ struct Window {
 }
 
 impl Window {
+    fn position(&self) -> (usize, bool) {
+        if self.send_first {
+            return (self.step % 11, self.step < 11);
+        }
+        (self.step / 2, self.step % 2 == 1)
+    }
+
     fn prepare(&mut self, ctx: &egui::Context) {
         if self.sample.is_some() || self.step > 22 {
             return;
         }
-        let index = self.step / 2;
-        let outgoing = self.step % 2 == 1;
+        let (index, outgoing) = self.position();
         if !self.pasted {
             let idle = matches!(self.step, 0 | 22);
             let slot = usize::from(self.step == 22);
@@ -93,13 +100,12 @@ impl Window {
     }
 
     fn observe(&mut self, now: Instant, gap: Duration) {
+        let (index, outgoing) = self.position();
         let Some(sample) = &mut self.sample else {
             return;
         };
         let inbox = &self.app.devices.native_panel().inbox;
         assert_eq!(inbox.session, Some(self.epoch));
-        let index = self.step / 2;
-        let outgoing = self.step % 2 == 1;
         let direction = if outgoing {
             let matched = Phase::Terminal(SendStatus::AckMatched);
             if inbox.history.phases() != vec![matched; index + 1] {
@@ -278,6 +284,7 @@ fn native_latency() {
                 commands,
                 active: false,
                 step: 0,
+                send_first: std::env::var_os("LANLINK_FIRST_STREAM").is_some(),
                 pasted: false,
                 sample: None,
                 wake: source.map(|source| Wake::install(&cc.egui_ctx, source)),
