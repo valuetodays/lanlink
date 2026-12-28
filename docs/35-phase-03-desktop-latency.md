@@ -1,0 +1,68 @@
+# P03.05E · 常驻 Desktop 延迟与调度优化验证
+
+## 1. 基线与观测缺口（2026-12-28，设计待实施）
+
+起点 main `16ed71f923a8f04935a9b20191109875a575f229`，产品提交 `ba8e2724ea03fb1ceb7f43f371a9c0acbb80124a`。独立 [产品 #553](https://github.com/valuetodays/lanlink/actions/runs/52134061196)、[Desktop #236](https://github.com/valuetodays/lanlink/actions/runs/52134061291)、[文档 #555](https://github.com/valuetodays/lanlink/actions/runs/52135862325) 均已通过。详见 [D 的证据及决策](34-phase-03-poll-comparison.md#5-结论与决策)。
+
+- Linux Daemon 的 run_until 仍是每轮处理后休眠 50 ms，Windows 为 10 ms。D 的 10 ms 隔离组一次性 CLI 发送 p50 为 72.797 ms，对照为 361.713 ms；短期空闲 CPU 不能替代长期耗电证据。
+- [Desktop::update](../apps/desktop/src/main.rs) 先轮询状态和 LiveDevices，再绘制，默认每 100 ms 请求重绘，状态查询忙时 50 ms。LiveDevices 的设备快照最小查询间隔 250 ms 是另一条链路，不应混为文本发送等待。
+- [Inbox::compose / Outbox::submit](../apps/desktop/src/inbox/outbox.rs) 使用真实 egui 点击或 Enter、单独的发送线程、独立 IPC 请求；先写 Requesting 行，再由帧轮询受理结果。常驻接收线程通过 [TextSubscription](../apps/desktop/src/inbox/receive.rs) 转发终态和收件至有界邮箱，Inbox::poll 合并会话状态；终态可能早于受理回复，保持现有 early 关联和会话检查。
+- 现有 [private_receive](../apps/desktop/src/inbox/tests/private_receive.rs) 已有合成输入、真实 IPC/UDP、逆序 ACK 和重发，但以 10 ms 间隔轮询测试状态，不代表原生窗口的 100 ms 空闲帧节奏。现有 Xvfb 窗口 smoke 也未测正式会话收发。不得直接将 D 的 CLI 百分位套到 Desktop。
+
+## 2. 实施顺序及验收门禁
+
+| 批次 | 范围 | 完成判据 |
+| --- | --- | --- |
+| E1a | 常驻 Desktop 会话路径基线、真实 Release Daemon，复用隔离对端 | 真实合成点击、IPC、UDP、匹配 ACK 和收件产出，数值覆盖及统计门禁 |
+| E1b | 原生 eframe 窗口的更新/重绘基线；有需要再细化 E1a 分段 | 保留真实窗口和会话状态关联，明确可观测与不可观测边界；若环境不可行，记录缺口，不将 E1a 冒充原生显示 |
+| E2a | 针对 E1 证据选择最简单的候选调度与失败边界 | 文档先行，分别评审 Desktop 邮箱唤醒和 Daemon 轮询，不提前认定最终方案 |
+| E2b | 隔离构建验证所选方案，对照正式原版及固定短间隔 | 相同签出、输入、限额及构建设置，实验产物不归档、不添加公开运行参数 |
+| E3 | 综合对照、负载及异常回归 | GUI/CLI 延迟、空闲 CPU、上下文切换、公平性、活跃/空闲转换及安全回归均有独立证据 |
+| E4（条件） | 基于数据决定是否改变正式调度 | 解释收益与成本；若不值得则维持原版 |
+
+逐批小 PR；涉及产品、测试或 CI 的批次必须双平台产品及 Desktop CI 通过才合并，再复核独立 main。仅文档改动按原工作流的路径触发及必需检查处理。证据另行归档，失败样本不得选择性重跑或删除。E1～E3 期间不修改正式调度策略。
+
+## 3. E1a 详细设计
+
+### 3.1 复用与隔离
+
+以 [verify-linux-isolation.py](../tools/p02-04/verify-linux-isolation.py) 的 foreground、measure_text、既有 Desktop 测试进程入口为基础。使用正式 Release Daemon、私有网络/挂载命名空间、私有 tmpfs、临时账户与 journal、允许及排除 veth；原版 Release CLI 只作控制和状态查询。Desktop 测试目标复用实际 Inbox、Draft、Outbox、接收线程和 egui Context，使用同一进程与同一显式订阅跨多条文本。该目标优先锁定 Release 测试 profile 并严格选取 Cargo 返回的 executable，不能冒充正式分发 binary。未具备隔离条件直接调用必须在 IPC 前拒绝；不新增产品命令行选项或默认授权。
+
+每轮三批，每批独立启动和显式授权，预热一对、统计十对；收、发交替，起点间隔至少 600 ms、不赶进度。保持原限流，断言每次 epoch、序号、线包号、正文、对端 ACK、会话行和排除链路安静。末尾执行真实 peer EXIT、订阅退出、历史清空及状态关闭、正常停止、端口回收与日志脱敏。只保留合成输入，报告不写正文、端点或身份。若使用现有 fixture 的固定 epoch，应改为显式校验当前 epoch 和 journal 保留号段，不改变身份规则。
+
+### 3.2 计时边界
+
+均使用单调时钟和非负整数纳秒。同进程的 Instant 差值可直接相减；跨进程不可直接比较 Rust Instant 与 Python monotonic_ns，外层由控制器按自己时钟记录指令到观察标记，内部段由各进程独立报告。管道需要校验读写、行缓冲和边界；控制器往返含协调开销，不视为 UDP RTT。
+
+| 出站观察点 | 定义 |
+| --- | --- |
+| G0 | 合成有效点击/Enter 的 dispatch 起点，不含进程启动、授权或输入正文准备 |
+| G1 | compose 调用实际 submit / 生成 Requesting 行 |
+| W0/W1 | 发送线程进入 IPC send / 获得受理结果 |
+| R1 | 常驻接收线程读取对应匹配 ACK 终态并投递 |
+| M1 | 帧中 Outbox 并入匹配终态（早到 ACK 也必须正确关联） |
+| G2 | egui FullOutput 出现正确会话行和 ACK matched 标签 |
+
+W0 至 W1 含本地 IPC 建连、请求、Daemon 处理与回复；R1 含 UDP 发送/对端 ACK、Daemon 及订阅等待，与 W1 可能重叠，不强制按顺序或相加。G1 至 W0 是调度等待；M1 必须在有效回复与终态均就绪后，分别记录两个门槛及帧消耗差值。若首次仅实现 G0/G2 及外部 wire 标记，明确其余点未测，下一增量再加；不伪造或从全程时差反推 Daemon/UDP 内部耗时。探针限测试构建，避免为记录而添加睡眠、锁或改变授权。
+
+入站由控制器记录对端发出指令前到对应会话输出标记；进程内单独记录 ReceiveNext 返回/邮箱投递至 Inbox::poll 应用及 FullOutput 生成。实际 UDP 数据报与本地 ACK 别行核验；注意发送本地 ACK 并不证明 GUI 已绘制。E1a 首先可用现有 10 ms headless 测试帧作为功能基线，再以与产品相同的 100 ms 空闲 cadence 为可重复对照（不是原生帧测量）；实际帧间隔另记录。不因采样改正式 GUI 的 repaint 策略。
+
+### 3.3 报告与门禁
+
+逐条保留批次、样本序号、各同钟区间、外层耗时和实际帧间隔；单独声明缺失阶段与预热。每组固定 30 对，最近秩 p50/p95/最大及样本数，禁止把百分位相加；测试统计核验顺序、非负数、缺样、多样、错会话、错匹配和倒退。记录 UTC 起止、实际耗时、退出码、构建 profile、提交及 PR/独立 main 运行号。报告固定标签而非日志正文。无固定毫秒阈值；任何不匹配、提前退出、超时、漏样、额外样本、排除流量或清理失败都失败。原 B/C/D、自动化及固定候选检查原样执行。预计 E1a 添加约 1～2 分钟专项（不含可能新增的 Release test 编译，真实耗时归档后修订）。
+
+## 4. E1b 原生窗口
+
+优先复用现有 Xvfb/native smoke 基础设施，保留实际 Desktop::update、LiveDevices、会话操作和渲染，使用私有显示服务并确保仍处于授权隔离命名空间。仅测试构建驱动合成动作，不向正式产品增加控制接口。若涉及 chroot 的显示/socket 或字体隔离，先验证资源和权限，不为可达性放宽隔离。分别记录事件注入、update 应用状态、绘制输出及原生窗口可观测时点；若只能证实形状生成或 frame callback 返回，不能称为已呈现在显示器，更不能称为真实用户感知延迟。无实际像素/呈现反馈时将显示时点标为未测，实机验证保留。
+
+## 5. E2/E3 评估约束
+
+E1 后先定位 Desktop 邮箱等待与 Daemon 固定休眠的相对贡献；优先评估后台结果触发有界 repaint（保留截止时间和空闲 fallback）与 Daemon 可移植的按需/有界就绪推进。若标准库跨平台唤醒无法覆盖 native IPC、UDP、stop 和截止时间，不强加复杂事件框架；可按数据评估有界活动期短间隔与闲时回归原版，但必须区分无法及时唤醒的首条操作。禁止忙等，不放宽每轮处理上限、授权、超时、重试或队列容量。
+
+候选与 Linux 50 ms 正式原版、10 ms 固定短间隔、必要时 20 ms 对照，PR 和独立 main 改变执行顺序。原有双订阅、撤销计时、CPU/上下文切换工具复用，增加 Desktop 常驻客户端的进程指标并区分 Daemon / Desktop。多客户端验证单发送与并发发送、慢读/公平性、空闲首条、持续流量、活跃回退、乱序 ACK、超时与重试、撤销、最后订阅失联、IPC 客户端强退、Daemon 异常退出和显式恢复。不能因性能修改引入隐式授权、自动重试或降级。必要时使用既有 600 秒 soak 并单独记录真实时长；短 CPU 样本不足以论证长期耗电。
+
+## 6. 保留项
+
+不替换 P02 #249 或 P03 #535 / Desktop #224；P02、P03 仍开放。Windows D2c 正例、普通账户、真实断链、飞秋和真实跨设备、IME、字体、真实托盘/通知/剪贴板/多屏/DPI 等实机验收仍暂缓。ACK 匹配不证明身份、送达或已读。图片、文件、群聊、持久会话暂不开展。
+
+进度：仅计划，E1a/E1b/E2/E3 尚无本批实测证据。

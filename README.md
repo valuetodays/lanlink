@@ -71,6 +71,7 @@ lanlink-daemon --foreground --text INDEX IPV4/PREFIX NAME HOST --ack-plaintext -
 
 ## 文档入口
 
+- [P03.05E 常驻 Desktop 延迟与调度优化验证](docs/35-phase-03-desktop-latency.md)（待实施）。
 - [P03.05D Linux Daemon 轮询间隔对照](docs/34-phase-03-poll-comparison.md)，含两轮收发延迟、空闲 CPU、双订阅撤销和调度决策。
 - [P03.05C CLI 发送耗时分解](docs/33-phase-03-send-latency.md)，含 Ubuntu 隔离对照、阶段统计和可复核的逐条数据。
 - [P03.05B 双平台稳定性及 Ubuntu 隔离文本延迟](docs/32-phase-03-stability.md)，含测试口径、CI 证据和适用范围。
