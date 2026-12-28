@@ -147,7 +147,13 @@ impl eframe::App for Window {
         } else if self.step == 23 {
             let inbox = &panel.inbox;
             if inbox.worker.is_none() && !self.done.load(Ordering::Relaxed) {
-                assert_eq!(inbox.error, Some(ReceiveError::Disconnected));
+                // LiveDevices may invalidate and clear the UI error on a watch reset.
+                assert!(timing::disconnected());
+                match inbox.error {
+                    Some(ReceiveError::Disconnected) => marker("E1_DISCONNECT"),
+                    None => marker("E1_INVALIDATED"),
+                    Some(_) => panic!("unexpected receive error"),
+                }
                 assert!(inbox.session.is_none() && inbox.history.len() == 0);
                 marker("E1_RESET");
                 self.done.store(true, Ordering::Relaxed);
@@ -163,6 +169,11 @@ impl eframe::App for Window {
 #[ignore = "private namespace and Xvfb controller only"]
 fn native_latency() {
     let scope = private_scope();
+    std::panic::set_hook(Box::new(|info| {
+        if let Some(at) = info.location() {
+            marker(&format!("E1_PANIC {} {}", at.file(), at.line()));
+        }
+    }));
     let epoch: u64 = std::env::var("LANLINK_E1_EPOCH").unwrap().parse().unwrap();
     assert!((1..=3).contains(&epoch));
     assert_eq!(text::status("native-initial"), Ok(Pending));

@@ -943,6 +943,9 @@ def measure_desktop(client, desktop, scope, env, processes, allowed, denied, roo
                 cleared = output.count(f"[PASS] {label} resident conversation cleared after revoke")
                 passed = "1 passed; 0 failed; 0 ignored" in prefix + output
                 if native:
+                    for diagnostic in output.splitlines():
+                        if diagnostic.startswith(("E1_PANIC ", "E1_DISCONNECT", "E1_INVALIDATED")):
+                            print(diagnostic, flush=True)
                     print(f"[E1b] exit={child.returncode} cleared={cleared} passed={passed} "
                           f"reset={output.count('E1_RESET')} returned={output.count('E1_RETURN')}",
                           flush=True)

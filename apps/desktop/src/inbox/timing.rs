@@ -103,3 +103,16 @@ pub(super) fn record_visible(body: &str, status: Option<&str>) {
         VISIBLE.set(true);
     }
 }
+
+static DISCONNECTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+
+pub(super) fn ended(error: super::ReceiveError) {
+    if TRACE.get().is_some() {
+        let disconnected = error == super::ReceiveError::Disconnected;
+        DISCONNECTED.set(disconnected).unwrap();
+    }
+}
+
+pub(super) fn disconnected() -> bool {
+    DISCONNECTED.get() == Some(&true)
+}

@@ -75,6 +75,8 @@ impl Inbox {
             .name("desktop-text-receive".to_owned())
             .spawn(move || {
                 let error = run(&stop, &tx).err().unwrap_or(ReceiveError::Disconnected);
+                #[cfg(all(test, target_os = "linux"))]
+                timing::ended(error);
                 let _ = end.try_send(error);
             });
         if result.is_ok() {
