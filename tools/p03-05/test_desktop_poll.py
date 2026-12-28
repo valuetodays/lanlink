@@ -44,3 +44,34 @@ class DesktopPollTests(unittest.TestCase):
             evidence(idle, waits, first[:2], rows)
         with self.assertRaises(ValueError):
             evidence(idle, waits, first, rows[::-1])
+
+
+class RecoveryTests(unittest.TestCase):
+    def test_placement_and_reverse(self):
+        from desktop_poll import activity_matrix
+        cells = activity_matrix("pull_request")
+        self.assertEqual(cells[3], ("activity", "receive-ack"))
+        self.assertEqual(cells[:3] + cells[4:], matrix("pull_request"))
+        self.assertEqual(activity_matrix("push"), cells[::-1])
+
+    def test_recovery_and_window_thread(self):
+        from desktop_poll import recovery, update_counts
+        marker = "E3_UPDATES 60 5000000000 70 7000000000"
+        counts = [update_counts(marker)] * 3
+        active = [[6_000_000_000, 40_000_000, 540]] * 3
+        idle = [dict(daemon=[5_000_000_000, 100, 100],
+                     desktop=[5_000_000_000, 500_000_000, 900], ui_ticks=20)] * 3
+        data = recovery(idle, active, idle, counts, 100)
+        self.assertEqual(data["active_daemon"]["voluntary_per_second"], 90)
+        self.assertEqual(data["after_daemon"]["voluntary_per_second"], 20)
+        self.assertEqual(data["before_ui_cpu_pct"], 4)
+        self.assertEqual(data["before_updates_s"], 12)
+        self.assertEqual(data["after_updates_s"], 10)
+        for bad in ("", marker + "\n" + marker, "E3_UPDATES 0 1 0 1", marker + " x"):
+            with self.assertRaises(ValueError):
+                update_counts(bad)
+        for bad in (active[:2], active + active, [[1, 1, 1]] * 3):
+            with self.assertRaises(ValueError):
+                recovery(idle, bad, idle, counts, 100)
+        with self.assertRaises(ValueError):
+            recovery(idle, active, idle, counts, 0)
