@@ -14,6 +14,8 @@ use std::io::{self, Write};
 use std::thread;
 use std::time::{Duration, Instant};
 
+mod native;
+
 struct Conversation {
     ctx: egui::Context,
     inbox: Inbox,

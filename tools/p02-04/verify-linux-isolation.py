@@ -864,7 +864,10 @@ def measure_desktop(client, desktop, scope, env, processes, allowed, denied, roo
     sys.path.insert(0, str(SCRIPT.parents[1] / "p03-05"))
     from desktop_latency import report, sample
     cadence = os.environ["LANLINK_E1_MS"]
-    require(cadence in ("10", "100"), "invalid frame cadence")
+    require(cadence in ("10", "100", "native"), "invalid frame cadence")
+    native = cadence == "native"
+    stage = "P03.05E1b" if native else "P03.05E1a2"
+    label = "E1b" if native else "E1a"
 
     def state():
         return json.loads(run_checked([*client, "textstatus", "--json"]))
@@ -881,7 +884,7 @@ def measure_desktop(client, desktop, scope, env, processes, allowed, denied, roo
     received, sent = [], []
     started = time.monotonic()
     result = dict(start_utc=datetime.datetime.now(datetime.timezone.utc).isoformat(), exit=1)
-    print("[START] P03.05E1a2", result["start_utc"], flush=True)
+    print("[START]", stage, result["start_utc"], flush=True)
     try:
         for batch in range(3):
             server = launch()
@@ -895,17 +898,29 @@ def measure_desktop(client, desktop, scope, env, processes, allowed, denied, roo
             try:
                 require(endpoint.samefile(source), "private IPC mount mismatch")
                 epoch = str(batch + 1)
+                case = "inbox::tests::private_receive::latency::"
+                case += "native::native_latency" if native else "resident_latency"
+                command = [str(desktop), "--exact", case, "--ignored", "--nocapture"]
+                window_env = env.copy()
+                if native:
+                    home = Path(f"/tmp/native-{epoch}")
+                    home.mkdir(mode=0o700)
+                    for key in ("DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY",
+                                "DBUS_SESSION_BUS_ADDRESS", "XDG_CONFIG_HOME", "XDG_CACHE_HOME"):
+                        window_env.pop(key, None)
+                    window_env.update(HOME=str(home), XDG_RUNTIME_DIR=str(home),
+                                      LIBGL_ALWAYS_SOFTWARE="1", XDG_SESSION_TYPE="x11")
+                    command = ["xvfb-run", "-a", "-s",
+                               "-screen 0 1280x1100x24 -nolisten tcp", *command]
                 child = subprocess.Popen(
-                    [str(desktop), "--exact",
-                     "inbox::tests::private_receive::latency::resident_latency",
-                     "--ignored", "--nocapture"],
-                    env={**env, "LANLINK_E3C_SCENARIO": "desktop-client",
+                    command,
+                    env={**window_env, "LANLINK_E3C_SCENARIO": "desktop-client",
                          "LANLINK_C1B2_SCOPE": str(scope), "LANLINK_E1_EPOCH": epoch,
                          "LANLINK_E1_MS": cadence},
                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1,
                 )
                 processes.append(child)
-                prefix = candidate_active_prefix(child, marker=b"E1_ACTIVE\n")
+                prefix = candidate_active_prefix(child, timeout=12 if native else 5, marker=b"E1_ACTIVE\n")
                 require(state() == {"ok": True, "state": "active", "session": epoch},
                         "Desktop latency subscription inactive")
                 require(command_line(denied, "candidate-stimulus") == "SENT"
@@ -926,11 +941,11 @@ def measure_desktop(client, desktop, scope, env, processes, allowed, denied, roo
                 require(command_line(allowed, "candidate-revoke") == "SENT", "missing revoke")
                 output, _ = child.communicate(timeout=8)
                 require(child.returncode == 0
-                        and output.count("[PASS] E1a resident conversation cleared after revoke") == 1
+                        and output.count(f"[PASS] {label} resident conversation cleared after revoke") == 1
                         and "1 passed; 0 failed; 0 ignored" in prefix + output,
                         "Desktop latency client failed or unexpected exit")
                 require(state()["state"] == "closed", "Desktop text session not closed")
-                print(f"[PASS] P03.05E1a2 epoch={epoch} first_packet={1 + batch * 4096}",
+                print(f"[PASS] {stage} epoch={epoch} first_packet={1 + batch * 4096}",
                       flush=True)
             finally:
                 run("umount", str(endpoint))
@@ -944,12 +959,12 @@ def measure_desktop(client, desktop, scope, env, processes, allowed, denied, roo
         require(b"text_revoked" in logs and b"command_completed" in logs
                 and b"probe-in-" not in logs and "测量-".encode() not in logs
                 and b"192.0.2." not in logs and b"616c6c6f776564" not in logs, "log privacy")
-        result.update(report(received, sent, int(cadence)), exit=0)
+        result.update(report(received, sent, None if native else int(cadence)), exit=0)
     finally:
         result.update(inbound_completed=len(received), outbound_completed=len(sent),
                       end_utc=datetime.datetime.now(datetime.timezone.utc).isoformat(),
                       elapsed_seconds=round(time.monotonic() - started, 3))
-        print("[END] P03.05E1a2", json.dumps(result, sort_keys=True), flush=True)
+        print("[END]", stage, json.dumps(result, sort_keys=True), flush=True)
 
 
 def verify_foreground(daemon, cli, env, processes, allowed, denied, latency=None, desktop=None):

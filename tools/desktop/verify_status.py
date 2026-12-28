@@ -333,7 +333,12 @@ def verify_desktop_latency(env):
     require(refused.returncode != 0 and "private Desktop fixture required" in refused.stdout
             and "0 passed; 1 failed" in refused.stdout, "missing E1a isolation refusal")
     order = (10, 100) if env.get("GITHUB_EVENT_NAME") == "push" else (100, 10)
-    for ms in order:
+    native = case.replace("resident_latency", "native::native_latency")
+    refused = subprocess.run([desktop, "--ignored", "--exact", native], env=env,
+                             capture_output=True, text=True, timeout=10)
+    require(refused.returncode != 0 and "private Desktop fixture required" in refused.stdout
+            and "0 passed; 1 failed" in refused.stdout, "missing E1b isolation refusal")
+    for ms in (*order, "native"):
         subprocess.run(
             [sys.executable, "tools/p02-04/verify-linux-isolation.py",
              "--candidate-test", DAEMON.resolve(strict=True), "--desktop-latency",

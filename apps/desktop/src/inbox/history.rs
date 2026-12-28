@@ -113,9 +113,13 @@ impl Row {
                                 retry = ui.small_button("Retry").clicked();
                             }
                         });
-                        ui.add(egui::Label::new(body.as_str()).wrap().selectable(true));
-                        if let Some(label) = status {
-                            ui.small(label);
+                        let _body = ui.add(egui::Label::new(body.as_str()).wrap().selectable(true));
+                        let _status = status.map(|label| ui.small(label));
+                        #[cfg(all(test, target_os = "linux"))]
+                        if ui.is_rect_visible(_body.rect)
+                            && _status.as_ref().is_none_or(|s| ui.is_rect_visible(s.rect))
+                        {
+                            super::timing::record_visible(body, status);
                         }
                     });
                 });

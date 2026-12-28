@@ -451,6 +451,15 @@ impl DevicesPanel {
         self.row_for(self.conversation.as_ref()?)
     }
 
+    #[cfg(all(test, target_os = "linux"))]
+    pub(crate) fn native_select(&mut self, key: &PeerKey) -> bool {
+        if self.row_for(key).is_none() {
+            return false;
+        }
+        self.conversation = Some(key.clone());
+        true
+    }
+
     fn row_for(&self, key: &PeerKey) -> Option<&SnapshotRow> {
         let DeviceView::Snapshot(snapshot) = &self.reading.view else {
             return None;

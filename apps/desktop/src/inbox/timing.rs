@@ -71,3 +71,35 @@ pub(super) fn finish(start: Instant) -> [u128; 4] {
     let offset = |at: Instant| at.checked_duration_since(start).unwrap().as_nanos();
     trace.marks.map(|mark| mark.map_or(0, offset))
 }
+
+thread_local! {
+    static VISIBLE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+pub(super) fn reset_visibility() {
+    VISIBLE.set(false);
+}
+
+pub(super) fn visible() -> bool {
+    VISIBLE.get()
+}
+
+pub(super) fn record_visible(body: &str, status: Option<&str>) {
+    let Some(slot) = TRACE.get() else {
+        return;
+    };
+    let guard = slot.lock().unwrap();
+    let Some(trace) = guard.as_ref() else {
+        return;
+    };
+    let index = trace.index;
+    let matches = if trace.outgoing {
+        status.is_some_and(|label| label.starts_with("ACK matched."))
+            && body == format!("测量-{index}")
+    } else {
+        status.is_none() && body == format!("probe-in-{index}")
+    };
+    if matches {
+        VISIBLE.set(true);
+    }
+}
