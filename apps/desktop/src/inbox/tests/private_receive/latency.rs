@@ -131,7 +131,13 @@ fn resident_latency() {
         let (elapsed, gap) = conversation.wait_output(started, previous, |inbox, output| {
             inbox.count(&peer) == index + 1 && has_label(output, &incoming, false)
         });
-        let message = &conversation.inbox.history.received().last().unwrap().message;
+        let message = &conversation
+            .inbox
+            .history
+            .received()
+            .last()
+            .unwrap()
+            .message;
         assert!(message.session == epoch);
         assert!(message.packet_number == 500 + 2 * index as u32);
         assert!(message.peer == peer);
@@ -169,7 +175,9 @@ fn resident_latency() {
     until(&mut conversation.inbox, |inbox| inbox.worker.is_none());
     assert_eq!(conversation.inbox.error, Some(ReceiveError::Disconnected));
     assert!(conversation.inbox.session.is_none() && conversation.inbox.history.len() == 0);
-    until(&mut conversation.inbox, |_| text::status("e1-closed") == Ok(Closed));
+    until(&mut conversation.inbox, |_| {
+        text::status("e1-closed") == Ok(Closed)
+    });
     let output = conversation.frame(vec![]);
     assert!(!has_label(&output, "probe-in-10", false));
     assert!(!has_label(&output, "测量-10", true));
