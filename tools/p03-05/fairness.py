@@ -4,6 +4,7 @@ import json
 import os
 import select
 import signal
+import sys
 import subprocess
 import time
 
@@ -32,6 +33,12 @@ def identify(data, number, index, pending):
     for role in pending:
         if data == header + body(index, role) + b"\0":
             return role
+    fields = data.split(b":", 5)
+    if len(fields) == 6 and fields[1].isdigit() and fields[4].isdigit():
+        matches = [i for i in range(BURST) if fields[5] == body(index, i) + b"\0"]
+        print(f"wire mismatch expected={number} actual={int(fields[1])} "
+              f"flags={int(fields[4])} matches={matches} pending={sorted(pending)}",
+              file=sys.stderr, flush=True)
     raise RuntimeError("wrong packet number, sender, flags or payload")
 
 
@@ -157,7 +164,19 @@ def exercise(client, scope, env, processes, allowed, denied, root, launch, stopp
             role = (release + offset) % count
             starts[role] = time.monotonic_ns()
             children[role].stdin.close()
-        roles, gaps = json.loads(wire(f"fair-group:{index}"))
+        try:
+            roles, gaps = json.loads(wire(f"fair-group:{index}"))
+        except Exception:
+            for role, child in children.items():
+                code = child.poll()
+                print(f"round={index} role={role} exit={code}", flush=True)
+                if code is not None:
+                    diagnostic = child.stderr.read()
+                    for key in (b"INTERNAL", b"RESOURCE_LIMIT", b"ACCESS_DENIED",
+                                b"TIMEOUT", b"DISCONNECTED", b"INVALID_INPUT", b"logging"):
+                        if key in diagnostic:
+                            print("sender category", key.decode(), flush=True)
+            raise
         check(sorted(roles) == list(range(count)) and len(gaps) == count
               and gaps[0] == 0 and gaps == sorted(gaps), "incorrect wire coverage")
         sequences = set()
