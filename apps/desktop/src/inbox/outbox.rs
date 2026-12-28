@@ -121,7 +121,13 @@ impl Outbox {
         let started = thread::Builder::new()
             .name("desktop-text-send".to_owned())
             .spawn(move || {
-                let _ = tx.send(send(request));
+                let result = tx.send(send(request));
+                #[cfg(all(test, target_os = "linux"))]
+                {
+                    use super::timing::wake::{Source, delivered};
+                    delivered(Some(Source::Reply), result.is_ok());
+                }
+                let _ = result;
             })
             .is_ok();
         let phase = if started {

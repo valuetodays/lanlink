@@ -4,6 +4,8 @@ use lanlink_core::text_send::SendStatus;
 use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
 
+pub(crate) mod wake;
+
 static TRACE: OnceLock<Mutex<Option<Trace>>> = OnceLock::new();
 
 struct Trace {

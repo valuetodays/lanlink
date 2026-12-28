@@ -864,11 +864,14 @@ def measure_desktop(client, desktop, scope, env, processes, allowed, denied, roo
     sys.path.insert(0, str(SCRIPT.parents[1] / "p03-05"))
     from desktop_latency import report, sample
     cadence = os.environ["LANLINK_E1_MS"]
-    require(cadence in ("10", "100", "native", "append"), "invalid frame cadence")
-    native = cadence in ("native", "append")
+    worker = cadence in ("receive", "reply", "ack")
+    native = worker or cadence in ("native", "append")
+    require(native or cadence in ("10", "100"), "invalid frame cadence")
     stage = "P03.05E1b" if native else "P03.05E1a2"
     if cadence == "append":
         stage = "P03.05E2a"
+    elif worker:
+        stage = f"P03.05E2b-{cadence}"
     label = "E1b" if native else "E1a"
 
     def state():
@@ -948,7 +951,12 @@ def measure_desktop(client, desktop, scope, env, processes, allowed, denied, roo
                     expected = 22 if cadence == "append" else 0
                     requests = [line for line in output.splitlines() if line.startswith("E2_REQUESTS")]
                     require(requests == [f"E2_REQUESTS {expected}"], "repaint count mismatch")
-                    print(f"[{stage}] extra_requests={expected}", flush=True)
+                    wake_count = 11 if worker else 0
+                    wakes = [line for line in output.splitlines() if line.startswith("E2_WAKES")]
+                    require(wakes == [f"E2_WAKES {wake_count}"], "worker wake count mismatch")
+                    require(output.count("E1_RESET") == 1 and output.count("E1_RETURN") == 1,
+                            "missing unique reset or return")
+                    print(f"[{stage}] extra_requests={expected} wakes={wake_count}", flush=True)
                     for diagnostic in output.splitlines():
                         if diagnostic.startswith(("E1_PANIC ", "E1_DISCONNECT", "E1_INVALIDATED")):
                             print(diagnostic, flush=True)
@@ -975,7 +983,12 @@ def measure_desktop(client, desktop, scope, env, processes, allowed, denied, roo
                 and b"192.0.2." not in logs and b"616c6c6f776564" not in logs, "log privacy")
         result.update(report(received, sent, None if native else int(cadence)), exit=0)
         if native:
-            result.update(mode=cadence, extra_requests_per_batch=expected)
+            order = dict(reply_first=sum(row[7] < row[8] for row in sent),
+                         ack_first=sum(row[7] > row[8] for row in sent),
+                         equal=sum(row[7] == row[8] for row in sent))
+            require(sum(order.values()) == 30, "incomplete worker chronology")
+            result.update(mode=cadence, extra_requests_per_batch=expected,
+                          wakes_per_batch=wake_count, worker_order=order)
     finally:
         result.update(inbound_completed=len(received), outbound_completed=len(sent),
                       end_utc=datetime.datetime.now(datetime.timezone.utc).isoformat(),
