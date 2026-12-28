@@ -81,6 +81,11 @@ pub(super) struct Outbox {
 }
 
 impl Outbox {
+    #[cfg(all(test, target_os = "linux"))]
+    pub(super) fn sequence(&self) -> u64 {
+        self.sequence
+    }
+
     fn busy(&self) -> bool {
         self.pending.is_some() || self.waiting.len() >= IN_FLIGHT
     }

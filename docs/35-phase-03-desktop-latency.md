@@ -65,4 +65,12 @@ E1 后先定位 Desktop 邮箱等待与 Daemon 固定休眠的相对贡献；优
 
 不替换 P02 #249 或 P03 #535 / Desktop #224；P02、P03 仍开放。Windows D2c 正例、普通账户、真实断链、飞秋和真实跨设备、IME、字体、真实托盘/通知/剪贴板/多屏/DPI 等实机验收仍暂缓。ACK 匹配不证明身份、送达或已读。图片、文件、群聊、持久会话暂不开展。
 
-进度：仅计划，E1a/E1b/E2/E3 尚无本批实测证据。
+## 7. E1a1 首个增量（待 CI 验证）
+
+先实施 100 ms headless cadence 的会话输出基线，不改产品。Desktop Release test 与正式 Release Daemon 共用已隔离的 native IPC；将 chroot 内的私有 IPC 目录 bind 到同一私有 tmpfs 中的固定端点，保留 Desktop 原隔离检查，三批均撤销后解挂载再停止 Daemon。不会挂载宿主 IPC。控制器复用 D 的 sample-discover/in/out 报文验证及 journal 编号，逐批显式激活。使用真实 Draft/Inbox/Outbox 和 egui 点击，验证最新会话正文、对应终态与 FullOutput 文本，不声称屏幕呈现。
+
+每批 11 对（索引 0 预热，1～10 统计）；每对起点间隔至少 600 ms。收到 ARMED 后，控制器记录至真实 wire 校验及客户端输出标记均通过的时间；出站子进程内部记录点击 dispatch 至 ACK 状态输出，入站为 arm 至收件输出，另记最终等待帧的实际起点间隔。两种时钟及边界不相减；输入准备、进程启动和授权不计入内部出站。空闲等待控制指令时测试进程不模拟原生连续重绘。W0/W1、R1、M1 尚未分别打点，10 ms cadence 对照与原生窗口留后续。仅合成数据，报告记录逐条纳秒、最近秩统计、UTC 和耗时。测试目标 Release 编译，不作为分发二进制。
+
+双平台常规 Rust 格式、Clippy、单元测试与统计测试保持；Ubuntu 另验证 Release 测试直接执行拒绝和有界隔离控制器。未实际执行新 CI 前不标为通过。
+
+进度：E1a1 代码待 CI；E1a 分段、E1b/E2/E3 尚无本批实测证据。

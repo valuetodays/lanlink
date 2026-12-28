@@ -314,6 +314,24 @@ def private_receive():
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "p03-05"))
     from poll_comparison import compare
     compare(DAEMON.resolve(strict=True), CLI.resolve(strict=True), env)
+    verify_desktop_latency(env)
+
+
+def verify_desktop_latency(env):
+    case = "inbox::tests::private_receive::latency::resident_latency"
+    desktop = test_binary("lanlink-desktop", "--release", "--manifest-path",
+                          "apps/desktop/Cargo.toml")
+    require(desktop.parent.parent == DESKTOP.parent, "expected Release test executable")
+    refused = subprocess.run([desktop, "--ignored", "--exact", case], env=env,
+                             capture_output=True, text=True, timeout=10)
+    require(refused.returncode != 0 and "private Desktop fixture required" in refused.stdout
+            and "0 passed; 1 failed" in refused.stdout, "missing E1a isolation refusal")
+    subprocess.run(
+        [sys.executable, "tools/p02-04/verify-linux-isolation.py",
+         "--candidate-test", DAEMON.resolve(strict=True), "--desktop-latency",
+         desktop, CLI.resolve(strict=True)],
+        env=env, check=True, timeout=110,
+    )
 
 
 def verify_send_timing(env):
