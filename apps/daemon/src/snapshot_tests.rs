@@ -18,6 +18,9 @@ use std::process::{Child, Command, Stdio};
 use std::rc::Rc;
 use std::sync::mpsc::{self, Receiver};
 
+#[cfg(target_os = "linux")]
+mod pressure;
+
 struct Guard(Child);
 
 impl Drop for Guard {
