@@ -25,7 +25,7 @@ def order(index):
 
 
 def body(index, role):
-    return f"fair-probe-{index}-{role}".encode()
+    return f"fair-probe-{index:02}-{role:02}".encode()
 
 
 def identify(data, number, index, pending):
@@ -66,6 +66,18 @@ def peer(command, sock, address, receive):
         check(4 <= value < 64 and value % 3, "invalid pair ACK")
         ack(value)
         return "ACK"
+    if action == "fair-open":
+        index, number = divmod(value, 100)
+        check(0 <= index < 8 and 4 <= number <= 18, "unexpected open group")
+        roles = []
+        for _ in range(2):
+            if roles and not select.select([sock], [], [], 0.55)[0]:
+                break
+            role = identify(expect(), number, index, {0, 1}.difference(roles))
+            ack(number)
+            roles.append(role)
+            number += 1
+        return json.dumps(roles)
     check(action == "fair-group" and 0 <= value <= ROUNDS, "invalid group")
     burst = value == ROUNDS
     pending = set(range(BURST if burst else 2))
@@ -104,7 +116,7 @@ def report(rows):
                 a=summary(r[6] / 1e9 for r in rows), b=summary(r[7] / 1e9 for r in rows))
 
 def exercise(client, scope, env, processes, allowed, denied, root, launch, stopped,
-             run_checked, command_line, policy):
+             run_checked, command_line, policy, contest):
     target = f"{scope}/192.0.2.2:2425/616c6c6f776564/686f7374"
     subscriptions, events = {}, set()
     rows = []
@@ -150,6 +162,34 @@ def exercise(client, scope, env, processes, allowed, denied, root, launch, stopp
         check(reader.wait(timeout=3) == -signal.SIGKILL, "subscriber not reaped")
         check(not reader.stderr.read() and not reader.stdout.read(), "unexpected reader output")
 
+    def original():
+        admitted = 0
+        outcomes = []
+        for index in range(8):
+            start = time.monotonic()
+            children = [spawn("sendtext", "--subscribe", "--stdin", "--json", "--to", target)
+                        for _ in range(2)]
+            for role in (index % 2, 1 - index % 2):
+                children[role].stdin.write(body(index, role))
+                children[role].stdin.close()
+            seen = json.loads(wire(f"fair-open:{100 * index + 4 + admitted}"))
+            check(sorted(seen) in ([0], [1], [0, 1]), "missing or duplicate live sender")
+            ids = set()
+            for role, child in enumerate(children):
+                code = child.wait(timeout=4)
+                if role in seen:
+                    check(code == 0 and not child.stderr.read(), "live sender failed")
+                    ids.add(accepted(json.loads(child.stdout.read()), admitted + 1, len(seen)))
+                else:
+                    check(code == 10 and not child.stdout.read()
+                          and json.loads(child.stderr.read()) == {"ok": False, "error": "RESOURCE_LIMIT"},
+                          "unexpected admission failure")
+            check(len(ids) == len(seen), "live sequence collision")
+            admitted += len(seen)
+            outcomes.append(seen)
+            time.sleep(max(0, 0.65 - (time.monotonic() - start)))
+        return dict(admitted=admitted, refused=16 - admitted, admitted_roles=outcomes)
+
     def group(index):
         burst = index == ROUNDS
         count = BURST if burst else 2
@@ -158,11 +198,15 @@ def exercise(client, scope, env, processes, allowed, denied, root, launch, stopp
         for role in range(count):
             child = spawn("sendtext", "--subscribe", "--stdin", "--json", "--to", target)
             child.stdin.write(body(index, role))
+            child.stdin.flush()
+            check(select.select([child.stderr], [], [], 4)[0]
+                  and child.stderr.readline() == b"PREPARED\n", "sender preparation failed")
             children[role] = child
         starts = {}
         for offset in range(count):
             role = (release + offset) % count
             starts[role] = time.monotonic_ns()
+            children[role].stdin.write(b"+")
             children[role].stdin.close()
         try:
             roles, gaps = json.loads(wire(f"fair-group:{index}"))
@@ -207,7 +251,8 @@ def exercise(client, scope, env, processes, allowed, denied, root, launch, stopp
 
     started = time.monotonic()
     result = dict(policy=policy, start_utc=datetime.now(timezone.utc).isoformat(), exit=1)
-    print("[START] P03.05E3c2", result["start_utc"], policy, flush=True)
+    label = "P03.05E3c2-admission" if contest else "P03.05E3c2"
+    print("[START]", label, result["start_utc"], policy, flush=True)
     try:
         server = launch()
         check(wire("sample-discover:0:0") == "MATCH", "discovery failed")
@@ -219,28 +264,31 @@ def exercise(client, scope, env, processes, allowed, denied, root, launch, stopp
               and command_line(denied, "quiet") == "QUIET", "excluded traffic")
         time.sleep(0.6)
         witness(0)
-        paused = readers.pop()
-        paused.send_signal(signal.SIGSTOP)
-        deadline = time.monotonic() + 3
-        while True:
-            pid, status = os.waitpid(paused.pid, os.WNOHANG | os.WUNTRACED)
-            if pid:
-                check(os.WIFSTOPPED(status), "subscriber did not stop")
-                break
-            check(time.monotonic() < deadline, "pause deadline")
-            time.sleep(0.01)
-        for index in range(ROUNDS):
-            if index == ROUNDS // 2:
-                kill(paused)
-                readers.append(spawn("listentext", "--jsonl"))
-                time.sleep(0.6)
-            start = time.monotonic()
-            group(index)
-            witness(index + 1)
-            time.sleep(max(0, 0.9 - (time.monotonic() - start)))
-        result.update(report(rows))
-        time.sleep(1.2)
-        result.update(group(ROUNDS))
+        if contest:
+            result.update(original())
+        else:
+            paused = readers.pop()
+            paused.send_signal(signal.SIGSTOP)
+            deadline = time.monotonic() + 3
+            while True:
+                pid, status = os.waitpid(paused.pid, os.WNOHANG | os.WUNTRACED)
+                if pid:
+                    check(os.WIFSTOPPED(status), "subscriber did not stop")
+                    break
+                check(time.monotonic() < deadline, "pause deadline")
+                time.sleep(0.01)
+            for index in range(ROUNDS):
+                if index == ROUNDS // 2:
+                    kill(paused)
+                    readers.append(spawn("listentext", "--jsonl"))
+                    time.sleep(0.6)
+                start = time.monotonic()
+                group(index)
+                witness(index + 1)
+                time.sleep(max(0, 0.9 - (time.monotonic() - start)))
+            result.update(report(rows))
+            time.sleep(1.2)
+            result.update(group(ROUNDS))
         check(wire("quiet") == "QUIET", "extra UDP after burst")
         check(state() == {"ok": True, "state": "active", "session": "1"}, "lost active session")
         for reader in readers:
@@ -258,4 +306,4 @@ def exercise(client, scope, env, processes, allowed, denied, root, launch, stopp
     finally:
         result.update(completed=len(rows), end_utc=datetime.now(timezone.utc).isoformat(),
                       elapsed_seconds=round(time.monotonic() - started, 3))
-        print("[END] P03.05E3c2", json.dumps(result, sort_keys=True), flush=True)
+        print("[END]", label, json.dumps(result, sort_keys=True), flush=True)

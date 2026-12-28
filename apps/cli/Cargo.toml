@@ -13,4 +13,4 @@ lanlink-core.workspace = true
 lanlink-ipc.workspace = true
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(lanlink_ci_timing)'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(lanlink_ci_timing)', 'cfg(lanlink_ci_prepared)'] }

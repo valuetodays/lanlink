@@ -1173,10 +1173,10 @@ def verify_foreground(daemon, cli, env, processes, allowed, denied, latency=None
         measure_desktop(client, desktop, scope, env, processes, allowed, denied, root,
                         launch, stopped, run_checked)
         return
-    if latency and latency[0] == "--fair-cli":
+    if latency and latency[0] in ("--fair-cli", "--contest-cli"):
         import fairness
         fairness.exercise(client, scope, env, processes, allowed, denied, root, launch, stopped,
-                          run_checked, command_line, latency[1])
+                          run_checked, command_line, latency[1], latency[0] == "--contest-cli")
         return
     if latency:
         poll_ms = None
@@ -1769,6 +1769,7 @@ def main():
     client.add_argument("--foreground-cli", type=Path)
     client.add_argument("--latency-cli", type=Path)
     client.add_argument("--timed-cli", type=Path)
+    client.add_argument("--contest-cli", nargs=2, metavar=("POLICY", "CLI"))
     client.add_argument("--fair-cli", nargs=2, metavar=("POLICY", "CLI"))
     client.add_argument("--poll-cli", nargs=2, metavar=("INTERVAL_MS", "CLI"))
     client.add_argument("--shared-clients", nargs=2, type=Path)
@@ -1790,10 +1791,10 @@ def main():
         latency = ("--latency-cli",)
     elif args.timed_cli:
         latency = ("--timed-cli",)
-    elif args.fair_cli:
-        policy, binary_path = args.fair_cli
+    elif args.fair_cli or args.contest_cli:
+        policy, binary_path = args.fair_cli or args.contest_cli
         require(policy in ("50", "activity", "10"), "unexpected fairness policy")
-        latency = ("--fair-cli", policy)
+        latency = ("--fair-cli" if args.fair_cli else "--contest-cli", policy)
         cli = Path(binary_path).resolve(strict=True)
     elif args.poll_cli:
         interval, binary_path = args.poll_cli

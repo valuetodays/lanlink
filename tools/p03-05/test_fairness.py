@@ -16,6 +16,7 @@ class FairnessTests(unittest.TestCase):
                 report(bad)
 
     def test_number_body_and_uniqueness(self):
+        self.assertEqual(len(body(20, 5)), 16)
         data = b"1:4:fixture:host:8388896:" + body(0, 1) + b"\0"
         self.assertEqual(identify(data, 4, 0, {0, 1}), 1)
         for args in ((4, 0, {0}), (5, 0, {1}), (4, 1, {1})):
