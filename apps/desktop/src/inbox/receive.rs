@@ -23,10 +23,15 @@ pub(super) fn epoch(
 pub(super) fn post(tx: &SyncSender<Update>, item: Update) -> Result<(), ReceiveError> {
     #[cfg(all(test, target_os = "linux"))]
     super::timing::posting(&item);
-    tx.try_send(item).map_err(|error| match error {
+    #[cfg(all(test, target_os = "linux"))]
+    let source = super::timing::wake::classify(&item);
+    let result = tx.try_send(item).map_err(|error| match error {
         TrySendError::Full(_) => ErrorCode::SubscriptionOverflow.into(),
         TrySendError::Disconnected(_) => ReceiveError::Cancelled,
-    })
+    });
+    #[cfg(all(test, target_os = "linux"))]
+    super::timing::wake::delivered(source, result.is_ok());
+    result
 }
 
 pub(super) fn forward(tx: &SyncSender<Update>, data: TextEventData) -> Result<(), ReceiveError> {
