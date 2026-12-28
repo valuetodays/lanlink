@@ -1,5 +1,6 @@
 //! Native event loop, synthetic input, real device snapshot and IPC.
 use super::*;
+use crate::inbox::timing::wake::{self, Source, Wake};
 use crate::{Desktop, LiveDevices, StatusPanel, dialogs, preferences, shell};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
@@ -20,6 +21,7 @@ struct Window {
     step: usize,
     pasted: bool,
     sample: Option<Sample>,
+    wake: Option<Arc<Wake>>,
     repaint: bool,
     requests: usize,
     previous: Instant,
@@ -125,6 +127,9 @@ impl Window {
 
 impl eframe::App for Window {
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        if let Some(wake) = &self.wake {
+            wake.begin_update();
+        }
         let previous = std::mem::replace(&mut self.previous, Instant::now());
         let gap = self.previous.duration_since(previous);
         if self.active {
@@ -165,6 +170,9 @@ impl eframe::App for Window {
                 let expected = usize::from(self.repaint) * 22;
                 assert_eq!(self.requests, expected);
                 marker(&format!("E2_REQUESTS {}", self.requests));
+                let count = self.wake.as_ref().map_or(0, |wake| wake.count());
+                assert_eq!(count, usize::from(self.wake.is_some()) * 11);
+                marker(&format!("E2_WAKES {count}"));
                 marker("E1_RESET");
                 self.done.store(true, Ordering::Relaxed);
                 self.app.exit_dialog.approve_smoke_exit(ctx);
@@ -187,9 +195,13 @@ fn native_latency() {
     let epoch: u64 = std::env::var("LANLINK_E1_EPOCH").unwrap().parse().unwrap();
     assert!((1..=3).contains(&epoch));
     assert_eq!(text::status("native-initial"), Ok(Pending));
-    let repaint = match std::env::var("LANLINK_E1_MS").unwrap().as_str() {
-        "native" => false,
-        "append" => true,
+    let mode = std::env::var("LANLINK_E1_MS").unwrap();
+    let repaint = mode == "append";
+    let source = match mode.as_str() {
+        "native" | "append" => None,
+        "receive" => Some(Source::Receive),
+        "reply" => Some(Source::Reply),
+        "ack" => Some(Source::Ack),
         _ => panic!("unknown repaint experiment"),
     };
     let (tx, commands) = mpsc::sync_channel(1);
@@ -243,6 +255,7 @@ fn native_latency() {
                 step: 0,
                 pasted: false,
                 sample: None,
+                wake: source.map(|source| Wake::install(&cc.egui_ctx, source)),
                 repaint,
                 requests: 0,
                 previous: Instant::now(),
@@ -251,6 +264,7 @@ fn native_latency() {
         }),
     )
     .unwrap();
+    assert!(wake::released());
     marker("E1_RETURN");
     assert!(complete.load(Ordering::Relaxed));
     reader.join().unwrap();
