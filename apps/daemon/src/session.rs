@@ -796,9 +796,11 @@ mod tests {
             Phase::Waiting {
                 cutoff,
                 deadline,
-                ticket: _,
-                id: _,
+                ticket,
+                id,
             } => {
+                assert_eq!(id, "r");
+                assert_eq!(Rc::strong_count(ticket), 1);
                 *cutoff = Some(Instant::now());
                 *deadline
             }

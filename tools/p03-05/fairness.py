@@ -256,6 +256,8 @@ def exercise(client, scope, env, processes, allowed, denied, root, launch, stopp
     label = "P03.05E3c2-admission" if contest else "P03.05E3c2"
     if desktop is not None:
         label = "P03.05E3c3"
+        if policy == "short50":
+            label = "P03.05E3c5"
     print("[START]", label, result["start_utc"], policy, flush=True)
     try:
         server = launch()
@@ -273,7 +275,7 @@ def exercise(client, scope, env, processes, allowed, denied, root, launch, stopp
             if desktop is not None:
                 from snapshot_contention import measure
                 result.update(measure(desktop, scope, env, processes, root, spawn))
-                if policy == "queue50":
+                if policy in ("queue50", "short50"):
                     check(result["admitted"] == 16 and result["both"] == 8, "queued refusal")
         else:
             paused = readers.pop()
