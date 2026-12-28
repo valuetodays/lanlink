@@ -1794,7 +1794,7 @@ def main():
     latency = None
     if args.snapshot_pair:
         policy, window, sender = args.snapshot_pair
-        require(policy in ("stock50", "queue50"), "unexpected snapshot policy")
+        require(policy in ("stock50", "queue50", "short50"), "unexpected snapshot policy")
         desktop, cli = Path(window).resolve(strict=True), Path(sender).resolve(strict=True)
         latency = ("--snapshot-pair", policy)
     elif args.desktop_latency:

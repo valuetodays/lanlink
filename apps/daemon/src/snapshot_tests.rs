@@ -90,8 +90,12 @@ fn native_snapshot_child() {
     }
     instance.install_snapshot_fixture(fixture_table(total));
     #[cfg(target_os = "linux")]
-    if namespace.ends_with("-pressure-fifo") {
-        instance.fixture_users().enable_fixture_queue();
+    let short = namespace.ends_with("-pressure-short");
+    #[cfg(target_os = "linux")]
+    let queued = short || namespace.ends_with("-pressure-fifo");
+    #[cfg(target_os = "linux")]
+    if queued {
+        instance.fixture_users().enable_fixture_queue(short);
     }
     #[cfg(target_os = "linux")]
     let mut depth = 0;
@@ -104,7 +108,7 @@ fn native_snapshot_child() {
         instance.poll()?;
         let current = instance.snapshot_active();
         #[cfg(target_os = "linux")]
-        let current = if namespace.ends_with("-pressure-fifo") {
+        let current = if queued {
             let next = instance.fixture_users().fixture_depth();
             if depth != next {
                 depth = next;

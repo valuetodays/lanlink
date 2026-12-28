@@ -31,6 +31,7 @@ enum Phase {
     #[cfg(any(test, all(target_os = "linux", lanlink_ci_snapshot_queue)))]
     Waiting {
         ticket: Rc<()>,
+        cutoff: Option<Instant>,
         id: String,
         deadline: Instant,
     },
@@ -83,11 +84,14 @@ pub struct UsersOwner {
     waiting: std::collections::VecDeque<Weak<()>>,
     #[cfg(test)]
     queue: bool,
+    #[cfg(test)]
+    short: bool,
 }
 
 impl UsersOwner {
     #[cfg(all(test, target_os = "linux"))]
-    pub fn enable_fixture_queue(&mut self) {
+    pub fn enable_fixture_queue(&mut self, short: bool) {
+        self.short = short;
         self.queue = true;
     }
 
@@ -110,6 +114,29 @@ impl UsersOwner {
     }
 
     #[cfg(any(test, all(target_os = "linux", lanlink_ci_snapshot_queue)))]
+    fn cutoff(&self, now: Instant, deadline: Instant) -> Option<Instant> {
+        use std::time::Duration;
+
+        #[cfg(test)]
+        let short = self.short;
+        #[cfg(not(test))]
+        let short = cfg!(lanlink_ci_snapshot_short);
+        if !short {
+            return None;
+        }
+        let reserve = Duration::from_millis(500);
+        let latest = deadline.checked_sub(reserve).unwrap_or(now);
+        Some(latest.min(now + Duration::from_millis(800)))
+    }
+
+    #[cfg(any(test, all(target_os = "linux", lanlink_ci_snapshot_queue)))]
+    fn busy(id: &str, deadline: Instant) -> io::Result<Phase> {
+        let busy = UsersOutcome::Failure(ErrorCode::ResourceLimit);
+        let response = encode_users_response(id, busy)?;
+        Ok(output(response, deadline, After::Close))
+    }
+
+    #[cfg(any(test, all(target_os = "linux", lanlink_ci_snapshot_queue)))]
     fn defer(&mut self, id: &str, deadline: Instant) -> io::Result<Option<Phase>> {
         #[cfg(test)]
         if !self.queue {
@@ -119,15 +146,16 @@ impl UsersOwner {
         if self.active.strong_count() == 0 && self.waiting.is_empty() {
             return Ok(None);
         }
-        if self.waiting.len() >= 4 {
-            let busy = UsersOutcome::Failure(ErrorCode::ResourceLimit);
-            let response = encode_users_response(id, busy)?;
-            return Ok(Some(output(response, deadline, After::Close)));
+        let now = Instant::now();
+        let cutoff = self.cutoff(now, deadline);
+        if self.waiting.len() >= 4 || cutoff.is_some_and(|end| now >= end) {
+            return Self::busy(id, deadline).map(Some);
         }
         let ticket = Rc::new(());
         self.waiting.push_back(Rc::downgrade(&ticket));
         Ok(Some(Phase::Waiting {
             ticket,
+            cutoff,
             id: id.to_owned(),
             deadline,
         }))
@@ -509,6 +537,7 @@ impl<T: Transport> Session<T> {
                 #[cfg(any(test, all(target_os = "linux", lanlink_ci_snapshot_queue)))]
                 Phase::Waiting {
                     ticket,
+                    cutoff,
                     id,
                     deadline,
                 } => {
@@ -520,6 +549,10 @@ impl<T: Transport> Session<T> {
                     }
                     if self.stream.poll_read(&mut [0; 1])?.is_some() {
                         return Ok(Progress::Close);
+                    }
+                    if cutoff.is_some_and(|end| Instant::now() >= end) {
+                        self.phase = UsersOwner::busy(id, *deadline)?;
+                        continue;
                     }
                     users.compact();
                     let first = users.waiting.front().and_then(Weak::upgrade);
@@ -756,6 +789,77 @@ mod tests {
         assert!(matches!(progress, Progress::Pending));
         assert!(matches!(query.phase, Phase::Waiting { deadline: end, .. } if end == deadline));
         query
+    }
+
+    fn expire_wait(phase: &mut Phase) -> Instant {
+        match phase {
+            Phase::Waiting {
+                cutoff,
+                deadline,
+                ticket,
+                id,
+            } => {
+                assert_eq!(id, "r");
+                assert_eq!(Rc::strong_count(ticket), 1);
+                *cutoff = Some(Instant::now());
+                *deadline
+            }
+            _ => panic!("missing waiter"),
+        }
+    }
+
+    #[test]
+    fn short_wait_reserves_write_time_and_drops_ticket_before_flush() {
+        let peers = table(1);
+        let mut hub = Hub::default();
+        let mut owner = UsersOwner {
+            queue: true,
+            short: true,
+            ..UsersOwner::default()
+        };
+        let now = Instant::now();
+        let ms = Duration::from_millis;
+        assert_eq!(owner.cutoff(now, now + ms(600)), Some(now + ms(100)));
+        assert_eq!(owner.cutoff(now, now + ms(5000)), Some(now + ms(800)));
+        let held = owner.begin("held".into(), now, Some(&peers));
+        let held = held.unwrap().unwrap();
+        let late = owner.defer("late", now + ms(400)).unwrap();
+        assert!(matches!(late, Some(Phase::Write { .. })));
+        assert!(owner.waiting.is_empty());
+        for blocked in [false, true] {
+            let mut query = waiting(&mut hub, &mut owner, &peers);
+            let original = expire_wait(&mut query.phase);
+            query.stream.blocked = blocked;
+            let progress = query.poll(&mut hub, &mut owner, Some(&peers)).unwrap();
+            owner.compact();
+            assert!(owner.waiting.is_empty());
+            if blocked {
+                assert!(matches!(progress, Progress::Pending));
+                let Phase::Write { deadline, .. } = &mut query.phase else {
+                    panic!("expected blocked refusal");
+                };
+                assert_eq!(*deadline, original);
+                *deadline = Instant::now();
+                query.stream.blocked = false;
+                finish(&mut query, &mut hub, &mut owner, Some(&peers));
+                assert!(query.stream.output.is_empty());
+            } else {
+                assert!(matches!(progress, Progress::Close));
+                assert_eq!(
+                    read_all(&query.stream.output),
+                    UsersRead::Failure(ErrorCode::ResourceLimit)
+                );
+            }
+        }
+        let mut query = waiting(&mut hub, &mut owner, &peers);
+        drop(held);
+        expire_wait(&mut query.phase);
+        finish(&mut query, &mut hub, &mut owner, Some(&peers));
+        assert!(!owner.fixture_active());
+        assert_eq!(
+            read_all(&query.stream.output),
+            UsersRead::Failure(ErrorCode::ResourceLimit)
+        );
     }
 
     #[test]

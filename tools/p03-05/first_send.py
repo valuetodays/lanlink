@@ -16,6 +16,8 @@ def isolated_binary(root, original, env, package, cfg):
     target = root / cfg
     args = ["--release", "--locked", "--offline", "-p", package, "--bin", package,
             "--target-dir", str(target), "--", "--cfg", cfg]
+    if cfg == "lanlink_ci_snapshot_short":
+        args.extend(["--cfg", "lanlink_ci_snapshot_queue"])
     for command in ("clippy", "rustc"):
         extra = ["-D", "warnings"] if command == "clippy" else []
         subprocess.run(["cargo", command, *args, *extra], check=True, timeout=180)
@@ -27,21 +29,23 @@ def isolated_binary(root, original, env, package, cfg):
     return binary
 
 
-def pressure(binary, env):
+def pressure(binary, env, policy):
+    stage = "E3c4" if policy == "fifo" else "E3c5"
     started = time.monotonic()
     code = 1
-    print("[START] E3c4", datetime.now(timezone.utc).isoformat(), flush=True)
+    print("[START]", stage, policy, datetime.now(timezone.utc).isoformat(), flush=True)
     try:
-        case = "snapshot_tests::pressure::native_fifo_pressure"
+        case = f"snapshot_tests::pressure::native_{policy}_pressure"
         result = subprocess.run([binary, "--ignored", "--exact", case, "--nocapture"],
                                 env=env, stdout=subprocess.PIPE, text=True, timeout=75)
         print(result.stdout, flush=True)
         result.check_returncode()
-        if result.stdout.count("[PASS] E3c4 native FIFO pressure") != 1:
+        marker = "E3c4 native FIFO pressure" if policy == "fifo" else f"E3c5 {policy}"
+        if result.stdout.count("[PASS] " + marker) != 1:
             raise RuntimeError("missing native pressure evidence")
         code = 0
     finally:
-        print("[END] E3c4", datetime.now(timezone.utc).isoformat(),
+        print("[END]", stage, policy, datetime.now(timezone.utc).isoformat(),
               f"elapsed={time.monotonic() - started:.3f}s exit={code}", flush=True)
 
 
@@ -50,7 +54,12 @@ def run():
     from verify_status import CLI, DAEMON, DESKTOP, test_binary
 
     env = {k: v for k, v in os.environ.items() if not k.startswith("LANLINK_")}
-    pressure(test_binary("lanlink-daemon", "-p", "lanlink-daemon", "--release"), env)
+    native = test_binary("lanlink-daemon", "-p", "lanlink-daemon", "--release")
+    order = ["stock", "fifo", "short"]
+    if env.get("GITHUB_EVENT_NAME") == "push":
+        order.reverse()
+    for policy in order:
+        pressure(native, env, policy)
     desktop = test_binary("lanlink-desktop", "--release", "--manifest-path",
                           "apps/desktop/Cargo.toml")
     if desktop == DESKTOP.resolve(strict=True):
@@ -63,8 +72,12 @@ def run():
         prepared = isolated_binary(Path(path), cli, build_env, "lanlink", "lanlink_ci_prepared")
         queued = isolated_binary(Path(path), daemon, build_env, "lanlink-daemon",
                                  "lanlink_ci_snapshot_queue")
+        short = isolated_binary(Path(path), daemon, build_env, "lanlink-daemon",
+                                "lanlink_ci_snapshot_short")
+        if filecmp.cmp(short, queued, shallow=False):
+            raise RuntimeError("identical snapshot candidates")
         event = env.get("GITHUB_EVENT_NAME")
-        comparison = [("stock50", daemon), ("queue50", queued)]
+        comparison = [("stock50", daemon), ("queue50", queued), ("short50", short)]
         if event == "push":
             comparison.reverse()
         for name, binary in comparison:
@@ -93,10 +106,10 @@ def run():
 if __name__ == "__main__":
     started = time.monotonic()
     code = 1
-    print("[START] E3c1+E3c2+E3c3+E3c4", datetime.now(timezone.utc).isoformat(), flush=True)
+    print("[START] E3c1+E3c2+E3c3+E3c4+E3c5", datetime.now(timezone.utc).isoformat(), flush=True)
     try:
         run()
         code = 0
     finally:
-        print("[END] E3c1+E3c2+E3c3+E3c4", datetime.now(timezone.utc).isoformat(),
+        print("[END] E3c1+E3c2+E3c3+E3c4+E3c5", datetime.now(timezone.utc).isoformat(),
               f"elapsed={time.monotonic() - started:.3f}s exit={code}", flush=True)
