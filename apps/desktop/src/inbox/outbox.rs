@@ -234,8 +234,18 @@ impl Inbox {
                 if cancel.load(Ordering::Relaxed) {
                     return Err(ErrorCode::AccessDenied);
                 }
+                #[cfg(all(test, target_os = "linux"))]
+                {
+                    super::timing::mark(1);
+                    let reply = lanlink_ipc::text::send("desktop-send", request);
+                    super::timing::mark(2);
+                    reply
+                }
+                #[cfg(not(all(test, target_os = "linux")))]
                 lanlink_ipc::text::send("desktop-send", request)
             };
+            #[cfg(all(test, target_os = "linux"))]
+            super::timing::mark(0);
             if self
                 .outbox
                 .submit(&mut self.history, session, peer, body, send)

@@ -332,12 +332,14 @@ def verify_desktop_latency(env):
                              capture_output=True, text=True, timeout=10)
     require(refused.returncode != 0 and "private Desktop fixture required" in refused.stdout
             and "0 passed; 1 failed" in refused.stdout, "missing E1a isolation refusal")
-    subprocess.run(
-        [sys.executable, "tools/p02-04/verify-linux-isolation.py",
-         "--candidate-test", DAEMON.resolve(strict=True), "--desktop-latency",
-         desktop, CLI.resolve(strict=True)],
-        env=env, check=True, timeout=110,
-    )
+    order = (10, 100) if env.get("GITHUB_EVENT_NAME") == "push" else (100, 10)
+    for ms in order:
+        subprocess.run(
+            [sys.executable, "tools/p02-04/verify-linux-isolation.py",
+             "--candidate-test", DAEMON.resolve(strict=True), "--desktop-latency",
+             desktop, CLI.resolve(strict=True)],
+            env=dict(env, LANLINK_E1_MS=str(ms)), check=True, timeout=110,
+        )
 
 
 def verify_send_timing(env):

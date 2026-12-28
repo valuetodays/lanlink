@@ -16,6 +16,8 @@ mod outbox;
 mod receive;
 #[cfg(test)]
 pub(crate) mod tests;
+#[cfg(all(test, target_os = "linux"))]
+mod timing;
 
 const MAILBOX: usize = 32;
 const RECENT: usize = 64;

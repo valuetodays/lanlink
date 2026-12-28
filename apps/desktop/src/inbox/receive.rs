@@ -21,6 +21,8 @@ pub(super) fn epoch(
 }
 
 pub(super) fn post(tx: &SyncSender<Update>, item: Update) -> Result<(), ReceiveError> {
+    #[cfg(all(test, target_os = "linux"))]
+    super::timing::posting(&item);
     tx.try_send(item).map_err(|error| match error {
         TrySendError::Full(_) => ErrorCode::SubscriptionOverflow.into(),
         TrySendError::Disconnected(_) => ReceiveError::Cancelled,

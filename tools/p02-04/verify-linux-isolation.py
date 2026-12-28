@@ -863,6 +863,8 @@ def measure_desktop(client, desktop, scope, env, processes, allowed, denied, roo
                     launch, stopped, run_checked):
     sys.path.insert(0, str(SCRIPT.parents[1] / "p03-05"))
     from desktop_latency import report, sample
+    cadence = os.environ["LANLINK_E1_MS"]
+    require(cadence in ("10", "100"), "invalid frame cadence")
 
     def state():
         return json.loads(run_checked([*client, "textstatus", "--json"]))
@@ -879,7 +881,7 @@ def measure_desktop(client, desktop, scope, env, processes, allowed, denied, roo
     received, sent = [], []
     started = time.monotonic()
     result = dict(start_utc=datetime.datetime.now(datetime.timezone.utc).isoformat(), exit=1)
-    print("[START] P03.05E1a", result["start_utc"], flush=True)
+    print("[START] P03.05E1a2", result["start_utc"], flush=True)
     try:
         for batch in range(3):
             server = launch()
@@ -898,7 +900,8 @@ def measure_desktop(client, desktop, scope, env, processes, allowed, denied, roo
                      "inbox::tests::private_receive::latency::resident_latency",
                      "--ignored", "--nocapture"],
                     env={**env, "LANLINK_E3C_SCENARIO": "desktop-client",
-                         "LANLINK_C1B2_SCOPE": str(scope), "LANLINK_E1_EPOCH": epoch},
+                         "LANLINK_C1B2_SCOPE": str(scope), "LANLINK_E1_EPOCH": epoch,
+                         "LANLINK_E1_MS": cadence},
                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1,
                 )
                 processes.append(child)
@@ -927,7 +930,7 @@ def measure_desktop(client, desktop, scope, env, processes, allowed, denied, roo
                         and "1 passed; 0 failed; 0 ignored" in prefix + output,
                         "Desktop latency client failed or unexpected exit")
                 require(state()["state"] == "closed", "Desktop text session not closed")
-                print(f"[PASS] P03.05E1a epoch={epoch} first_packet={1 + batch * 4096}",
+                print(f"[PASS] P03.05E1a2 epoch={epoch} first_packet={1 + batch * 4096}",
                       flush=True)
             finally:
                 run("umount", str(endpoint))
@@ -941,12 +944,12 @@ def measure_desktop(client, desktop, scope, env, processes, allowed, denied, roo
         require(b"text_revoked" in logs and b"command_completed" in logs
                 and b"probe-in-" not in logs and "测量-".encode() not in logs
                 and b"192.0.2." not in logs and b"616c6c6f776564" not in logs, "log privacy")
-        result.update(report(received, sent), exit=0)
+        result.update(report(received, sent, int(cadence)), exit=0)
     finally:
         result.update(inbound_completed=len(received), outbound_completed=len(sent),
                       end_utc=datetime.datetime.now(datetime.timezone.utc).isoformat(),
                       elapsed_seconds=round(time.monotonic() - started, 3))
-        print("[END] P03.05E1a", json.dumps(result, sort_keys=True), flush=True)
+        print("[END] P03.05E1a2", json.dumps(result, sort_keys=True), flush=True)
 
 
 def verify_foreground(daemon, cli, env, processes, allowed, denied, latency=None, desktop=None):

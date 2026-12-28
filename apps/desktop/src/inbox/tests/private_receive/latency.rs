@@ -3,7 +3,7 @@ use super::{click_receive, private_scope};
 use crate::draft::Draft;
 use crate::inbox::outbox::Phase;
 use crate::inbox::tests::{click, until};
-use crate::inbox::{Inbox, ReceiveError};
+use crate::inbox::{Inbox, ReceiveError, timing};
 use eframe::egui;
 use lanlink_core::ipc::text::TextAvailability::{Active, Closed, Pending};
 use lanlink_core::ipmsg_text::TextEncoding;
@@ -14,19 +14,20 @@ use std::io::{self, Write};
 use std::thread;
 use std::time::{Duration, Instant};
 
-const CADENCE: Duration = Duration::from_millis(100);
-
 struct Conversation {
     ctx: egui::Context,
     inbox: Inbox,
     draft: Draft,
     peer: PeerKey,
     epoch: u64,
+    cadence: Duration,
+    polled: Instant,
 }
 
 impl Conversation {
     fn frame(&mut self, events: Vec<egui::Event>) -> egui::FullOutput {
         self.inbox.poll();
+        self.polled = Instant::now();
         self.draft.bind(&self.ctx, Some(&self.peer));
         let input = egui::RawInput {
             events,
@@ -45,21 +46,36 @@ impl Conversation {
         &mut self,
         started: Instant,
         mut previous: Instant,
-        ready: impl Fn(&Inbox, &egui::FullOutput) -> bool,
-    ) -> (u128, u128) {
+        model: impl Fn(&Inbox) -> bool,
+        body: &str,
+        ack: bool,
+    ) -> String {
+        let mut applied = None;
+        let mut missed = 0;
         loop {
             assert!(
                 started.elapsed() < Duration::from_secs(5),
                 "conversation output deadline"
             );
-            thread::sleep(CADENCE.saturating_sub(previous.elapsed()));
+            thread::sleep(self.cadence.saturating_sub(previous.elapsed()));
             let now = Instant::now();
             let gap = now.duration_since(previous);
             previous = now;
             let output = self.frame(vec![]);
-            if ready(&self.inbox, &output) {
-                return (started.elapsed().as_nanos(), gap.as_nanos());
+            if !model(&self.inbox) {
+                assert!(applied.is_none());
+                continue;
             }
+            let at = applied.get_or_insert(self.polled);
+            if !has_label(&output, body, ack) {
+                missed += 1;
+                continue;
+            }
+            let total = started.elapsed().as_nanos();
+            let model_ns = at.checked_duration_since(started).unwrap().as_nanos();
+            let [submit, enter, reply, post] = timing::finish(started);
+            let frame = gap.as_nanos();
+            return format!("{total} {frame} {submit} {enter} {reply} {post} {model_ns} {missed}");
         }
     }
 }
@@ -103,7 +119,11 @@ fn resident_latency() {
     let epoch: u64 = std::env::var("LANLINK_E1_EPOCH").unwrap().parse().unwrap();
     assert!((1..=3).contains(&epoch));
     assert_eq!(text::status("e1-initial"), Ok(Pending));
+    let ms: u64 = std::env::var("LANLINK_E1_MS").unwrap().parse().unwrap();
+    assert!(matches!(ms, 10 | 100));
     let mut conversation = Conversation {
+        cadence: Duration::from_millis(ms),
+        polled: Instant::now(),
         ctx: egui::Context::default(),
         inbox: Inbox::default(),
         draft: Draft::default(),
@@ -125,12 +145,12 @@ fn resident_latency() {
         let incoming = format!("probe-in-{index}");
         let previous = Instant::now();
         let _ = conversation.frame(vec![]);
+        timing::arm(epoch, index, false);
         let started = Instant::now();
         marker("E1_ARMED");
         let peer = conversation.peer.clone();
-        let (elapsed, gap) = conversation.wait_output(started, previous, |inbox, output| {
-            inbox.count(&peer) == index + 1 && has_label(output, &incoming, false)
-        });
+        let received = |inbox: &Inbox| inbox.count(&peer) == index + 1;
+        let row = conversation.wait_output(started, previous, received, &incoming, false);
         let message = &conversation
             .inbox
             .history
@@ -144,7 +164,7 @@ fn resident_latency() {
         assert!(message.encoding == TextEncoding::Ascii && message.request_ack);
         assert!(message.body == incoming);
         assert_eq!(conversation.inbox.history.len(), 2 * index + 1);
-        marker(&format!("E1_IN {index} {elapsed} {gap}"));
+        marker(&format!("E1_IN {index} {row}"));
 
         expect_command(&format!("OUT {index}"));
         let body = format!("测量-{index}");
@@ -154,6 +174,7 @@ fn resident_latency() {
         let _ = conversation.frame(vec![egui::Event::Paste(body.clone())]);
         assert!(conversation.draft.text_for(&peer) == Some(body.as_str()));
         let output = conversation.frame(vec![]);
+        timing::arm(epoch, index, true);
         marker("E1_ARMED");
         let started = Instant::now();
         let mut previous = started;
@@ -164,11 +185,10 @@ fn resident_latency() {
         assert_eq!(conversation.inbox.history.len(), 2 * index + 2);
         assert!(conversation.draft.text_for(&peer) == Some(""));
         let matched = Phase::Terminal(SendStatus::AckMatched);
-        let (elapsed, gap) = conversation.wait_output(started, previous, |inbox, output| {
-            inbox.history.phases() == vec![matched; index + 1] && has_label(output, &body, true)
-        });
+        let done = |inbox: &Inbox| inbox.history.phases() == vec![matched; index + 1];
+        let row = conversation.wait_output(started, previous, done, &body, true);
         assert_eq!(conversation.inbox.outbox.sequence(), index as u64 + 1);
-        marker(&format!("E1_OUT {index} {elapsed} {gap}"));
+        marker(&format!("E1_OUT {index} {row}"));
     }
     expect_command("REVOKE");
     marker("E1_ARMED");
