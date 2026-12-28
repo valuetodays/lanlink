@@ -24,7 +24,14 @@ def run():
     cli = CLI.resolve(strict=True)
     with tempfile.TemporaryDirectory(dir=daemon.parent.parent, prefix="first-") as path:
         builds = compile_variants(Path(path), daemon, dict(env, LANLINK_LOG_DIR=path))
-        for kind, policy, repeat in matrix(env.get("GITHUB_EVENT_NAME")):
+        event = env.get("GITHUB_EVENT_NAME")
+        policies = [50, "activity", 10]
+        if event == "push":
+            policies.reverse()
+        for policy in policies:
+            subprocess.run([sys.executable, CONTROLLER, "--candidate-test", builds[policy],
+                            "--fair-cli", str(policy), cli], env=env, check=True, timeout=80)
+        for kind, policy, repeat in matrix(event):
             print(f"[CHECK] E3c1 {kind} policy={policy} repeat={repeat}", flush=True)
             options = dict(env, LANLINK_E3_FIRST=str(repeat))
             args = [sys.executable, CONTROLLER, "--candidate-test", builds[policy]]
@@ -39,10 +46,10 @@ def run():
 if __name__ == "__main__":
     started = time.monotonic()
     code = 1
-    print("[START] E3c1", datetime.now(timezone.utc).isoformat(), flush=True)
+    print("[START] E3c1+E3c2", datetime.now(timezone.utc).isoformat(), flush=True)
     try:
         run()
         code = 0
     finally:
-        print("[END] E3c1", datetime.now(timezone.utc).isoformat(),
+        print("[END] E3c1+E3c2", datetime.now(timezone.utc).isoformat(),
               f"elapsed={time.monotonic() - started:.3f}s exit={code}", flush=True)

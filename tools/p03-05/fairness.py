@@ -77,7 +77,7 @@ def peer(command, sock, address, receive):
 
 def accepted(result, first, count):
     sequence = int(result["sequence"])
-    check(first <= sequence < first + count and result == {
+    check(result.get("accepted") is True and first <= sequence < first + count and result == {
         "accepted": True, "session": "1", "sequence": str(sequence), "status": "ack_matched",
     }, "incorrect terminal result")
     return sequence
@@ -95,3 +95,148 @@ def report(rows):
                 reverse_acks=sum(r[2] != r[3] for r in rows),
                 wire_first_a=sum(r[3] == 0 for r in rows),
                 a=summary(r[6] / 1e9 for r in rows), b=summary(r[7] / 1e9 for r in rows))
+
+def exercise(client, scope, env, processes, allowed, denied, root, launch, stopped,
+             run_checked, command_line, policy):
+    target = f"{scope}/192.0.2.2:2425/616c6c6f776564/686f7374"
+    subscriptions, events = {}, set()
+    rows = []
+
+    def spawn(*args):
+        child = subprocess.Popen([*client, *args], env=env, stdin=subprocess.PIPE,
+                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        processes.append(child)
+        return child
+
+    def state():
+        return json.loads(run_checked([*client, "textstatus", "--json"]))
+
+    def wait_state(expected):
+        deadline = time.monotonic() + 4
+        while state()["state"] != expected:
+            check(time.monotonic() < deadline, "text state timeout")
+            time.sleep(0.02)
+
+    def wire(command):
+        return command_line(allowed, command, timeout=6)
+
+    def witness(index):
+        check(wire(f"fair-in:{index}") == "MATCH", "missing witness")
+        ids = set()
+        for reader in readers:
+            check(select.select([reader.stdout], [], [], 4)[0], "subscriber did not progress")
+            event = json.loads(reader.stdout.readline())
+            data = event["data"]
+            sub = event["subscription_id"]
+            check(event["type"] == "text.received" and data["session"] == "1"
+                  and data["packet_number"] == 2000 + index
+                  and data["body"] == f"fair-in-{index}", "subscriber delivery mismatch")
+            check(subscriptions.setdefault(reader, sub) == sub, "subscriber identity changed")
+            ids.add(event["event_id"])
+        check(len(ids) == 1 and not ids.intersection(events), "missing or replayed event")
+        check(len(set(subscriptions.values())) == len(subscriptions), "subscription reused")
+        events.update(ids)
+
+    def kill(reader):
+        check(reader.poll() is None, "subscriber exited early")
+        reader.kill()
+        check(reader.wait(timeout=3) == -signal.SIGKILL, "subscriber not reaped")
+        check(not reader.stderr.read() and not reader.stdout.read(), "unexpected reader output")
+
+    def group(index):
+        burst = index == ROUNDS
+        count = BURST if burst else 2
+        release, ack_first = (0, 0) if burst else order(index)
+        children = {}
+        for role in range(count):
+            child = spawn("sendtext", "--subscribe", "--stdin", "--json", "--to", target)
+            child.stdin.write(body(index, role))
+            children[role] = child
+        starts = {}
+        for offset in range(count):
+            role = (release + offset) % count
+            starts[role] = time.monotonic_ns()
+            children[role].stdin.close()
+        roles, gaps = json.loads(wire(f"fair-group:{index}"))
+        check(sorted(roles) == list(range(count)) and len(gaps) == count
+              and gaps[0] == 0 and gaps == sorted(gaps), "incorrect wire coverage")
+        sequences = set()
+        elapsed = [0] * count
+        for offset in range(count):
+            role = (ack_first + offset) % count
+            child = children.pop(role)
+            if not burst:
+                check(child.poll() is None, "sender completed before its ACK")
+                number = 4 + 3 * index + roles.index(role)
+                check(wire(f"fair-ack:{number}") == "ACK", "ACK control failure")
+            handle = os.pidfd_open(child.pid)
+            try:
+                check(select.select([handle], [], [], 4)[0], "sender completion timed out")
+            finally:
+                os.close(handle)
+            check(child.wait(timeout=1) == 0, "sender failed")
+            elapsed[role] = time.monotonic_ns() - starts[role]
+            if not burst:
+                check(all(p.poll() is None for p in children.values()), "unmatched sender exited")
+            check(not child.stderr.read(), "sender diagnostics")
+            result = json.loads(child.stdout.read())
+            sequences.add(accepted(result, 1 + 2 * index, count))
+        check(len(sequences) == count, "sequence collision")
+        if burst:
+            return dict(burst_order=roles, burst_wire_offsets_ns=gaps)
+        rows.append([index, release, ack_first, *roles, gaps[1], *elapsed])
+
+    started = time.monotonic()
+    result = dict(policy=policy, start_utc=datetime.now(timezone.utc).isoformat(), exit=1)
+    print("[START] P03.05E3c2", result["start_utc"], policy, flush=True)
+    try:
+        server = launch()
+        check(wire("sample-discover:0:0") == "MATCH", "discovery failed")
+        check(state() == {"ok": True, "state": "pending", "session": None}, "implicit activation")
+        readers = [spawn("listentext", "--jsonl")]
+        wait_state("active")
+        readers.extend(spawn("listentext", "--jsonl") for _ in range(2))
+        check(command_line(denied, "candidate-stimulus") == "SENT"
+              and command_line(denied, "quiet") == "QUIET", "excluded traffic")
+        time.sleep(0.6)
+        witness(0)
+        paused = readers.pop()
+        paused.send_signal(signal.SIGSTOP)
+        deadline = time.monotonic() + 3
+        while True:
+            pid, status = os.waitpid(paused.pid, os.WNOHANG | os.WUNTRACED)
+            if pid:
+                check(os.WIFSTOPPED(status), "subscriber did not stop")
+                break
+            check(time.monotonic() < deadline, "pause deadline")
+            time.sleep(0.01)
+        for index in range(ROUNDS):
+            if index == ROUNDS // 2:
+                kill(paused)
+                readers.append(spawn("listentext", "--jsonl"))
+                time.sleep(0.6)
+            start = time.monotonic()
+            group(index)
+            witness(index + 1)
+            time.sleep(max(0, 0.9 - (time.monotonic() - start)))
+        result.update(report(rows))
+        time.sleep(1.2)
+        result.update(group(ROUNDS))
+        check(wire("quiet") == "QUIET", "extra UDP after burst")
+        check(state() == {"ok": True, "state": "active", "session": "1"}, "lost active session")
+        for reader in readers:
+            kill(reader)
+        wait_state("closed")
+        check(state()["state"] == "closed", "session reopened")
+        run_checked([*client, "stop", "--json"])
+        stopped(server)
+        check(wire("quiet") == "QUIET", "extra UDP after shutdown")
+        logs = b"".join(p.read_bytes() for p in (root / "tmp/server-logs").glob("*.log"))
+        check(b"text_revoked" in logs and b"command_completed" in logs
+              and not any(v in logs for v in (b"fair-in-", b"fair-probe-", b"192.0.2.",
+                                              b"616c6c6f776564")), "log privacy or lifecycle")
+        result.update(events=len(events), readers=len(subscriptions), exit=0)
+    finally:
+        result.update(completed=len(rows), end_utc=datetime.now(timezone.utc).isoformat(),
+                      elapsed_seconds=round(time.monotonic() - started, 3))
+        print("[END] P03.05E3c2", json.dumps(result, sort_keys=True), flush=True)

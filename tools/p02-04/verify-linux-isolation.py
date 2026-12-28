@@ -255,6 +255,11 @@ def peer(network, name, host_ns):
             elif command == "shared-desktop-ack":
                 sock.sendto(b"1:204:allowed:host:33:4\0", (network + ".1", PORT))
                 print("ACK-4", flush=True)
+            elif command.startswith("fair-"):
+                import fairness
+                reply = fairness.peer(command, sock, (network + ".1", PORT),
+                                      lambda: receive_peer(sock, network, name, 4))
+                print(reply, flush=True)
             elif command.startswith("sample-"):
                 direction, batch, index = command[7:].split(":")
                 batch, index = int(batch), int(index)
@@ -1168,6 +1173,11 @@ def verify_foreground(daemon, cli, env, processes, allowed, denied, latency=None
         measure_desktop(client, desktop, scope, env, processes, allowed, denied, root,
                         launch, stopped, run_checked)
         return
+    if latency and latency[0] == "--fair-cli":
+        import fairness
+        fairness.exercise(client, scope, env, processes, allowed, denied, root, launch, stopped,
+                          run_checked, command_line, latency[1])
+        return
     if latency:
         poll_ms = None
         if latency[0] == "--poll-cli":
@@ -1759,6 +1769,7 @@ def main():
     client.add_argument("--foreground-cli", type=Path)
     client.add_argument("--latency-cli", type=Path)
     client.add_argument("--timed-cli", type=Path)
+    client.add_argument("--fair-cli", nargs=2, metavar=("POLICY", "CLI"))
     client.add_argument("--poll-cli", nargs=2, metavar=("INTERVAL_MS", "CLI"))
     client.add_argument("--shared-clients", nargs=2, type=Path)
     client.add_argument("--shared-crash", nargs=2, type=Path)
@@ -1779,6 +1790,11 @@ def main():
         latency = ("--latency-cli",)
     elif args.timed_cli:
         latency = ("--timed-cli",)
+    elif args.fair_cli:
+        policy, binary_path = args.fair_cli
+        require(policy in ("50", "activity", "10"), "unexpected fairness policy")
+        latency = ("--fair-cli", policy)
+        cli = Path(binary_path).resolve(strict=True)
     elif args.poll_cli:
         interval, binary_path = args.poll_cli
         require(interval in ("50", "20", "10", "activity"), "unexpected comparison interval")
