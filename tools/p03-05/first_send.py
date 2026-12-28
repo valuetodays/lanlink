@@ -49,6 +49,40 @@ def pressure(binary, env, policy):
               f"elapsed={time.monotonic() - started:.3f}s exit={code}", flush=True)
 
 
+def arrival(binary, env):
+    started = time.monotonic()
+    code = 1
+    print("[START] E3c6", datetime.now(timezone.utc).isoformat(), flush=True)
+    try:
+        case = "snapshot_tests::arrival::native_arrival"
+        result = subprocess.run([binary, "--ignored", "--exact", case, "--nocapture"],
+                                env=env, stdout=subprocess.PIPE, text=True, timeout=75)
+        print(result.stdout, flush=True)
+        result.check_returncode()
+        sizes = (256, 480, 512, 513, 640, 672, 673, 768)
+        expected = [(size, lag) for size in sizes for lag in (0, 250)]
+        if env.get("GITHUB_EVENT_NAME") == "push":
+            expected.reverse()
+        observed = []
+        accepted = 0
+        for line in result.stdout.splitlines():
+            if not line.startswith("E3c6 rows="):
+                continue
+            parts = line.split()
+            observed.append((int(parts[1].split("=")[1]), int(parts[2].split("=")[1])))
+            if parts[-1].startswith("complete_us="):
+                accepted += 1
+            elif parts[-1] != "busy":
+                raise RuntimeError("unexpected arrival outcome")
+        marker = f"[PASS] E3c6 arrival accepted={accepted} total=16"
+        if observed != expected or result.stdout.count(marker) != 1:
+            raise RuntimeError("incomplete or out-of-order arrival evidence")
+        code = 0
+    finally:
+        print("[END] E3c6", datetime.now(timezone.utc).isoformat(),
+              f"elapsed={time.monotonic() - started:.3f}s exit={code}", flush=True)
+
+
 def run():
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "desktop"))
     from verify_status import CLI, DAEMON, DESKTOP, test_binary
@@ -60,6 +94,7 @@ def run():
         order.reverse()
     for policy in order:
         pressure(native, env, policy)
+    arrival(native, env)
     desktop = test_binary("lanlink-desktop", "--release", "--manifest-path",
                           "apps/desktop/Cargo.toml")
     if desktop == DESKTOP.resolve(strict=True):
@@ -106,10 +141,10 @@ def run():
 if __name__ == "__main__":
     started = time.monotonic()
     code = 1
-    print("[START] E3c1+E3c2+E3c3+E3c4+E3c5", datetime.now(timezone.utc).isoformat(), flush=True)
+    print("[START] E3c1+E3c2+E3c3+E3c4+E3c5+E3c6", datetime.now(timezone.utc).isoformat(), flush=True)
     try:
         run()
         code = 0
     finally:
-        print("[END] E3c1+E3c2+E3c3+E3c4+E3c5", datetime.now(timezone.utc).isoformat(),
+        print("[END] E3c1+E3c2+E3c3+E3c4+E3c5+E3c6", datetime.now(timezone.utc).isoformat(),
               f"elapsed={time.monotonic() - started:.3f}s exit={code}", flush=True)
