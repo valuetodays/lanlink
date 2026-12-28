@@ -864,7 +864,7 @@ def measure_desktop(client, desktop, scope, env, processes, allowed, denied, roo
     sys.path.insert(0, str(SCRIPT.parents[1] / "p03-05"))
     from desktop_latency import report, sample
     cadence = os.environ["LANLINK_E1_MS"]
-    worker = cadence in ("receive", "reply", "ack")
+    worker = cadence in ("receive", "reply", "ack", "receive-ack")
     native = worker or cadence in ("native", "append")
     require(native or cadence in ("10", "100"), "invalid frame cadence")
     stage = "P03.05E1b" if native else "P03.05E1a2"
@@ -952,6 +952,8 @@ def measure_desktop(client, desktop, scope, env, processes, allowed, denied, roo
                     requests = [line for line in output.splitlines() if line.startswith("E2_REQUESTS")]
                     require(requests == [f"E2_REQUESTS {expected}"], "repaint count mismatch")
                     wake_count = 11 if worker else 0
+                    if cadence == "receive-ack":
+                        wake_count = 22
                     wakes = [line for line in output.splitlines() if line.startswith("E2_WAKES")]
                     require(wakes == [f"E2_WAKES {wake_count}"], "worker wake count mismatch")
                     require(output.count("E1_RESET") == 1 and output.count("E1_RETURN") == 1,

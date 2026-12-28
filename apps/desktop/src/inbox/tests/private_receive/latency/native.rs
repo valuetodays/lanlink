@@ -22,6 +22,7 @@ struct Window {
     pasted: bool,
     sample: Option<Sample>,
     wake: Option<Arc<Wake>>,
+    expected_wakes: usize,
     repaint: bool,
     requests: usize,
     previous: Instant,
@@ -171,7 +172,7 @@ impl eframe::App for Window {
                 assert_eq!(self.requests, expected);
                 marker(&format!("E2_REQUESTS {}", self.requests));
                 let count = self.wake.as_ref().map_or(0, |wake| wake.count());
-                assert_eq!(count, usize::from(self.wake.is_some()) * 11);
+                assert_eq!(count, self.expected_wakes);
                 marker(&format!("E2_WAKES {count}"));
                 marker("E1_RESET");
                 self.done.store(true, Ordering::Relaxed);
@@ -202,6 +203,7 @@ fn native_latency() {
         "receive" => Some(Source::Receive),
         "reply" => Some(Source::Reply),
         "ack" => Some(Source::Ack),
+        "receive-ack" => Some(Source::ReceiveAndAck),
         _ => panic!("unknown repaint experiment"),
     };
     let (tx, commands) = mpsc::sync_channel(1);
@@ -256,6 +258,11 @@ fn native_latency() {
                 pasted: false,
                 sample: None,
                 wake: source.map(|source| Wake::install(&cc.egui_ctx, source)),
+                expected_wakes: match source {
+                    Some(Source::ReceiveAndAck) => 22,
+                    Some(_) => 11,
+                    None => 0,
+                },
                 repaint,
                 requests: 0,
                 previous: Instant::now(),

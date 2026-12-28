@@ -10,6 +10,7 @@ pub(crate) enum Source {
     Receive,
     Reply,
     Ack,
+    ReceiveAndAck,
 }
 
 static WINDOW: OnceLock<Weak<Wake>> = OnceLock::new();
@@ -71,7 +72,11 @@ fn notify(window: &Weak<Wake>, source: Option<Source>, success: bool) {
     let Some(wake) = window.upgrade() else {
         return;
     };
-    if source != Some(wake.source) || wake.pending.swap(true, Ordering::AcqRel) {
+    let selected = match wake.source {
+        Source::ReceiveAndAck => matches!(source, Some(Source::Receive | Source::Ack)),
+        single => source == Some(single),
+    };
+    if !selected || wake.pending.swap(true, Ordering::AcqRel) {
         return;
     }
     wake.requests.fetch_add(1, Ordering::Release);
@@ -112,4 +117,19 @@ fn unwind_releases_window_before_late_reply() {
     assert!(result.is_err());
     notify(&weak, Some(Source::Reply), true);
     assert!(weak.upgrade().is_none());
+}
+
+#[test]
+fn receive_and_ack_share_one_pending_request() {
+    let window = Wake::new(&egui::Context::default(), Source::ReceiveAndAck);
+    let weak = Arc::downgrade(&window);
+    notify(&weak, Some(Source::Reply), true);
+    assert_eq!(window.count(), 0);
+    notify(&weak, Some(Source::Receive), true);
+    assert_eq!(window.count(), 1);
+    notify(&weak, Some(Source::Ack), true);
+    assert_eq!(window.count(), 1);
+    window.begin_update();
+    notify(&weak, Some(Source::Ack), true);
+    assert_eq!(window.count(), 2);
 }
