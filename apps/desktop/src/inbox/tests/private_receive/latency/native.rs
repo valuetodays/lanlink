@@ -20,6 +20,8 @@ struct Window {
     step: usize,
     pasted: bool,
     sample: Option<Sample>,
+    repaint: bool,
+    requests: usize,
     previous: Instant,
     done: Arc<AtomicBool>,
 }
@@ -128,10 +130,15 @@ impl eframe::App for Window {
         if self.active {
             self.prepare(ctx);
         }
+        let before = self.app.devices.native_panel().inbox.history.len();
         timing::reset_visibility();
         self.app.update(ctx, frame);
         let now = Instant::now();
         let panel = self.app.devices.native_panel();
+        if self.repaint && panel.inbox.history.len() > before {
+            self.requests += 1;
+            ctx.request_repaint();
+        }
         if !self.active {
             if !panel.native_select(&self.peer) {
                 return;
@@ -155,6 +162,9 @@ impl eframe::App for Window {
                     Some(_) => panic!("unexpected receive error"),
                 }
                 assert!(inbox.session.is_none() && inbox.history.len() == 0);
+                let expected = usize::from(self.repaint) * 22;
+                assert_eq!(self.requests, expected);
+                marker(&format!("E2_REQUESTS {}", self.requests));
                 marker("E1_RESET");
                 self.done.store(true, Ordering::Relaxed);
                 self.app.exit_dialog.approve_smoke_exit(ctx);
@@ -177,6 +187,11 @@ fn native_latency() {
     let epoch: u64 = std::env::var("LANLINK_E1_EPOCH").unwrap().parse().unwrap();
     assert!((1..=3).contains(&epoch));
     assert_eq!(text::status("native-initial"), Ok(Pending));
+    let repaint = match std::env::var("LANLINK_E1_MS").unwrap().as_str() {
+        "native" => false,
+        "append" => true,
+        _ => panic!("unknown repaint experiment"),
+    };
     let (tx, commands) = mpsc::sync_channel(1);
     let reader = thread::spawn(move || {
         for _ in 0..23 {
@@ -228,6 +243,8 @@ fn native_latency() {
                 step: 0,
                 pasted: false,
                 sample: None,
+                repaint,
+                requests: 0,
                 previous: Instant::now(),
                 done,
             }))

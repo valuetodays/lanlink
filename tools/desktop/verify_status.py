@@ -338,7 +338,10 @@ def verify_desktop_latency(env):
                              capture_output=True, text=True, timeout=10)
     require(refused.returncode != 0 and "private Desktop fixture required" in refused.stdout
             and "0 passed; 1 failed" in refused.stdout, "missing E1b isolation refusal")
-    for ms in (*order, "native"):
+    windows = ("native", "append")
+    if env.get("GITHUB_EVENT_NAME") == "push":
+        windows = tuple(reversed(windows))
+    for ms in (*order, *windows):
         subprocess.run(
             [sys.executable, "tools/p02-04/verify-linux-isolation.py",
              "--candidate-test", DAEMON.resolve(strict=True), "--desktop-latency",

@@ -864,9 +864,11 @@ def measure_desktop(client, desktop, scope, env, processes, allowed, denied, roo
     sys.path.insert(0, str(SCRIPT.parents[1] / "p03-05"))
     from desktop_latency import report, sample
     cadence = os.environ["LANLINK_E1_MS"]
-    require(cadence in ("10", "100", "native"), "invalid frame cadence")
-    native = cadence == "native"
+    require(cadence in ("10", "100", "native", "append"), "invalid frame cadence")
+    native = cadence in ("native", "append")
     stage = "P03.05E1b" if native else "P03.05E1a2"
+    if cadence == "append":
+        stage = "P03.05E2a"
     label = "E1b" if native else "E1a"
 
     def state():
@@ -943,6 +945,10 @@ def measure_desktop(client, desktop, scope, env, processes, allowed, denied, roo
                 cleared = output.count(f"[PASS] {label} resident conversation cleared after revoke")
                 passed = "1 passed; 0 failed; 0 ignored" in prefix + output
                 if native:
+                    expected = 22 if cadence == "append" else 0
+                    requests = [line for line in output.splitlines() if line.startswith("E2_REQUESTS")]
+                    require(requests == [f"E2_REQUESTS {expected}"], "repaint count mismatch")
+                    print(f"[{stage}] extra_requests={expected}", flush=True)
                     for diagnostic in output.splitlines():
                         if diagnostic.startswith(("E1_PANIC ", "E1_DISCONNECT", "E1_INVALIDATED")):
                             print(diagnostic, flush=True)
@@ -968,6 +974,8 @@ def measure_desktop(client, desktop, scope, env, processes, allowed, denied, roo
                 and b"probe-in-" not in logs and "测量-".encode() not in logs
                 and b"192.0.2." not in logs and b"616c6c6f776564" not in logs, "log privacy")
         result.update(report(received, sent, None if native else int(cadence)), exit=0)
+        if native:
+            result.update(mode=cadence, extra_requests_per_batch=expected)
     finally:
         result.update(inbound_completed=len(received), outbound_completed=len(sent),
                       end_utc=datetime.datetime.now(datetime.timezone.utc).isoformat(),
