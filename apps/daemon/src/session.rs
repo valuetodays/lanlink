@@ -86,6 +86,19 @@ pub struct UsersOwner {
 }
 
 impl UsersOwner {
+    #[cfg(all(test, target_os = "linux"))]
+    pub fn enable_fixture_queue(&mut self) {
+        self.queue = true;
+    }
+
+    #[cfg(all(test, target_os = "linux"))]
+    pub fn fixture_depth(&self) -> usize {
+        self.waiting
+            .iter()
+            .filter(|ticket| ticket.strong_count() != 0)
+            .count()
+    }
+
     #[cfg(test)]
     pub fn fixture_active(&self) -> bool {
         self.active.strong_count() != 0

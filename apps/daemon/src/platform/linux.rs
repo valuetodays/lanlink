@@ -282,6 +282,11 @@ impl Instance {
     }
 
     #[cfg(test)]
+    pub fn fixture_users(&mut self) -> &mut UsersOwner {
+        &mut self.users
+    }
+
+    #[cfg(test)]
     pub fn snapshot_active(&self) -> bool {
         self.users.fixture_active()
     }

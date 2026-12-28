@@ -27,11 +27,30 @@ def isolated_binary(root, original, env, package, cfg):
     return binary
 
 
+def pressure(binary, env):
+    started = time.monotonic()
+    code = 1
+    print("[START] E3c4", datetime.now(timezone.utc).isoformat(), flush=True)
+    try:
+        case = "snapshot_tests::pressure::native_fifo_pressure"
+        result = subprocess.run([binary, "--ignored", "--exact", case, "--nocapture"],
+                                env=env, stdout=subprocess.PIPE, text=True, timeout=75)
+        print(result.stdout, flush=True)
+        result.check_returncode()
+        if result.stdout.count("[PASS] E3c4 native FIFO pressure") != 1:
+            raise RuntimeError("missing native pressure evidence")
+        code = 0
+    finally:
+        print("[END] E3c4", datetime.now(timezone.utc).isoformat(),
+              f"elapsed={time.monotonic() - started:.3f}s exit={code}", flush=True)
+
+
 def run():
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "desktop"))
     from verify_status import CLI, DAEMON, DESKTOP, test_binary
 
     env = {k: v for k, v in os.environ.items() if not k.startswith("LANLINK_")}
+    pressure(test_binary("lanlink-daemon", "-p", "lanlink-daemon", "--release"), env)
     desktop = test_binary("lanlink-desktop", "--release", "--manifest-path",
                           "apps/desktop/Cargo.toml")
     if desktop == DESKTOP.resolve(strict=True):
@@ -74,10 +93,10 @@ def run():
 if __name__ == "__main__":
     started = time.monotonic()
     code = 1
-    print("[START] E3c1+E3c2+E3c3", datetime.now(timezone.utc).isoformat(), flush=True)
+    print("[START] E3c1+E3c2+E3c3+E3c4", datetime.now(timezone.utc).isoformat(), flush=True)
     try:
         run()
         code = 0
     finally:
-        print("[END] E3c1+E3c2+E3c3", datetime.now(timezone.utc).isoformat(),
+        print("[END] E3c1+E3c2+E3c3+E3c4", datetime.now(timezone.utc).isoformat(),
               f"elapsed={time.monotonic() - started:.3f}s exit={code}", flush=True)
