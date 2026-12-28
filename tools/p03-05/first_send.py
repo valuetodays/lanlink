@@ -12,18 +12,18 @@ from directional import matrix
 from poll_comparison import CONTROLLER, compile_variants
 
 
-def prepared_sender(root, original, env):
-    target = root / "prepared"
-    args = ["--release", "--locked", "--offline", "-p", "lanlink", "--bin", "lanlink",
-            "--target-dir", str(target), "--", "--cfg", "lanlink_ci_prepared"]
+def isolated_binary(root, original, env, package, cfg):
+    target = root / cfg
+    args = ["--release", "--locked", "--offline", "-p", package, "--bin", package,
+            "--target-dir", str(target), "--", "--cfg", cfg]
     for command in ("clippy", "rustc"):
         extra = ["-D", "warnings"] if command == "clippy" else []
         subprocess.run(["cargo", command, *args, *extra], check=True, timeout=180)
-    binary = (target / "release/lanlink").resolve(strict=True)
+    binary = (target / "release" / package).resolve(strict=True)
     ids = [subprocess.check_output([path, "--build-info"], env=env, timeout=5)
            for path in (original, binary)]
     if not ids[0] or ids[0] != ids[1] or filecmp.cmp(binary, original, shallow=False):
-        raise RuntimeError("prepared sender identity mismatch")
+        raise RuntimeError("isolated binary identity mismatch")
     return binary
 
 
@@ -40,8 +40,17 @@ def run():
     cli = CLI.resolve(strict=True)
     with tempfile.TemporaryDirectory(dir=daemon.parent.parent, prefix="first-") as path:
         builds = compile_variants(Path(path), daemon, dict(env, LANLINK_LOG_DIR=path))
-        prepared = prepared_sender(Path(path), cli, dict(env, LANLINK_LOG_DIR=path))
+        build_env = dict(env, LANLINK_LOG_DIR=path)
+        prepared = isolated_binary(Path(path), cli, build_env, "lanlink", "lanlink_ci_prepared")
+        queued = isolated_binary(Path(path), daemon, build_env, "lanlink-daemon",
+                                 "lanlink_ci_snapshot_queue")
         event = env.get("GITHUB_EVENT_NAME")
+        comparison = [("stock50", daemon), ("queue50", queued)]
+        if event == "push":
+            comparison.reverse()
+        for name, binary in comparison:
+            subprocess.run([sys.executable, CONTROLLER, "--candidate-test", binary,
+                            "--snapshot-pair", name, desktop, cli], env=env, check=True, timeout=80)
         policies = [50, "activity", 10]
         if event == "push":
             policies.reverse()
@@ -65,10 +74,10 @@ def run():
 if __name__ == "__main__":
     started = time.monotonic()
     code = 1
-    print("[START] E3c1+E3c2", datetime.now(timezone.utc).isoformat(), flush=True)
+    print("[START] E3c1+E3c2+E3c3", datetime.now(timezone.utc).isoformat(), flush=True)
     try:
         run()
         code = 0
     finally:
-        print("[END] E3c1+E3c2", datetime.now(timezone.utc).isoformat(),
+        print("[END] E3c1+E3c2+E3c3", datetime.now(timezone.utc).isoformat(),
               f"elapsed={time.monotonic() - started:.3f}s exit={code}", flush=True)

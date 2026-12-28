@@ -28,6 +28,12 @@ enum After {
 
 enum Phase {
     Closed,
+    #[cfg(any(test, all(target_os = "linux", lanlink_ci_snapshot_queue)))]
+    Waiting {
+        ticket: Rc<()>,
+        id: String,
+        deadline: Instant,
+    },
     Read {
         bytes: Vec<u8>,
         used: usize,
@@ -73,12 +79,45 @@ pub struct Session<T> {
 pub struct UsersOwner {
     sequence: SnapshotSequence,
     active: Weak<()>,
+    #[cfg(any(test, all(target_os = "linux", lanlink_ci_snapshot_queue)))]
+    waiting: std::collections::VecDeque<Weak<()>>,
+    #[cfg(test)]
+    queue: bool,
 }
 
 impl UsersOwner {
     #[cfg(test)]
     pub fn fixture_active(&self) -> bool {
         self.active.strong_count() != 0
+    }
+
+    #[cfg(any(test, all(target_os = "linux", lanlink_ci_snapshot_queue)))]
+    fn compact(&mut self) {
+        self.waiting.retain(|ticket| ticket.strong_count() != 0);
+    }
+
+    #[cfg(any(test, all(target_os = "linux", lanlink_ci_snapshot_queue)))]
+    fn defer(&mut self, id: &str, deadline: Instant) -> io::Result<Option<Phase>> {
+        #[cfg(test)]
+        if !self.queue {
+            return Ok(None);
+        }
+        self.compact();
+        if self.active.strong_count() == 0 && self.waiting.is_empty() {
+            return Ok(None);
+        }
+        if self.waiting.len() >= 4 {
+            let busy = UsersOutcome::Failure(ErrorCode::ResourceLimit);
+            let response = encode_users_response(id, busy)?;
+            return Ok(Some(output(response, deadline, After::Close)));
+        }
+        let ticket = Rc::new(());
+        self.waiting.push_back(Rc::downgrade(&ticket));
+        Ok(Some(Phase::Waiting {
+            ticket,
+            id: id.to_owned(),
+            deadline,
+        }))
     }
 
     fn begin(
@@ -209,26 +248,14 @@ impl<T: Transport> Session<T> {
             };
             self.phase = output(encode_ack(&request.request_id, outcome)?, deadline, after);
         } else if request.method == "users" {
-            match users.begin(request.request_id.clone(), deadline, peers) {
-                Ok(Some(mut stream)) => {
-                    self.phase = stream.next(deadline)?;
-                    self.users = Some(stream);
-                }
-                Ok(None) => {
-                    self.phase = output(
-                        encode_users_response(&request.request_id, UsersOutcome::Disabled)?,
-                        deadline,
-                        After::Close,
-                    );
-                }
-                Err(code) => {
-                    self.phase = output(
-                        encode_users_response(&request.request_id, UsersOutcome::Failure(code))?,
-                        deadline,
-                        After::Close,
-                    );
-                }
+            #[cfg(any(test, all(target_os = "linux", lanlink_ci_snapshot_queue)))]
+            if peers.is_some()
+                && let Some(phase) = users.defer(&request.request_id, deadline)?
+            {
+                self.phase = phase;
+                return Ok(());
             }
+            self.start_snapshot(&request.request_id, deadline, users, peers)?;
         } else {
             let outcome = control::outcome(&request.method);
             let after = if outcome == Outcome::Success(State::Stopping) {
@@ -242,6 +269,26 @@ impl<T: Transport> Session<T> {
                 after,
             );
         }
+        Ok(())
+    }
+
+    fn start_snapshot(
+        &mut self,
+        id: &str,
+        deadline: Instant,
+        users: &mut UsersOwner,
+        peers: Option<&PeerTable>,
+    ) -> io::Result<()> {
+        let outcome = match users.begin(id.to_owned(), deadline, peers) {
+            Ok(Some(mut stream)) => {
+                self.phase = stream.next(deadline)?;
+                self.users = Some(stream);
+                return Ok(());
+            }
+            Ok(None) => UsersOutcome::Disabled,
+            Err(code) => UsersOutcome::Failure(code),
+        };
+        self.phase = output(encode_users_response(id, outcome)?, deadline, After::Close);
         Ok(())
     }
 
@@ -445,6 +492,33 @@ impl<T: Transport> Session<T> {
                         .ok_or_else(|| io::Error::other("missing text stream"))?
                         .write(&mut self.stream)?;
                     return Ok(Progress::Pending);
+                }
+                #[cfg(any(test, all(target_os = "linux", lanlink_ci_snapshot_queue)))]
+                Phase::Waiting {
+                    ticket,
+                    id,
+                    deadline,
+                } => {
+                    let Some(table) = endpoint.peers() else {
+                        return Ok(Progress::Close);
+                    };
+                    if Instant::now() >= *deadline {
+                        return Ok(Progress::Close);
+                    }
+                    if self.stream.poll_read(&mut [0; 1])?.is_some() {
+                        return Ok(Progress::Close);
+                    }
+                    users.compact();
+                    let first = users.waiting.front().and_then(Weak::upgrade);
+                    if users.active.strong_count() != 0
+                        || !first.is_some_and(|head| Rc::ptr_eq(&head, ticket))
+                    {
+                        return Ok(Progress::Pending);
+                    }
+                    users.waiting.pop_front();
+                    let id = std::mem::take(id);
+                    let deadline = *deadline;
+                    self.start_snapshot(&id, deadline, users, Some(table))?;
                 }
                 Phase::UsersNext => {
                     let Some(stream) = &mut self.users else {
@@ -658,6 +732,98 @@ mod tests {
             panic!("expected recovered snapshot");
         };
         assert_eq!(snapshot.id(), 2);
+    }
+
+    fn waiting(hub: &mut Hub, owner: &mut UsersOwner, peers: &PeerTable) -> Session<Fake<false>> {
+        let mut query = Session::new(Fake::request("users"));
+        let Phase::Read { deadline, .. } = query.phase else {
+            panic!("missing initial deadline");
+        };
+        let progress = query.poll(hub, owner, Some(peers)).unwrap();
+        assert!(matches!(progress, Progress::Pending));
+        assert!(matches!(query.phase, Phase::Waiting { deadline: end, .. } if end == deadline));
+        query
+    }
+
+    #[test]
+    fn bounded_fifo_skips_cancelled_tickets_and_captures_at_service() {
+        let mut peers = table(33);
+        let mut hub = Hub::default();
+        let mut owner = UsersOwner {
+            queue: true,
+            ..UsersOwner::default()
+        };
+        let held = owner.begin("held".into(), Instant::now(), Some(&peers));
+        let held = held.unwrap().unwrap();
+        let head = waiting(&mut hub, &mut owner, &peers);
+        let mut next = waiting(&mut hub, &mut owner, &peers);
+        let mut later = waiting(&mut hub, &mut owner, &peers);
+        let tail = waiting(&mut hub, &mut owner, &peers);
+        let mut full = Session::new(Fake::<false>::request("users"));
+        finish(&mut full, &mut hub, &mut owner, Some(&peers));
+        assert_eq!(
+            read_all(&full.stream.output),
+            UsersRead::Failure(ErrorCode::ResourceLimit)
+        );
+        let mut status = Session::new(Fake::<false>::request("status"));
+        finish(&mut status, &mut hub, &mut owner, Some(&peers));
+        assert_eq!(
+            ipc::decode_response(&status.stream.output[4..], "r").unwrap(),
+            Outcome::Success(State::Running)
+        );
+        drop((held, head, tail));
+        peers.forget_all();
+        let last = waiting(&mut hub, &mut owner, &peers);
+        let progress = later.poll(&mut hub, &mut owner, Some(&peers)).unwrap();
+        assert!(matches!(progress, Progress::Pending));
+        assert!(!owner.fixture_active());
+        finish(&mut next, &mut hub, &mut owner, Some(&peers));
+        let UsersRead::Snapshot(snapshot) = read_all(&next.stream.output) else {
+            panic!("expected current snapshot");
+        };
+        assert_eq!((snapshot.id(), snapshot.total()), (2, 0));
+        drop(next);
+        finish(&mut later, &mut hub, &mut owner, Some(&peers));
+        let UsersRead::Snapshot(snapshot) = read_all(&later.stream.output) else {
+            panic!("expected next snapshot");
+        };
+        assert_eq!(snapshot.id(), 3);
+        drop((later, last));
+        owner.compact();
+        assert!(owner.waiting.is_empty() && !owner.fixture_active());
+    }
+
+    #[test]
+    fn abandoned_waiter_never_takes_the_free_snapshot() {
+        let peers = table(1);
+        let mut hub = Hub::default();
+        let mut owner = UsersOwner {
+            queue: true,
+            ..UsersOwner::default()
+        };
+        for reason in 0..4 {
+            let held = owner.begin("held".into(), Instant::now(), Some(&peers));
+            let held = held.unwrap().unwrap();
+            let mut query = waiting(&mut hub, &mut owner, &peers);
+            drop(held);
+            let mut source = Some(&peers);
+            match reason {
+                0 => query.stream.closed = true,
+                1 => query.stream.input.push_back(1),
+                2 => source = None,
+                _ => {
+                    let Phase::Waiting { deadline, .. } = &mut query.phase else {
+                        panic!("missing waiter");
+                    };
+                    *deadline = Instant::now();
+                }
+            }
+            let progress = query.poll(&mut hub, &mut owner, source).unwrap();
+            assert!(matches!(progress, Progress::Close));
+            assert!(query.unsubscribe(&mut hub).output.is_empty());
+            owner.compact();
+            assert!(owner.waiting.is_empty() && !owner.fixture_active());
+        }
     }
 
     #[test]

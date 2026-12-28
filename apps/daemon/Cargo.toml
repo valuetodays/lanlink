@@ -17,4 +17,4 @@ lanlink-network.workspace = true
 lanlink-ipc = { workspace = true, features = ["native-test-fixture"] }
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(lanlink_ci_poll_ms, values("10", "20", "activity"))'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(lanlink_ci_snapshot_queue)', 'cfg(lanlink_ci_poll_ms, values("10", "20", "activity"))'] }

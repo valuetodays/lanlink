@@ -205,3 +205,51 @@ fn resident_latency() {
     assert!(!has_label(&output, "测量-10", true));
     marker("[PASS] E1a resident conversation cleared after revoke");
 }
+
+#[test]
+#[ignore = "private snapshot contention controller only"]
+fn snapshot_contention() {
+    use crate::LiveDevices;
+    use crate::devices::DeviceView;
+    use lanlink_core::ipc::ErrorCode;
+
+    let peer = PeerKey {
+        interface_scope: private_scope(),
+        endpoint: "192.0.2.2:2425".parse().unwrap(),
+        sender_name: b"allowed".to_vec(),
+        sender_host: b"host".to_vec(),
+    };
+    let mut devices = LiveDevices::start(Default::default());
+    let mut previous = 0;
+    for round in 0..=8 {
+        if round != 0 {
+            expect_command("REFRESH");
+            devices.request_refresh();
+        }
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut started = false;
+        loop {
+            assert!(Instant::now() < deadline, "snapshot refresh deadline");
+            devices.poll();
+            let panel = devices.native_panel();
+            started |= panel.busy();
+            if started && !panel.busy() {
+                match &panel.reading.view {
+                    DeviceView::Snapshot(snapshot) => {
+                        assert_eq!(snapshot.total(), 1);
+                        assert_eq!(snapshot.rows()[0].key, peer);
+                        assert!(snapshot.id() > previous);
+                        previous = snapshot.id();
+                        marker(&format!("SNAP {previous}"));
+                    }
+                    DeviceView::Failed(ErrorCode::ResourceLimit) if round != 0 => {
+                        marker("SNAP 0");
+                    }
+                    _ => panic!("unexpected refresh outcome"),
+                }
+                break;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+}
