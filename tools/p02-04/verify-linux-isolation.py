@@ -89,6 +89,7 @@ def peer(network, name, host_ns):
     require(namespace() != host_ns, "peer namespace not isolated")
     empty_namespace()
     print("READY", flush=True)
+    announcements = 0
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
         for line in sys.stdin:
             command = line.strip()
@@ -269,7 +270,8 @@ def peer(network, name, host_ns):
             elif command.startswith("sample-"):
                 direction, batch, index = command[7:].split(":")
                 batch, index = int(batch), int(index)
-                if direction in ("loadin", "loadout"):
+                sustained = direction in ("loadin", "loadout")
+                if sustained:
                     require(batch == 0 and 0 <= index <= 48, "bad resource sample")
                     direction = direction[4:]
                 else:
@@ -285,6 +287,8 @@ def peer(network, name, host_ns):
                         # Existing wire encoder uses number + 1 for SENDMSG.
                         number -= 1
                         remote = 399 + index
+                if sustained:
+                    number += announcements
                 if direction == "discover":
                     data, source = receive_peer(sock, network, name, 4)
                     require(source == address and data == f"1:{first}:fixture:host:1:".encode(),
@@ -298,6 +302,20 @@ def peer(network, name, host_ns):
                     require(direction == "out", "invalid latency direction")
                     expected = f"1:{number + 1}:fixture:host:8388896:测量-{index}\0".encode()
                 data, source = receive_peer(sock, network, name, 4)
+                if sustained:
+                    # The 30-second ENTRY shares the persistent sequence with text.
+                    current = number + int(direction == "out")
+                    if data == f"1:{current}:fixture:host:1:".encode():
+                        require(source == address and announcements == 0, "unexpected ENTRY")
+                        announcements += 1
+                        print(f"E4f periodic ENTRY packet={current} before={direction}-{index}",
+                              file=sys.stderr, flush=True)
+                        number += 1
+                        expected = expected.replace(f"1:{current}:".encode(),
+                                                    f"1:{current+1}:".encode(), 1)
+                        data, source = receive_peer(sock, network, name, 4)
+                    if index == 48 and direction == "out":
+                        require(announcements == 1, "missing periodic ENTRY")
                 require(source == address and data == expected, "latency datagram mismatch")
                 if direction == "out":
                     sock.sendto(f"1:{remote + 1}:allowed:host:33:{number + 1}\0".encode(), address)
