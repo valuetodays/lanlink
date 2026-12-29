@@ -2,6 +2,7 @@
 import argparse
 from datetime import datetime, timezone
 import filecmp
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -167,6 +168,18 @@ def run(suite):
         result.check_returncode()
         if result.stdout.splitlines().count(MARKER) != 1:
             raise RuntimeError("missing E4e recovery evidence")
+        resource = subprocess.run([sys.executable, CONTROLLER, "--candidate-test", daemon,
+                                   "--resource-cli", cli], env=env, stdout=subprocess.PIPE,
+                                  text=True, timeout=80)
+        print(resource.stdout, flush=True)
+        resource.check_returncode()
+        prefix = "[END] P03.05E4f "
+        report, = [json.loads(line[len(prefix):]) for line in resource.stdout.splitlines()
+                   if line.startswith(prefix)]
+        if (report["exit"] != 0 or report["inbound_completed"] != 48
+                or report["outbound_completed"] != 48 or len(report["switches"]) != 2
+                or report["drained"][0] > report["baseline"][0]):
+            raise RuntimeError("incomplete E4f resource evidence")
     with tempfile.TemporaryDirectory(dir=daemon.parent.parent, prefix="first-") as path:
         build_env = dict(env, LANLINK_LOG_DIR=path)
         prepared = isolated_binary(Path(path), cli, build_env, "lanlink", "lanlink_ci_prepared")

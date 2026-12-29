@@ -269,7 +269,11 @@ def peer(network, name, host_ns):
             elif command.startswith("sample-"):
                 direction, batch, index = command[7:].split(":")
                 batch, index = int(batch), int(index)
-                require(0 <= batch < 3 and 0 <= index <= 10, "bad latency index")
+                if direction in ("loadin", "loadout"):
+                    require(batch == 0 and 0 <= index <= 48, "bad resource sample")
+                    direction = direction[4:]
+                else:
+                    require(0 <= batch < 3 and 0 <= index <= 10, "bad latency index")
                 address = (network + ".1", PORT)
                 first = 1 + 4096 * batch
                 remote = 500 + index * 2
@@ -755,9 +759,10 @@ def candidate_active_prefix(child, timeout=5, marker=b"E3C2A_ACTIVE\n"):
 
 
 def measure_text(client, scope, env, processes, allowed, denied, root, launch, stopped, run_checked,
-                 *, timed, poll_ms=None):
+                 *, timed, poll_ms=None, resource_run=False):
     sys.path.insert(0, str(SCRIPT.parents[1] / "p03-05"))
     import poll_stats
+    from resource_review import TextWindow
     from send_timing import breakdown, decode
     from stability_stats import summary
 
@@ -774,6 +779,8 @@ def measure_text(client, scope, env, processes, allowed, denied, root, launch, s
     def wire(direction, batch, index):
         if separate and direction != "discover":
             direction = "stream" + direction
+        if resource_run and direction != "discover":
+            direction = "load" + direction
         reply = command_line(allowed, f"sample-{direction}:{batch}:{index}", timeout=6)
         require(reply == "MATCH", "latency peer check failed")
 
@@ -788,6 +795,8 @@ def measure_text(client, scope, env, processes, allowed, denied, root, launch, s
         require(command_line(allowed, "candidate-revoke") == "SENT", "missing revocation")
 
     label = "P03.05C" if timed else "P03.05B2"
+    if resource_run:
+        label = "P03.05E4f"
     idle, disconnect_ns = [], []
     if poll_ms is not None:
         label = "P03.05D"
@@ -810,13 +819,15 @@ def measure_text(client, scope, env, processes, allowed, denied, root, launch, s
             result["interval_ms"] = poll_ms
     print("[START]", label, result["start_utc"], flush=True)
     try:
-        for batch in range(3):
+        for batch in range(1 if resource_run else 3):
             # Each journal reopen advances the epoch by one, unlike the packet range.
             epoch = str(batch + 1)
             server = launch()
             wire("discover", batch, 0)
             require(read_state() == {"ok": True, "state": "pending", "session": None},
                     "unexpected implicit text activation")
+            if resource_run:
+                window = TextWindow(server)
             listener = spawn("listentext", "--jsonl")
             deadline = time.monotonic() + 4
             while read_state() != {"ok": True, "state": "active", "session": epoch}:
@@ -867,7 +878,10 @@ def measure_text(client, scope, env, processes, allowed, denied, root, launch, s
             if separate:
                 periods.append(directional.stream(repeat, batch, one))
             else:
-                for index in range(11):
+                period = 0.75 if resource_run else 0.60
+                for index in range(49 if resource_run else 11):
+                    if resource_run and index == 1:
+                        window.start()
                     if index == 1 and poll_ms is not None:
                         # Both readers consumed the warm-up event.
                         idle.append(poll_stats.idle_window(server))
@@ -875,7 +889,11 @@ def measure_text(client, scope, env, processes, allowed, denied, root, launch, s
                     one("in", index)
                     one("out", index)
                     # No catch-up. ACKs and sends share the original peer budget.
-                    time.sleep(max(0, 0.60 - (time.monotonic_ns() - tick) / 1_000_000_000))
+                    time.sleep(max(0, period - (time.monotonic_ns() - tick) / 1_000_000_000))
+                    if resource_run and index and index % 8 == 0:
+                        window.record()
+                if resource_run:
+                    result.update(window.finish())
             if poll_ms is not None:
                 disconnect_ns.append(poll_stats.revoke_both(readers, revoke))
             else:
@@ -885,6 +903,8 @@ def measure_text(client, scope, env, processes, allowed, denied, root, launch, s
                         and json.loads(reader.stderr.read())["error"] == "DISCONNECTED",
                         "extra inbound event or wrong disconnect")
             require(read_state()["state"] == "closed", "text session not closed")
+            if resource_run:
+                result.update(drained=window.drain())
             run_checked([*client, "stop", "--json"])
             stopped(server)
             require(command_line(allowed, "quiet") == "QUIET", "post-revoke traffic")
@@ -892,7 +912,8 @@ def measure_text(client, scope, env, processes, allowed, denied, root, launch, s
         require(b"text_revoked" in logs and b"command_completed" in logs
                 and b"probe-in-" not in logs and "测量-".encode() not in logs
                 and b"192.0.2." not in logs and b"616c6c6f776564" not in logs, "log privacy")
-        require(len(inbox_ns) == len(outbox_ns) == 30, "incomplete sample")
+        expected_count = 48 if resource_run else 30
+        require(len(inbox_ns) == len(outbox_ns) == expected_count, "incomplete sample")
         if timed:
             result.update(breakdown(rows, outbox_ns))
         if separate:
@@ -1199,7 +1220,8 @@ def verify_foreground(daemon, cli, env, processes, allowed, denied, latency=None
         if latency[0] == "--poll-cli":
             poll_ms = "activity" if latency[1] == "activity" else int(latency[1])
         measure_text(client, scope, env, processes, allowed, denied, root, launch, stopped, run_checked,
-                     timed=latency[0] == "--timed-cli", poll_ms=poll_ms)
+                     timed=latency[0] == "--timed-cli", poll_ms=poll_ms,
+                     resource_run=latency[0] == "--resource-cli")
         return
     first = launch()
     require(command_line(allowed, "candidate-discover") == "CANDIDATE-DISCOVERED",
@@ -1787,6 +1809,7 @@ def main():
     client.add_argument("--foreground-cli", type=Path)
     client.add_argument("--latency-cli", type=Path)
     client.add_argument("--timed-cli", type=Path)
+    client.add_argument("--resource-cli", type=Path)
     client.add_argument("--recovery-cli", type=Path)
     client.add_argument("--snapshot-pair", nargs=3, metavar=("POLICY", "DESKTOP", "CLI"))
     client.add_argument("--contest-cli", nargs=2, metavar=("POLICY", "CLI"))
@@ -1804,7 +1827,10 @@ def main():
     desktop = None
     cli = None
     latency = None
-    if args.recovery_cli:
+    if args.resource_cli:
+        latency = ("--resource-cli",)
+        cli = args.resource_cli.resolve(strict=True)
+    elif args.recovery_cli:
         latency = ("--recovery-cli",)
         cli = args.recovery_cli.resolve(strict=True)
     elif args.snapshot_pair:
