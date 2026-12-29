@@ -241,11 +241,17 @@ impl History {
                         retry = Some(body);
                     }
                 }
-                retry
+                // Sticky scrolling can update the offset after this layout pass.
+                (retry, ui.min_rect().bottom())
             });
 
+        let (retry, last_bottom) = area.inner;
+        let visible = area.inner_rect.intersect(ui.clip_rect());
         let bottom = area.state.offset.y + area.inner_rect.height();
         if bottom + 1.0 >= area.content_size.y
+            && visible.is_positive()
+            && last_bottom > visible.top()
+            && last_bottom <= visible.bottom() + 1.0
             && ui.is_enabled()
             && ui.is_rect_visible(area.inner_rect)
             && ui.input(|input| input.focused)
@@ -256,6 +262,6 @@ impl History {
                 }
             }
         }
-        area.inner
+        retry
     }
 }
