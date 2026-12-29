@@ -96,8 +96,9 @@ fn native_snapshot_child() {
     }
     instance.install_snapshot_fixture(fixture_table(total));
     #[cfg(target_os = "linux")]
-    if namespace.ends_with("-pages-2") {
-        instance.fixture_users().two_pages = true;
+    if namespace.ends_with("-pages-1") || namespace.contains("-pressure-") {
+        // Keep the original E3 pressure and deadline experiments at one page.
+        instance.fixture_users().single_page = true;
     }
     #[cfg(target_os = "linux")]
     let short = namespace.ends_with("-pressure-short");
