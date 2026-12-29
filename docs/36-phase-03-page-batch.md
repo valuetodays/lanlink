@@ -52,3 +52,41 @@ Ubuntu 22.04 Release，按 desktop.yml 的 first-send 作业准备产物后执�
 1. 仅在允许链路的合成对端补发 255 个不同名称的 ANSENTRY，加原先唯一授权的 allowed 目标，共 256 条、八页。共享测试端点，按 PeerKey 区分，不能推断真实设备容量。预检完整表并校验后续快照行、范围、身份、序号。发现新身份不得扩大文本授权。
 2. Desktop 先发刷新指令，随后启动 CLI users 或 sendtext。各做 0、350、650、350 ms 四轮，350 ms 处于 §3 两档耗时之间，650 ms 作错开基准。记录实际启动偏移、刷新结果、CLI 完成及成功发送的 UDP 与 ACK 观察时间。零偏移为尽快启动，不能保证同一系统时刻。按实际结果统计，不硬编码临界胜负。
 3. 仅允许完整结果或明确 RESOURCE_LIMIT，每轮至少一方成功。区分拒绝与无 UDP，发送逐条核对来源、序号、合成内容、ACK 及 CLI 终态。保留订阅、额外 UDP、撤销、停机和日志检查。两档都须取得成功查询与成功发送正例。PR 双平台产品和 Desktop 通过后合并，核对独立 Main 再归档。该批只测 Desktop 刷新与 CLI 操作，不代表窗口渲染、双向 GUI 发信或 Windows 实机。
+
+## 5. E4b 实测（2026-12-29）
+
+[PR #232](https://github.com/valuetodays/lanlink/pull/232) 先提交 [设计 5ade5d1](https://github.com/valuetodays/lanlink/commit/5ade5d1c2665cb6dbf05cc25a510cdd160ce41e2)，分支 f03e026c159047fb29220daa1da2122b0cff7df5，合成检出 ebe6ce010e559f340b1851d4649461c9998f3e35。[产品 #630](https://github.com/valuetodays/lanlink/actions/runs/52451314234)、[Desktop #279](https://github.com/valuetodays/lanlink/actions/runs/52451314204) 通过。独立 Main 1e41f648e14a526aeddbd6aab397441946303aa2，[产品 #631](https://github.com/valuetodays/lanlink/actions/runs/52454016288)、[Desktop #280](https://github.com/valuetodays/lanlink/actions/runs/52454016280) 通过。
+
+按 §3 的 first-send 作业执行 `python tools/p03-05/first_send.py`。Ubuntu 22.04 Release，真实 Unix IPC 和隔离 veth，合成数据见 §4。北京时间 [PR 原始日志](https://github.com/valuetodays/lanlink/actions/runs/52451314204/job/162257843421) 12:53:44.846 起依次运行 multi1、multi2，耗时 12.775、11.820 秒。[Main 原始日志](https://github.com/valuetodays/lanlink/actions/runs/52454016280/job/162266729725) 13:17:38.136 起反序运行，耗时 11.897、12.805 秒。查看 END P03.05E4b 中的 samples，每档每轮八条。completed 仅统计旧版预检后双发分组，E4b 不使用该字段。
+
+### 5.1 查询与发送分开统计
+
+下表为 Desktop 刷新和 CLI 操作同时成功的次数。每行合并 PR 与 Main。650 ms 组用于确认错开执行的正例。
+
+| CLI 操作 | 目标偏移 ms | 每轮一页 | 每轮两页 |
+| --- | ---: | ---: | ---: |
+| users | 0 | 0/2 | 0/2 |
+| users | 350 | 0/4 | 4/4 |
+| users | 650 | 2/2 | 2/2 |
+| sendtext | 0 | 0/2 | 0/2 |
+| sendtext | 350 | 4/4 | 4/4 |
+| sendtext | 650 | 2/2 | 2/2 |
+
+共 32 对。原版 Desktop 16/16、CLI users 2/8、发送 6/8。候选 Desktop 15/16、CLI users 7/8、发送 6/8。Main 两页零偏移 users 一次由 CLI 取得快照，Desktop 明确拒绝，其余七次零偏移均为 CLI 被拒。所有拒绝均明确，四次发送被拒均未观察到发送报文。12 次成功发送均核对合成报文和 ACK 匹配终态，额外报文、撤销、停机检查通过。ACK 匹配不证明身份、已读或送达。
+
+### 5.2 时序与局限
+
+| 成功样本时间（ms） | 每轮一页 | 每轮两页 |
+| --- | ---: | ---: |
+| Desktop 刷新范围 | 415.157～460.841 | 212.871～258.514 |
+| CLI 发送到观察进程完成，中位数 | 707.432 | 504.960 |
+| CLI 启动至对端观察 UDP，中位数 | 655.295 | 453.126 |
+| 对端发出 ACK 后至 CLI 完成，中位数 | 53.717 | 52.969 |
+
+每档六次成功发送。控制器与对端同一 Linux 内核，网络命名空间隔离，共用 monotonic_ns 时基。CLI 起点在创建进程前，终点含进程退出，不能解释为纯网络 RTT。发送耗时差主要在观察到 UDP 前。350 ms 时两页已完成刷新，原版仍在分页。sendtext 的 prepare 先查 text::status 再查设备，users 直接请求快照，可能因此落在不同轮次。未插桩受理时刻，不确定单次请求的因果关系。每个偏移样本有限，不能据此要求客户端 sleep，亦未证明长期公平性。
+
+## 6. E4c 工程评估与正式变更建议
+
+1. 推荐 E4d 仅将 Linux 快照每轮上限改为两页，完整写出后才尝试下一页，保留完成帧、背压、断开、撤销和原超时。依据 §3 的满表占用、§5 的错峰双成功及发送耗时。保持 Windows 一页，未实测其多页管道行为。正式提交前保留一页隔离对照，修正测试构建映射，防止两组实际使用同一策略。
+2. 零偏移仍会争用。保留单快照和明确忙拒绝，不加入排队或自动重发。[E3c4～7](35-phase-03-desktop-latency.md) 中四票在满表出现 EOF，短等待增加约 800 ms 失败成本。两页优化不承诺解决完全重叠请求。
+3. 保持 Linux 50 ms、Windows 10 ms。E2b 的 GUI 主动唤醒、E3 的活动窗口与固定短轮询暂缓合入，避免混合变量。空闲 CPU、冷首发、撤销与异常恢复仍需分开验证。第一批正式策略变更待维护者确认，E4e～g 及实机范围沿用 §2。独立 Main 的 first-send 作业已接近 25 分钟预算，后续增加场景前优先拆分 CI，保留所有门禁。
