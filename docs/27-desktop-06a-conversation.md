@@ -147,3 +147,11 @@
 1. 仅在当前有效查询返回 ErrorCode::ResourceLimit 时，复用 draft.rs 切换设备的暂存逻辑。将当前非空草稿移入原有按完整 PeerKey 索引的内存表，保留警告和重发确认状态。总数仍最多 16，每份最多 8192 字节。清除编辑绑定、预编辑、焦点及撤销历史，不保存到磁盘。
 2. 设备列表、详情、会话和菜单仍失效，不展示旧观察，不允许使用旧目标发送。提示用户点击 Refresh devices。沿用原有刷新调度，不新增重查、自动打开或自动发送。只有新完整快照仍含相同键，用户重新打开对应会话后才能恢复。新快照缺失的草稿立即移除。
 3. 保持失联、订阅停止、撤销、发现关闭、协议错误、超时及其他错误清理。双平台测试向设备面板投递合成查询结果，覆盖连续资源拒绝、多份草稿、同端点换键、确认状态及清理。核查 PR 与独立 Main 的产品和 Desktop 门禁。沿用原生 IPC 竞争专项，不改 Daemon、轮询、权限或期限。
+
+## 17. Desktop 06F 自动化证据
+
+[PR #244](https://github.com/valuetodays/lanlink/pull/244) 先提交设计 d4e9cc2，再实现 36044b6。PR 测试提交 f45d657 的[产品 #656](https://github.com/valuetodays/lanlink/actions/runs/52531762418) 和 [Desktop #293](https://github.com/valuetodays/lanlink/actions/runs/52531762394) 通过。独立 Main `462018d54326e3fa0e1733ffad7c7b35f4bea88a` 的[产品 #657](https://github.com/valuetodays/lanlink/actions/runs/52534432033) 和 [Desktop #294](https://github.com/valuetodays/lanlink/actions/runs/52534432131) 八个作业全部通过。
+
+- 两轮 Desktop 常规测试均为 [Windows 2022](https://github.com/valuetodays/lanlink/actions/runs/52534432131/job/162535926625) 133 通过、[Ubuntu 22.04](https://github.com/valuetodays/lanlink/actions/runs/52534432131/job/162535926599) 137 通过，Ubuntu 常规运行另 8 项忽略。容量测试确认 16 份草稿全部暂存后仍受原上限约束。
+- 设备面板合成两份待确认重发草稿，连续两次 RESOURCE_LIMIT 后列表与会话均不可操作，两份草稿仍在内存。新快照中同端点换主机名的旧稿被移除，新键没有继承。另一完整键重新绑定后恢复正文并保留重发确认。另验发现关闭、无效帧、访问被拒、超时及连接失效均清除两份草稿。
+- [Linux 原生 IPC 独立专项](https://github.com/valuetodays/lanlink/actions/runs/52534432131/job/162535925858) 记录 E3c7 的 18 组服务端与客户端判定一致、E4a 的 10 组通过。专项没有在同一进程中复现带草稿的竞争场景。实机暂缓，P02 #249、P03 #535/#224 不变。
