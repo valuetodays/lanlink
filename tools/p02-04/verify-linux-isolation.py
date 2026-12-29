@@ -255,6 +255,9 @@ def peer(network, name, host_ns):
             elif command == "shared-desktop-ack":
                 sock.sendto(b"1:204:allowed:host:33:4\0", (network + ".1", PORT))
                 print("ACK-4", flush=True)
+            elif command.startswith("e4b-"):
+                import multipage
+                print(multipage.peer(command, sock, (network + ".1", PORT)), flush=True)
             elif command.startswith("fair-"):
                 import fairness
                 reply = fairness.peer(command, sock, (network + ".1", PORT),
@@ -1794,7 +1797,7 @@ def main():
     latency = None
     if args.snapshot_pair:
         policy, window, sender = args.snapshot_pair
-        require(policy in ("stock50", "queue50", "short50", "pages50"), "unexpected snapshot policy")
+        require(policy in ("stock50", "queue50", "short50", "pages50", "multi1", "multi2"), "unexpected snapshot policy")
         desktop, cli = Path(window).resolve(strict=True), Path(sender).resolve(strict=True)
         latency = ("--snapshot-pair", policy)
     elif args.desktop_latency:

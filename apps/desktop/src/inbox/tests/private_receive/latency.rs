@@ -219,6 +219,15 @@ fn snapshot_contention() {
         sender_name: b"allowed".to_vec(),
         sender_host: b"host".to_vec(),
     };
+    let mut expected = vec![peer.clone()];
+    if std::env::var("LANLINK_E4B").as_deref() == Ok("pages") {
+        for index in 0..255 {
+            expected.push(PeerKey {
+                sender_name: format!("pad{index:03}").into_bytes(),
+                ..peer.clone()
+            });
+        }
+    }
     let mut devices = LiveDevices::start(Default::default());
     let mut previous = 0;
     for round in 0..=8 {
@@ -236,8 +245,10 @@ fn snapshot_contention() {
             if started && !panel.busy() {
                 match &panel.reading.view {
                     DeviceView::Snapshot(snapshot) => {
-                        assert_eq!(snapshot.total(), 1);
-                        assert_eq!(snapshot.rows()[0].key, peer);
+                        assert_eq!(snapshot.total(), expected.len());
+                        for (row, key) in snapshot.rows().iter().zip(&expected) {
+                            assert_eq!(&row.key, key);
+                        }
                         assert!(snapshot.id() > previous);
                         previous = snapshot.id();
                         marker(&format!("SNAP {previous}"));

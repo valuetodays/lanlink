@@ -159,7 +159,7 @@ def run():
         batch = isolated_binary(Path(path), daemon, build_env, "lanlink-daemon",
                                 "lanlink_ci_two_pages")
         comparison = [("stock50", daemon), ("queue50", queued), ("short50", short),
-                      ("pages50", batch)]
+                      ("pages50", batch), ("multi1", daemon), ("multi2", batch)]
         if event == "push":
             comparison.reverse()
         for name, binary in comparison:
@@ -190,10 +190,10 @@ def run():
 if __name__ == "__main__":
     started = time.monotonic()
     code = 1
-    print("[START] E3c1+E3c2+E3c3+E3c4+E3c5+E3c6+E3c7+E4a", datetime.now(timezone.utc).isoformat(), flush=True)
+    print("[START] E3c1+E3c2+E3c3+E3c4+E3c5+E3c6+E3c7+E4a+E4b", datetime.now(timezone.utc).isoformat(), flush=True)
     try:
         run()
         code = 0
     finally:
-        print("[END] E3c1+E3c2+E3c3+E3c4+E3c5+E3c6+E3c7+E4a", datetime.now(timezone.utc).isoformat(),
+        print("[END] E3c1+E3c2+E3c3+E3c4+E3c5+E3c6+E3c7+E4a+E4b", datetime.now(timezone.utc).isoformat(),
               f"elapsed={time.monotonic() - started:.3f}s exit={code}", flush=True)
