@@ -98,3 +98,31 @@ Ubuntu 22.04 Release，按 desktop.yml 的 first-send 作业准备产物后执�
 1. session.rs 使用正式默认路径，新增跨平台测试校验默认首轮和部分写。Linux 测试可显式退回一页，E3c4～7 原生压力、到达与时序继续一页，E4a 原生两页和常规产品测试走默认。E3c3～5 队列构建固定一页；stock50 和 multi1 改用隔离一页，pages50 和 multi2 直接运行正式 Daemon。对照构建继续核验身份与二进制差异。
 2. desktop.yml 的 first-send 分成两个独立 Linux 作业，保持原首发检查名，关闭矩阵快速失败，各自保留 25 分钟预算。streams 运行 E3c1～2，snapshots 运行 E3c3～7、E4a～b 及两页预检后公平性。first_send.py 无参数继续全量。保留构建身份、锁文件、隔离网络、正反序和严格失败传播。
 3. 先验双平台产品、Desktop 和两组实际日志，再合并、复验独立 Main，记录正式路径数据和 CI 耗时。若有回退，只回退分页默认及相应对照映射，不引入隐式开关。E4e 及后续任务仍按 §2 推进。
+
+## 8. E4d 实施与独立 Main 证据（2026-12-29）
+
+[PR #234](https://github.com/valuetodays/lanlink/pull/234) 依次提交 [实施设计](https://github.com/valuetodays/lanlink/commit/b0d6eef3850fab4599963ffdbb73ee6fe28242c0)、正式分页与隔离映射、CI 拆分。分支 789861a099fbf96ca2bd94ea76514dd4bc9549f1，合成检出 e40a6905e4cde5ce93cc96ea519137a988ffdef9。[产品 #634](https://github.com/valuetodays/lanlink/actions/runs/52466250987)、[Desktop #281](https://github.com/valuetodays/lanlink/actions/runs/52466251030) 通过。独立 Main 94d51a23881c30654eb0e9b4163e1e0a5ffd6db6，[产品 #635](https://github.com/valuetodays/lanlink/actions/runs/52469498052)、[Desktop #282](https://github.com/valuetodays/lanlink/actions/runs/52469498006) 均通过。以上对应仓库正式默认值，未发布新版，未更换实机固定候选。
+
+### 8.1 正式路径
+
+Linux 每轮最多两数据页，Windows 一页。两轮双平台均执行 default_snapshot_budget_and_partial_write，首次限写 7 字节后交回，恢复后分别核对 64、32 行进度及释放。Linux 65 行尾页、满表慢读与停止、原生背压及回收检查通过。保留原轮询、单快照、明确忙拒绝和所有截止时间。只有隔离构建使用 lanlink_ci_single_page，未新增用户配置。Windows D2c 仍仅有拒绝保护证据。
+
+每轮 E4a 原生单测子进程各 10 例，4096 行从查询提交到完成帧，单位 ms。原生测试通过 fixture 对比，E4b 的 multi2 另直接执行工作区 Release Daemon。
+
+| 轮次 | 一页对照 | 两页默认 | 上下文切换（一页 / 两页） |
+| --- | ---: | ---: | ---: |
+| PR | 6476.872 | 3267.097 | 129 / 65 |
+| Main | 6489.712 | 3278.967 | 129 / 65 |
+
+E4b 按 §4 的 256 条合成记录复测，两轮合计每档 16 对。两档 Desktop 均 16/16。350 ms 组 users 双成功从 0/4 到 4/4，650 ms 组均为 2/2。两档 CLI 发送均为 6/8，12 次成功均核对 UDP 和 ACK，零偏移查询和发送仍全部是 CLI 收到明确拒绝。成功发送观察到进程完成耗时一页 657.051～707.960 ms、两页 459.466～504.937 ms。该值包含预检和进程开销。收益在于缩短占用，不能承诺同时到达时的公平性。E3c4～7 保留原一页条件，E3c6 后位分别成功 8/16、9/16，E3c7 两轮各 18/18 判定一致。
+
+### 8.2 专项作业
+
+按 desktop.yml 准备依赖和 Release 产物，分别执行 `python tools/p03-05/first_send.py --suite streams`、`python tools/p03-05/first_send.py --suite snapshots`。下表为日志首尾跨度 / 脚本单调时钟耗时，单位秒，不含排队。streams 两轮均执行全部 18 个 E3c1 组合；snapshots 两轮均有三档压力、到达、时序、分页、设备争用和两页公平性记录。无参数顺序全量入口保留，本批 CI 验证分组入口。
+
+| 作业 | PR | Main |
+| --- | ---: | ---: |
+| 首发与消息流 | [921.23 / 758.053](https://github.com/valuetodays/lanlink/actions/runs/52466251030/job/162306857763) | [956.13 / 768.624](https://github.com/valuetodays/lanlink/actions/runs/52469498006/job/162317464862) |
+| 快照与并发 | [377.85 / 252.115](https://github.com/valuetodays/lanlink/actions/runs/52466251030/job/162306857481) | [575.00 / 281.149](https://github.com/valuetodays/lanlink/actions/runs/52469498006/job/162317465184) |
+
+独立 Ubuntu Desktop 主作业仍接近 25 分钟预算，[PR](https://github.com/valuetodays/lanlink/actions/runs/52466251030/job/162306857868) 约 22 分 52 秒、[Main](https://github.com/valuetodays/lanlink/actions/runs/52469498006/job/162317465126) 约 21 分 46 秒。拆分增加并行构建成本，未证明整体 CI 分钟数下降。后续 E4e 优先复核 ACK 超时重试、撤销、断开和异常恢复，不向该主作业继续堆叠长测。P02、P03 保持开放。
