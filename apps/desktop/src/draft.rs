@@ -221,7 +221,11 @@ impl Draft {
                 "{} / {MAX_DATAGRAM_BYTES} UTF-8 bytes (draft)",
                 self.body.text.len()
             ));
-            if !self.body.text.is_empty() && ui.button("Clear draft").clicked() {
+            if self.body.text.is_empty() {
+                if self.warning.is_some() && ui.button("Dismiss").clicked() {
+                    self.warning = None;
+                }
+            } else if ui.button("Clear draft").clicked() {
                 self.body = Body::default();
                 self.warning = None;
                 reset_editor(ui.ctx());
@@ -296,6 +300,50 @@ mod tests {
             assert!(!draft.finish_edit(before));
             assert!(draft.body.text == "keep");
         }
+    }
+
+    #[test]
+    fn dismiss_empty_rejection_before_staging_a_manual_retry() {
+        let ctx = egui::Context::default();
+        let mut draft = Draft::default();
+        let key = peer(b"host");
+        draft.bind(&ctx, Some(&key));
+        let frame = |draft: &mut Draft, events| {
+            let input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            let output = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    assert!(!draft.draw(ui));
+                });
+            });
+            output.shapes.iter().find_map(|item| match &item.shape {
+                egui::Shape::Text(text) if text.galley.text() == "Dismiss" => {
+                    Some(text.pos + text.galley.size() * 0.5)
+                }
+                _ => None,
+            })
+        };
+        assert!(frame(&mut draft, vec![]).is_none());
+        ctx.memory_mut(|m| m.request_focus(editor_id()));
+        let paste = egui::Event::Paste("x".repeat(MAX_DATAGRAM_BYTES + 1));
+        frame(&mut draft, vec![paste]);
+        assert!(draft.body.text.is_empty() && draft.warning.is_some());
+        assert!(!draft.stage_retry(&ctx, &key, "retry"));
+        let pos = frame(&mut draft, vec![]).expect("missing Dismiss button");
+        let button = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(&mut draft, vec![egui::Event::PointerMoved(pos), button(true)]);
+        frame(&mut draft, vec![button(false)]);
+        assert!(frame(&mut draft, vec![]).is_none());
+        assert_eq!(draft.text_for(&key), Some(""));
+        assert!(draft.stage_retry(&ctx, &key, "retry"));
+        assert!(draft.retrying());
     }
 
     #[test]
