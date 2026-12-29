@@ -21,6 +21,8 @@ use std::sync::mpsc::{self, Receiver};
 #[cfg(target_os = "linux")]
 mod arrival;
 #[cfg(target_os = "linux")]
+mod pages;
+#[cfg(target_os = "linux")]
 mod pressure;
 #[cfg(target_os = "linux")]
 pub(crate) mod timeline;
@@ -93,6 +95,10 @@ fn native_snapshot_child() {
         return text_delivery::service::run_fixture(instance, Vec::new).unwrap();
     }
     instance.install_snapshot_fixture(fixture_table(total));
+    #[cfg(target_os = "linux")]
+    if namespace.ends_with("-pages-2") {
+        instance.fixture_users().two_pages = true;
+    }
     #[cfg(target_os = "linux")]
     let short = namespace.ends_with("-pressure-short");
     #[cfg(target_os = "linux")]

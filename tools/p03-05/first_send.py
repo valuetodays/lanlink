@@ -84,6 +84,34 @@ def arrival(binary, env):
               f"elapsed={time.monotonic() - started:.3f}s exit={code}", flush=True)
 
 
+def pages(binary, env):
+    started = time.monotonic()
+    code = 1
+    print("[START] E4a", datetime.now(timezone.utc).isoformat(), flush=True)
+    try:
+        case = "snapshot_tests::pages::native_pages"
+        result = subprocess.run([binary, "--ignored", "--exact", case, "--nocapture"],
+                                env=env, stdout=subprocess.PIPE, text=True, timeout=75)
+        print(result.stdout, flush=True)
+        result.check_returncode()
+        expected = [(size, limit) for size in (32, 256, 512, 1024, 4096) for limit in (1, 2)]
+        if env.get("GITHUB_EVENT_NAME") == "push":
+            expected.reverse()
+        observed = []
+        for line in result.stdout.splitlines():
+            if line.startswith("E4a rows="):
+                row = dict(field.split("=") for field in line.split()[1:])
+                observed.append((int(row["rows"]), int(row["pages"])))
+                if abs(int(row["first_us"]) + int(row["service_us"]) - int(row["total_us"])) > 1:
+                    raise RuntimeError("page timing mismatch")
+        if observed != expected or result.stdout.splitlines().count("[PASS] E4a native total=10") != 1:
+            raise RuntimeError("incomplete page comparison")
+        code = 0
+    finally:
+        print("[END] E4a", datetime.now(timezone.utc).isoformat(),
+              f"elapsed={time.monotonic() - started:.3f}s exit={code}", flush=True)
+
+
 def run():
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "desktop"))
     from verify_status import CLI, DAEMON, DESKTOP, test_binary
@@ -110,6 +138,7 @@ def run():
     finally:
         print("[END] E3c7", datetime.now(timezone.utc).isoformat(),
               f"elapsed={time.monotonic() - started:.3f}s exit={code}", flush=True)
+    pages(native, env)
     desktop = test_binary("lanlink-desktop", "--release", "--manifest-path",
                           "apps/desktop/Cargo.toml")
     if desktop == DESKTOP.resolve(strict=True):
@@ -127,12 +156,17 @@ def run():
         if filecmp.cmp(short, queued, shallow=False):
             raise RuntimeError("identical snapshot candidates")
         event = env.get("GITHUB_EVENT_NAME")
-        comparison = [("stock50", daemon), ("queue50", queued), ("short50", short)]
+        batch = isolated_binary(Path(path), daemon, build_env, "lanlink-daemon",
+                                "lanlink_ci_two_pages")
+        comparison = [("stock50", daemon), ("queue50", queued), ("short50", short),
+                      ("pages50", batch)]
         if event == "push":
             comparison.reverse()
         for name, binary in comparison:
             subprocess.run([sys.executable, CONTROLLER, "--candidate-test", binary,
                             "--snapshot-pair", name, desktop, cli], env=env, check=True, timeout=80)
+        subprocess.run([sys.executable, CONTROLLER, "--candidate-test", batch,
+                        "--fair-cli", "pages50", prepared], env=env, check=True, timeout=80)
         policies = [50, "activity", 10]
         if event == "push":
             policies.reverse()
@@ -156,10 +190,10 @@ def run():
 if __name__ == "__main__":
     started = time.monotonic()
     code = 1
-    print("[START] E3c1+E3c2+E3c3+E3c4+E3c5+E3c6+E3c7", datetime.now(timezone.utc).isoformat(), flush=True)
+    print("[START] E3c1+E3c2+E3c3+E3c4+E3c5+E3c6+E3c7+E4a", datetime.now(timezone.utc).isoformat(), flush=True)
     try:
         run()
         code = 0
     finally:
-        print("[END] E3c1+E3c2+E3c3+E3c4+E3c5+E3c6+E3c7", datetime.now(timezone.utc).isoformat(),
+        print("[END] E3c1+E3c2+E3c3+E3c4+E3c5+E3c6+E3c7+E4a", datetime.now(timezone.utc).isoformat(),
               f"elapsed={time.monotonic() - started:.3f}s exit={code}", flush=True)

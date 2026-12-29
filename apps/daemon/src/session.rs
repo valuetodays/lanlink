@@ -88,6 +88,8 @@ pub struct UsersOwner {
     queue: bool,
     #[cfg(test)]
     short: bool,
+    #[cfg(all(test, target_os = "linux"))]
+    pub(crate) two_pages: bool,
 }
 
 impl UsersOwner {
@@ -383,6 +385,24 @@ impl<T: Transport> Session<T> {
         users: &mut UsersOwner,
     ) -> io::Result<Progress> {
         let result = self.poll_inner(endpoint, users);
+        // A second data page only after a complete first write. Completion
+        // stays on its own tick. Re-enter all disconnect and deadline checks.
+        #[cfg(all(target_os = "linux", any(test, lanlink_ci_two_pages)))]
+        let result = {
+            #[cfg(test)]
+            let enabled = users.two_pages;
+            #[cfg(not(test))]
+            let enabled = true;
+            if enabled
+                && matches!(result, Ok(Progress::Pending))
+                && matches!(self.phase, Phase::UsersNext)
+                && self.users.as_ref().is_some_and(|s| s.next_offset.is_some())
+            {
+                self.poll_inner(endpoint, users)
+            } else {
+                result
+            }
+        };
         if !matches!(result, Ok(Progress::Pending)) {
             self.release_text();
         }
@@ -646,6 +666,7 @@ mod tests {
         output: Vec<u8>,
         closed: bool,
         blocked: bool,
+        write_limit: usize,
     }
 
     impl<const DRAIN: bool> Fake<DRAIN> {
@@ -662,6 +683,7 @@ mod tests {
                 output: Vec::new(),
                 closed: false,
                 blocked: false,
+                write_limit: 4096,
             }
         }
     }
@@ -685,7 +707,7 @@ mod tests {
                 return Ok(None);
             }
             // Force fragmentation and require multiple owner ticks.
-            let count = buffer.len().min(4096);
+            let count = buffer.len().min(self.write_limit);
             self.output.extend_from_slice(&buffer[..count]);
             Ok(Some(count))
         }
@@ -742,6 +764,42 @@ mod tests {
             bytes = &bytes[4 + count..];
         }
         result
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn bounded_pages_preserve_tail_and_stop_on_backpressure() {
+        let peers = table(65);
+        for two_pages in [false, true] {
+            let mut owner = UsersOwner {
+                two_pages,
+                ..UsersOwner::default()
+            };
+            let mut hub = Hub::default();
+            let mut session = Session::new(Fake::<false>::request("users"));
+            session.stream.write_limit = usize::MAX;
+            session.stream.blocked = true;
+            session.poll(&mut hub, &mut owner, Some(&peers)).unwrap();
+            assert!(session.stream.output.is_empty());
+            assert!(owner.fixture_active());
+            session.stream.blocked = false;
+            let mut pages = 0;
+            while pages < 3 {
+                session.poll(&mut hub, &mut owner, Some(&peers)).unwrap();
+                pages = (pages + 1 + usize::from(two_pages)).min(3);
+                let mut bytes = session.stream.output.as_slice();
+                for _ in 0..pages {
+                    let len = u32::from_be_bytes(bytes[..4].try_into().unwrap()) as usize;
+                    bytes = &bytes[4 + len..];
+                }
+                assert!(bytes.is_empty());
+                assert!(matches!(session.phase, Phase::UsersNext));
+            }
+            finish(&mut session, &mut hub, &mut owner, Some(&peers));
+            let stream = session.unsubscribe(&mut hub);
+            assert!(matches!(read_all(&stream.output), UsersRead::Snapshot(_)));
+            assert!(!owner.fixture_active());
+        }
     }
 
     #[test]
