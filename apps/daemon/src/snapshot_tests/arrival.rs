@@ -2,7 +2,7 @@
 use super::*;
 use lanlink_core::ipc::users_snapshot::{UsersRead, UsersReader};
 
-fn collect(
+pub(super) fn collect(
     mut conn: Connection,
     first: &[u8],
     request: &str,

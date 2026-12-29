@@ -258,6 +258,8 @@ def exercise(client, scope, env, processes, allowed, denied, root, launch, stopp
         label = "P03.05E3c3"
         if policy == "short50":
             label = "P03.05E3c5"
+    if policy == "pages50":
+        label = "P03.05E4a-pair" if contest else "P03.05E4a-prepared"
     print("[START]", label, result["start_utc"], policy, flush=True)
     try:
         server = launch()

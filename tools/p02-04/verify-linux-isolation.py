@@ -1794,7 +1794,7 @@ def main():
     latency = None
     if args.snapshot_pair:
         policy, window, sender = args.snapshot_pair
-        require(policy in ("stock50", "queue50", "short50"), "unexpected snapshot policy")
+        require(policy in ("stock50", "queue50", "short50", "pages50"), "unexpected snapshot policy")
         desktop, cli = Path(window).resolve(strict=True), Path(sender).resolve(strict=True)
         latency = ("--snapshot-pair", policy)
     elif args.desktop_latency:
@@ -1806,7 +1806,7 @@ def main():
         latency = ("--timed-cli",)
     elif args.fair_cli or args.contest_cli:
         policy, binary_path = args.fair_cli or args.contest_cli
-        require(policy in ("50", "activity", "10"), "unexpected fairness policy")
+        require(policy in ("50", "activity", "10", "pages50"), "unexpected fairness policy")
         latency = ("--fair-cli" if args.fair_cli else "--contest-cli", policy)
         cli = Path(binary_path).resolve(strict=True)
     elif args.poll_cli:
