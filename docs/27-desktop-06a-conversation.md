@@ -139,3 +139,11 @@
 
 - 两轮 Desktop 常规测试均为 [Windows 2022](https://github.com/valuetodays/lanlink/actions/runs/52524250858/job/162501164642) 131 通过、[Ubuntu 22.04](https://github.com/valuetodays/lanlink/actions/runs/52524250858/job/162501164713) 135 通过，Ubuntu 常规运行另 8 项忽略。两轮双平台日志都确认新增 clipped_conversation_keeps_unread_and_alert_until_bottom_is_visible 与原有 unread_is_local_to_retained_messages_and_the_focused_conversation 通过。
 - 合成会话只显示顶部 8 个逻辑像素，首次检查保留 1 条未读并产生 New，继续裁剪时为 Keep，恢复显示后未读为 0 且为 Clear。原有失焦、禁用和不同接口设备隔离仍通过。验证范围限于 egui 布局和本地状态，未验证系统遮挡或真实用户阅读。P02 #249、P03 #535/#224 不变，实机仍暂缓。
+
+## 16. Desktop 06F 设备查询资源受限时保护草稿
+
+基线 79b7dae。Desktop 和 CLI 同时查询设备可能触发单快照忙拒绝。devices.rs 对所有非快照结果清空草稿，导致一次 RESOURCE_LIMIT 丢弃当前和其他设备尚未发送的编辑。该错误不能证明设备已消失，也不能据此认定一定发生了快照竞争。
+
+1. 仅在当前有效查询返回 ErrorCode::ResourceLimit 时，复用 draft.rs 切换设备的暂存逻辑。将当前非空草稿移入原有按完整 PeerKey 索引的内存表，保留警告和重发确认状态。总数仍最多 16，每份最多 8192 字节。清除编辑绑定、预编辑、焦点及撤销历史，不保存到磁盘。
+2. 设备列表、详情、会话和菜单仍失效，不展示旧观察，不允许使用旧目标发送。提示用户点击 Refresh devices。沿用原有刷新调度，不新增重查、自动打开或自动发送。只有新完整快照仍含相同键，用户重新打开对应会话后才能恢复。新快照缺失的草稿立即移除。
+3. 保持失联、订阅停止、撤销、发现关闭、协议错误、超时及其他错误清理。双平台测试向设备面板投递合成查询结果，覆盖连续资源拒绝、多份草稿、同端点换键、确认状态及清理。核查 PR 与独立 Main 的产品和 Desktop 门禁。沿用原生 IPC 竞争专项，不改 Daemon、轮询、权限或期限。

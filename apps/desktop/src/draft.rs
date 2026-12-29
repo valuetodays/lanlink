@@ -98,20 +98,24 @@ impl Draft {
         self.reset = true;
     }
 
+    pub fn park(&mut self) {
+        if let Some(old) = self.peer.take()
+            && !self.body.text.is_empty()
+        {
+            let saved = Saved {
+                body: std::mem::take(&mut self.body),
+                warning: self.warning.take(),
+            };
+            self.saved.insert(old, saved);
+        }
+        self.discard();
+    }
+
     pub fn bind(&mut self, ctx: &egui::Context, key: Option<&PeerKey>) {
         if self.peer.as_ref() != key {
             if let Some(next) = key {
                 let restore = self.saved.remove(next);
-                if let Some(old) = self.peer.take()
-                    && !self.body.text.is_empty()
-                {
-                    let saved = Saved {
-                        body: std::mem::take(&mut self.body),
-                        warning: self.warning.take(),
-                    };
-                    self.saved.insert(old, saved);
-                }
-                self.discard();
+                self.park();
                 self.peer = Some(next.clone());
                 if let Some(saved) = restore {
                     self.body = saved.body;
@@ -440,6 +444,8 @@ mod tests {
             draft.bind(&ctx, Some(&peer(&[n as u8])));
             draft.body.insert_text("test", 0);
         }
+        draft.park();
+        assert_eq!(draft.saved.len(), LIMIT);
         let extra = peer(b"extra");
         draft.bind(&ctx, Some(&extra));
         assert_eq!(draft.saved.len(), LIMIT);

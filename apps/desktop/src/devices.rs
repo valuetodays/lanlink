@@ -44,6 +44,9 @@ impl DeviceView {
             Self::Snapshot(snapshot) => {
                 format!("{} device observations (last check)", snapshot.total())
             }
+            Self::Failed(ErrorCode::ResourceLimit) => {
+                "Device query reached a resource limit. Use Refresh devices to retry.".to_owned()
+            }
             Self::Failed(error) => {
                 format!("Device query failed: {}", Status::Failed(*error).label())
             }
@@ -405,6 +408,9 @@ impl DevicesPanel {
                         self.draft.retain_saved(|key| {
                             rows.binary_search_by(|row| row.key.cmp(key)).is_ok()
                         });
+                    } else if self.reading.view == DeviceView::Failed(ErrorCode::ResourceLimit) {
+                        // Hide all observations until a fresh snapshot validates the keys.
+                        self.draft.park();
                     } else {
                         self.draft.clear_all();
                     }
@@ -1375,6 +1381,68 @@ mod tests {
         assert_eq!(panel.conversation.as_ref(), Some(&key));
         accept_view(&mut panel, DeviceView::Disabled);
         assert!(panel.conversation.is_none());
+    }
+
+    fn limited_panel(ctx: &egui::Context) -> (DevicesPanel, PeerKey, PeerKey) {
+        let initial = snapshot(&[PeerState::Online, PeerState::Online]);
+        let first = initial.rows()[0].key.clone();
+        let second = initial.rows()[1].key.clone();
+        let mut panel = DevicesPanel::default();
+        accept_view(&mut panel, DeviceView::Snapshot(initial));
+        for key in [&first, &second] {
+            panel.conversation = Some(key.clone());
+            panel.draft.bind(ctx, Some(key));
+            assert!(panel.draft.stage_retry(ctx, key, "pending"));
+        }
+        for _ in 0..2 {
+            let limited = DeviceView::from_query(Err(ErrorCode::ResourceLimit));
+            accept_view(&mut panel, limited);
+            assert!(panel.list.indices().is_empty());
+            assert!(panel.conversation.is_none());
+            assert!(panel.draft.text_for(&second).is_none());
+            assert!(panel.draft.has_text(&first));
+            assert!(panel.draft.has_text(&second));
+        }
+        (panel, first, second)
+    }
+
+    #[test]
+    fn resource_limit_parks_drafts_until_exact_keys_are_rechecked() {
+        let ctx = egui::Context::default();
+        let (mut panel, first, second) = limited_panel(&ctx);
+        let fresh = snapshot(&[PeerState::Online, PeerState::Online]);
+        let mut rows = fresh.rows().to_vec();
+        rows[0].key.sender_host.push(b'x');
+        let changed = rows[0].key.clone();
+        accept_view(&mut panel, DeviceView::Snapshot(snapshot_rows(rows)));
+        assert!(panel.conversation.is_none());
+        assert!(!panel.draft.has_text(&first));
+        assert!(!panel.draft.has_text(&changed));
+        assert!(panel.draft.text_for(&second).is_none());
+        panel.conversation = Some(second.clone());
+        panel.draft.bind(&ctx, panel.conversation.as_ref());
+        assert!(panel.draft.text_for(&second) == Some("pending"));
+        assert!(panel.draft.retrying());
+    }
+
+    #[test]
+    fn parked_drafts_do_not_survive_invalidation_or_other_query_failures() {
+        let ctx = egui::Context::default();
+        for outcome in [
+            Some(DeviceView::Disabled),
+            Some(DeviceView::Failed(ErrorCode::InvalidFrame)),
+            Some(DeviceView::Failed(ErrorCode::AccessDenied)),
+            Some(DeviceView::Failed(ErrorCode::Timeout)),
+            None,
+        ] {
+            let (mut panel, first, second) = limited_panel(&ctx);
+            match outcome {
+                Some(view) => accept_view(&mut panel, view),
+                None => panel.invalidate(),
+            }
+            assert!(!panel.draft.has_text(&first));
+            assert!(!panel.draft.has_text(&second));
+        }
     }
 
     #[test]
