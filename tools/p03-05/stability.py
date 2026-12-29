@@ -13,6 +13,7 @@ import threading
 import time
 
 from daemon_metrics import sample
+from resource_review import delta, switches, trend
 from stability_stats import overlap, summary
 
 TOOLS = Path(__file__).resolve().parents[1]
@@ -72,6 +73,7 @@ def exercise(cli, desktop, root, child, duration, result):
                 sock = stack.enter_context(native.connect())
                 readers.append(workers.submit(consume, native, sock, subscribe(sock), stop))
             start = time.monotonic()
+            initial_switches = switches(child)
             first = sample(child)
             next_sample = start
             while time.monotonic() - start < duration:
@@ -95,6 +97,7 @@ def exercise(cli, desktop, root, child, duration, result):
                 result["rounds"] = len(numbers)
                 time.sleep(max(0, min(start + duration, tick + 1) - time.monotonic()))
             last = sample(child)
+            switch_counts = delta(initial_switches, switches(child))
             elapsed = time.monotonic() - start
         finally:
             stop.set()
@@ -124,7 +127,7 @@ def exercise(cli, desktop, root, child, duration, result):
                   resources=[baseline[0], max(item[0] for item in samples), drained[0]],
                   resident_kib=[baseline[1], max(item[1] for item in samples), drained[1]],
                   cpu_one_core_pct=round(100 * (last[2] - first[2]) / elapsed, 3),
-                  periodic_samples=len(samples))
+                  periodic_samples=len(samples), switches=switch_counts, **trend(samples))
     native.control("stop")
 
 

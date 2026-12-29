@@ -159,6 +159,63 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python tools/p03-05/ci_pair.py
+
+  stability:
+    name: IPC stability (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-22.04, windows-2022]
+    env:
+      MANIFEST: apps/desktop/Cargo.toml
+      LANLINK_BUILD_COMMIT: ${{ github.sha }}
+      LANLINK_BUILD_TAG: ${{ github.ref_type == 'tag' && github.ref_name || 'none' }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Verify build identity before compiling
+        shell: bash
+        run: |
+          set -euo pipefail
+          checkout="$(git rev-parse HEAD)"
+          test "$checkout" = "$GITHUB_SHA"
+          test "$LANLINK_BUILD_COMMIT" = "$checkout"
+          if [[ "$GITHUB_REF_TYPE" = tag ]]; then
+            test "$LANLINK_BUILD_TAG" = "$GITHUB_REF_NAME"
+            test "$(git rev-parse "$GITHUB_REF^{commit}")" = "$checkout"
+          else
+            test "$LANLINK_BUILD_TAG" = none
+          fi
+          echo "Verified Desktop checkout $checkout"
+      - name: Install pinned Rust
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy
+          rustc -Vv
+          cargo -V
+      - name: Require committed desktop lock
+        shell: bash
+        run: test -f apps/desktop/Cargo.lock
+      - name: Linux GUI dependencies
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libgl1-mesa-dev libgl1-mesa-dri libx11-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev xvfb xauth x11-utils dbus-daemon python3-dbus python3-gi
+          python -c 'import ctypes; ctypes.CDLL("libxkbcommon-x11.so")'
+      - name: Build locked Release binaries for stability
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build --manifest-path "$MANIFEST" --release --locked
+          cargo build --workspace --release --locked
+          git diff --exit-code -- Cargo.lock apps/desktop/Cargo.lock
       - name: Sustained native IPC, subscriber churn and process resources
         timeout-minutes: 12
         shell: bash
@@ -166,10 +223,16 @@ jobs:
           LONG_SAMPLE: ${{ inputs.soak == true }}
         run: |
           set -euo pipefail
+          python -m unittest discover -s tools/p03-05 -p 'test_resource_review.py' -v
           seconds=35
           if [[ "$LONG_SAMPLE" == true ]]; then
             seconds=600
           elif [[ "$GITHUB_EVENT_NAME" == push ]] && ! git cat-file -e HEAD^1:tools/p03-05/stability.py 2>/dev/null; then
+            seconds=600
+          elif git diff --quiet HEAD^1 HEAD -- tools/p03-05/stability.py tools/p03-05/resource_review.py tools/p03-05/daemon_metrics.py; then
+            echo "Unchanged resource probes"
+          else
+            test "$?" = 1
             seconds=600
           fi
           python tools/p03-05/stability.py "$seconds"
