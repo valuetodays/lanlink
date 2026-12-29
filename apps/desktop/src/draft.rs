@@ -338,7 +338,10 @@ mod tests {
             pressed,
             modifiers: egui::Modifiers::NONE,
         };
-        frame(&mut draft, vec![egui::Event::PointerMoved(pos), button(true)]);
+        frame(
+            &mut draft,
+            vec![egui::Event::PointerMoved(pos), button(true)],
+        );
         frame(&mut draft, vec![button(false)]);
         assert!(frame(&mut draft, vec![]).is_none());
         assert_eq!(draft.text_for(&key), Some(""));
