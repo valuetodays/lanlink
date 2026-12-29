@@ -132,3 +132,10 @@
 在 inbox/history.rs 保留原滚动状态、焦点、交互和完整 PeerKey 条件，另检查本帧最后一行的底边是否落在可见范围。仍按会话清除本地角标，不逐条跟踪阅读，不发网络通知。不处理其他原生窗口遮挡检测。
 
 在 inbox/history/tests.rs 用同一 egui 上下文和合成收件，先仅显示顶部，再解除裁剪。验证未读及通知资格，保留跨设备、失焦、禁用、清空和淘汰回归。按双平台 PR 与独立 Main 产品及 Desktop 门禁核查。无协议、日志、持久化及候选变动。
+
+## 15. Desktop 06E 自动化证据
+
+[PR #242](https://github.com/valuetodays/lanlink/pull/242) 先记录设计 45dbe43，再实现 ec6f789。PR 测试提交 335fec4 的[产品 #652](https://github.com/valuetodays/lanlink/actions/runs/52520975417) 与 [Desktop #291](https://github.com/valuetodays/lanlink/actions/runs/52520975396) 通过。合并提交 `61ac9cd79b5803317f4465853a1dd48278f640f8` 的独立 [Main 产品 #653](https://github.com/valuetodays/lanlink/actions/runs/52524250870) 和 [Desktop #292](https://github.com/valuetodays/lanlink/actions/runs/52524250858) 共八个作业全部通过。
+
+- 两轮 Desktop 常规测试均为 [Windows 2022](https://github.com/valuetodays/lanlink/actions/runs/52524250858/job/162501164642) 131 通过、[Ubuntu 22.04](https://github.com/valuetodays/lanlink/actions/runs/52524250858/job/162501164713) 135 通过，Ubuntu 常规运行另 8 项忽略。两轮双平台日志都确认新增 clipped_conversation_keeps_unread_and_alert_until_bottom_is_visible 与原有 unread_is_local_to_retained_messages_and_the_focused_conversation 通过。
+- 合成会话只显示顶部 8 个逻辑像素，首次检查保留 1 条未读并产生 New，继续裁剪时为 Keep，恢复显示后未读为 0 且为 Clear。原有失焦、禁用和不同接口设备隔离仍通过。验证范围限于 egui 布局和本地状态，未验证系统遮挡或真实用户阅读。P02 #249、P03 #535/#224 不变，实机仍暂缓。
