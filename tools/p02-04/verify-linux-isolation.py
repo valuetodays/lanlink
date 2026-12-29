@@ -255,6 +255,9 @@ def peer(network, name, host_ns):
             elif command == "shared-desktop-ack":
                 sock.sendto(b"1:204:allowed:host:33:4\0", (network + ".1", PORT))
                 print("ACK-4", flush=True)
+            elif command.startswith("e4e-"):
+                import recovery
+                print(recovery.peer(command, sock, (network + ".1", PORT)), flush=True)
             elif command.startswith("e4b-"):
                 import multipage
                 print(multipage.peer(command, sock, (network + ".1", PORT)), flush=True)
@@ -1172,6 +1175,11 @@ def verify_foreground(daemon, cli, env, processes, allowed, denied, latency=None
     initialize = [*server, "--initialize-packet-state", "--confirm-new-namespace"]
     run_checked(initialize)
     run_checked(initialize, 1)
+    if latency == ("--recovery-cli",):
+        import recovery
+        recovery.exercise(client, scope, env, processes, allowed, denied, root, launch, stopped,
+                          run_checked, command_line)
+        return
     if latency and latency[0] == "--snapshot-pair":
         import fairness
         fairness.exercise(client, scope, env, processes, allowed, denied, root, launch, stopped,
@@ -1779,6 +1787,7 @@ def main():
     client.add_argument("--foreground-cli", type=Path)
     client.add_argument("--latency-cli", type=Path)
     client.add_argument("--timed-cli", type=Path)
+    client.add_argument("--recovery-cli", type=Path)
     client.add_argument("--snapshot-pair", nargs=3, metavar=("POLICY", "DESKTOP", "CLI"))
     client.add_argument("--contest-cli", nargs=2, metavar=("POLICY", "CLI"))
     client.add_argument("--fair-cli", nargs=2, metavar=("POLICY", "CLI"))
@@ -1795,7 +1804,10 @@ def main():
     desktop = None
     cli = None
     latency = None
-    if args.snapshot_pair:
+    if args.recovery_cli:
+        latency = ("--recovery-cli",)
+        cli = args.recovery_cli.resolve(strict=True)
+    elif args.snapshot_pair:
         policy, window, sender = args.snapshot_pair
         require(policy in ("stock50", "queue50", "short50", "pages50", "multi1", "multi2"), "unexpected snapshot policy")
         desktop, cli = Path(window).resolve(strict=True), Path(sender).resolve(strict=True)
