@@ -158,6 +158,15 @@ def run(suite):
         raise RuntimeError("expected isolated test executable")
     daemon = DAEMON.resolve(strict=True)
     cli = CLI.resolve(strict=True)
+    if suite in ("all", "snapshots"):
+        from recovery import MARKER
+        result = subprocess.run([sys.executable, CONTROLLER, "--candidate-test", daemon,
+                                 "--recovery-cli", cli], env=env, stdout=subprocess.PIPE,
+                                text=True, timeout=80)
+        print(result.stdout, flush=True)
+        result.check_returncode()
+        if result.stdout.splitlines().count(MARKER) != 1:
+            raise RuntimeError("missing E4e recovery evidence")
     with tempfile.TemporaryDirectory(dir=daemon.parent.parent, prefix="first-") as path:
         build_env = dict(env, LANLINK_LOG_DIR=path)
         prepared = isolated_binary(Path(path), cli, build_env, "lanlink", "lanlink_ci_prepared")
