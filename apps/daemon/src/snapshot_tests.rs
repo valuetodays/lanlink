@@ -22,6 +22,8 @@ use std::sync::mpsc::{self, Receiver};
 mod arrival;
 #[cfg(target_os = "linux")]
 mod pressure;
+#[cfg(target_os = "linux")]
+pub(crate) mod timeline;
 
 struct Guard(Child);
 
@@ -101,12 +103,18 @@ fn native_snapshot_child() {
     }
     #[cfg(target_os = "linux")]
     let mut depth = 0;
+    #[cfg(target_os = "linux")]
+    if namespace.starts_with("test-users-t-") {
+        timeline::start();
+    }
     println!("SNAPSHOT_READY");
     io::stdout().flush().unwrap();
     let mut active = false;
     let deadline = Instant::now() + Duration::from_secs(130);
     run_until(&STOP, || {
         assert!(Instant::now() < deadline, "fixture deadline");
+        #[cfg(target_os = "linux")]
+        timeline::at("tick", Instant::now());
         instance.poll()?;
         let current = instance.snapshot_active();
         #[cfg(target_os = "linux")]
@@ -133,6 +141,8 @@ fn native_snapshot_child() {
         Ok(())
     })
     .unwrap();
+    #[cfg(target_os = "linux")]
+    timeline::finish();
 }
 
 fn fixture(namespace: &str, count: usize) -> (Guard, Receiver<String>) {
@@ -155,7 +165,7 @@ fn fixture(namespace: &str, count: usize) -> (Guard, Receiver<String>) {
     let (tx, rx) = mpsc::channel();
     thread::spawn(move || {
         for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-            if line.starts_with("WAITING_") {
+            if line.starts_with("WAITING_") || line.starts_with("TIMING ") {
                 let _ = tx.send(line.clone());
             }
             for signal in ["SNAPSHOT_READY", "SNAPSHOT_ACTIVE", "SNAPSHOT_IDLE"] {
