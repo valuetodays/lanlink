@@ -117,3 +117,10 @@
 仅修改 Desktop 的 draft.rs。空草稿存在拒绝提示时提供 Dismiss，点击只清除本次提示，不填入正文、不提交、不改变输入法状态。非空草稿继续保留原文与原有保护，不提供直接解除校验的入口。沿用手动 Retry 和单独 Send again 确认、精确设备键、草稿容量和授权约束。
 
 双平台 egui 合成粘贴及点击验证拒绝、解除、再次暂存和防误发。保留非空选区回滚及现有 Linux 隔离收发专项。按 PR 和独立 Main 的产品及 Desktop 工作流归档。实机范围和固定候选不变。
+
+## 13. Desktop 06D 自动化证据
+
+[PR #240](https://github.com/valuetodays/lanlink/pull/240) 先提交设计 a8de217。首版的 [Desktop #288](https://github.com/valuetodays/lanlink/actions/runs/52500236929) 由于指针事件测试的 rustfmt 换行失败。修正后分支 bac0533，PR 测试提交 da2d9d8 的[产品 #648](https://github.com/valuetodays/lanlink/actions/runs/52500402414) 和 [Desktop #289](https://github.com/valuetodays/lanlink/actions/runs/52500402503) 通过。独立 Main `232a62e672eed2d11cb6917b869bdaa4d2dba209` 的[产品 #649](https://github.com/valuetodays/lanlink/actions/runs/52503153274) 与 [Desktop #290](https://github.com/valuetodays/lanlink/actions/runs/52503153298) 八个作业全部通过。
+
+- 两轮 Desktop 常规测试均为 [Windows 2022](https://github.com/valuetodays/lanlink/actions/runs/52503153298/job/162429916566) 130 通过、[Ubuntu 22.04](https://github.com/valuetodays/lanlink/actions/runs/52503153298/job/162429916071) 134 通过、另 8 项在常规运行中忽略。新增 draft::tests::dismiss_empty_rejection_before_staging_a_manual_retry 使用 egui 粘贴 8193 字节，确认回滚为空且 Retry 被阻止。按下并释放 Dismiss 后按钮消失，草稿可读且为空，再次暂存进入重发确认态。各帧均未请求发送。
+- 既有非空选区原子回滚、重发时 Enter 保护通过。Ubuntu 独立隔离流程另行记录 C1d 输入法确认及多行发送、06C 合成未知结果手动重发与独立 ACK 通过。新增点击回归本身不发包。没有修改 IPC、Daemon、授权、自动重试或持久化策略。真实输入法与剪贴板仍待实机。
