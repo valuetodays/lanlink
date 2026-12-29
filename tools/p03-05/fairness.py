@@ -260,6 +260,8 @@ def exercise(client, scope, env, processes, allowed, denied, root, launch, stopp
             label = "P03.05E3c5"
     if policy == "pages50":
         label = "P03.05E4a-pair" if contest else "P03.05E4a-prepared"
+    if policy in ("multi1", "multi2"):
+        label = "P03.05E4b"
     print("[START]", label, result["start_utc"], policy, flush=True)
     try:
         server = launch()
@@ -272,7 +274,10 @@ def exercise(client, scope, env, processes, allowed, denied, root, launch, stopp
               and command_line(denied, "quiet") == "QUIET", "excluded traffic")
         time.sleep(0.6)
         witness(0)
-        if contest:
+        if label == "P03.05E4b":
+            from multipage import exercise_pages
+            result.update(exercise_pages(desktop, scope, env, processes, root, spawn, wire, target))
+        elif contest:
             result.update(original())
             if desktop is not None:
                 from snapshot_contention import measure

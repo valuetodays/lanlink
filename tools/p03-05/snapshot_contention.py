@@ -38,7 +38,7 @@ def cli_snapshot(child, scope):
     return value["snapshot_id"]
 
 
-def measure(desktop, scope, env, processes, root, spawn):
+def measure(desktop, scope, env, processes, root, spawn, experiment=None):
     endpoint = Path("/tmp/lanlink-0")
     source = root / "tmp/lanlink-0"
     check(not endpoint.exists() and source.is_dir() and not source.is_symlink(), "IPC root")
@@ -47,13 +47,21 @@ def measure(desktop, scope, env, processes, root, spawn):
     try:
         check(endpoint.samefile(source), "IPC mount mismatch")
         case = "inbox::tests::private_receive::latency::snapshot_contention"
+        options = dict(env, LANLINK_E3C_SCENARIO="desktop-client", LANLINK_C1B2_SCOPE=str(scope))
+        if experiment is not None:
+            options["LANLINK_E4B"] = "pages"
         child = subprocess.Popen(
             [desktop, "--exact", case, "--ignored", "--nocapture"],
-            env=dict(env, LANLINK_E3C_SCENARIO="desktop-client", LANLINK_C1B2_SCOPE=str(scope)),
+            env=options,
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0)
         processes.append(child)
         previous = snapshot_marker(child)
         check(previous > 0, "initial snapshot missing")
+        if experiment is not None:
+            result = experiment(child, previous, snapshot_marker)
+            child.stdin.close()
+            check(child.wait(timeout=5) == 0, "multipage Desktop failed")
+            return result
         pairs = []
         for index in range(8):
             time.sleep(0.30)
