@@ -180,6 +180,38 @@ fn unread_is_local_to_retained_messages_and_the_focused_conversation() {
 }
 
 #[test]
+fn clipped_conversation_keeps_unread_and_alert_until_bottom_is_visible() {
+    use crate::toast::Alert;
+
+    let mut inbox = Inbox::default();
+    assert!(inbox.apply(Update::Accepted(7)));
+    inbox.alerts = true;
+    assert!(inbox.apply(Update::Message(incoming(key(), 0))));
+    let ctx = egui::Context::default();
+    let draw = |inbox: &Inbox, clipped: bool| {
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                if clipped {
+                    let mut clip = ui.clip_rect();
+                    clip.max.y = ui.cursor().top() + 8.0;
+                    ui.set_clip_rect(clip);
+                }
+                inbox.draw(ui, &key());
+            });
+        });
+    };
+
+    draw(&inbox, true);
+    assert_eq!(inbox.unread(&key()), 1);
+    assert!(inbox.take_alert() == Alert::New);
+    draw(&inbox, true);
+    assert!(inbox.take_alert() == Alert::Keep);
+    draw(&inbox, false);
+    assert_eq!(inbox.unread(&key()), 0);
+    assert!(inbox.take_alert() == Alert::Clear);
+}
+
+#[test]
 fn oldest_in_flight_row_survives_outbound_eviction() {
     let mut history = History::default();
     let first = Rc::new(Cell::new(Phase::Requesting));
