@@ -4,6 +4,14 @@ from directional import limits, matrix, packet, report, stream
 
 
 class FirstSendTests(unittest.TestCase):
+    def test_snapshot_product_mapping(self):
+        from first_send import snapshot_matrix
+
+        cases = snapshot_matrix("pull_request", 1, 3, 4, 2)
+        self.assertEqual(cases, [("stock50", 1), ("queue50", 3), ("short50", 4),
+                                 ("pages50", 2), ("multi1", 1), ("multi2", 2)])
+        self.assertEqual(snapshot_matrix("push", 1, 3, 4, 2), cases[::-1])
+
     def test_reverse_and_coverage(self):
         cases = matrix("pull_request")
         self.assertEqual(matrix("push"), cases[::-1])

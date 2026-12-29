@@ -89,7 +89,7 @@ pub struct UsersOwner {
     #[cfg(test)]
     short: bool,
     #[cfg(all(test, target_os = "linux"))]
-    pub(crate) two_pages: bool,
+    pub(crate) single_page: bool,
 }
 
 impl UsersOwner {
@@ -387,10 +387,10 @@ impl<T: Transport> Session<T> {
         let result = self.poll_inner(endpoint, users);
         // A second data page only after a complete first write. Completion
         // stays on its own tick. Re-enter all disconnect and deadline checks.
-        #[cfg(all(target_os = "linux", any(test, lanlink_ci_two_pages)))]
+        #[cfg(all(target_os = "linux", not(lanlink_ci_single_page)))]
         let result = {
             #[cfg(test)]
-            let enabled = users.two_pages;
+            let enabled = !users.single_page;
             #[cfg(not(test))]
             let enabled = true;
             if enabled
@@ -766,13 +766,37 @@ mod tests {
         result
     }
 
+    #[test]
+    fn default_snapshot_budget_and_partial_write() {
+        let peers = table(65);
+        let mut owner = UsersOwner::default();
+        let mut hub = Hub::default();
+        let mut session = Session::new(Fake::<false>::request("users"));
+        session.stream.write_limit = 7;
+        session.poll(&mut hub, &mut owner, Some(&peers)).unwrap();
+        assert_eq!(session.stream.output.len(), 7);
+        assert!(matches!(session.phase, Phase::Write { .. }));
+
+        session.stream.write_limit = usize::MAX;
+        session.poll(&mut hub, &mut owner, Some(&peers)).unwrap();
+        let stream = session.users.as_ref().unwrap();
+        let expected = match cfg!(target_os = "linux") {
+            true => 64,
+            false => 32,
+        };
+        assert_eq!(stream.next_offset, Some(expected));
+        assert!(matches!(session.phase, Phase::UsersNext));
+        drop(session);
+        assert!(!owner.fixture_active());
+    }
+
     #[cfg(target_os = "linux")]
     #[test]
     fn bounded_pages_preserve_tail_and_stop_on_backpressure() {
         let peers = table(65);
         for two_pages in [false, true] {
             let mut owner = UsersOwner {
-                two_pages,
+                single_page: !two_pages,
                 ..UsersOwner::default()
             };
             let mut hub = Hub::default();

@@ -1,4 +1,5 @@
 """Run fresh isolated controllers in a separate Linux job. No production flags."""
+import argparse
 from datetime import datetime, timezone
 import filecmp
 import os
@@ -17,6 +18,8 @@ def isolated_binary(root, original, env, package, cfg):
     target = root / cfg
     args = ["--release", "--locked", "--offline", "-p", package, "--bin", package,
             "--target-dir", str(target), "--", "--cfg", cfg]
+    if cfg in ("lanlink_ci_snapshot_queue", "lanlink_ci_snapshot_short"):
+        args.extend(["--cfg", "lanlink_ci_single_page"])
     if cfg == "lanlink_ci_snapshot_short":
         args.extend(["--cfg", "lanlink_ci_snapshot_queue"])
     for command in ("clippy", "rustc"):
@@ -112,33 +115,43 @@ def pages(binary, env):
               f"elapsed={time.monotonic() - started:.3f}s exit={code}", flush=True)
 
 
-def run():
+def snapshot_matrix(event, single, queued, short, product):
+    cases = [("stock50", single), ("queue50", queued), ("short50", short),
+             ("pages50", product), ("multi1", single), ("multi2", product)]
+    if event == "push":
+        cases.reverse()
+    return cases
+
+
+def run(suite):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "desktop"))
     from verify_status import CLI, DAEMON, DESKTOP, test_binary
 
     env = {k: v for k, v in os.environ.items() if not k.startswith("LANLINK_")}
-    native = test_binary("lanlink-daemon", "-p", "lanlink-daemon", "--release")
-    order = ["stock", "fifo", "short"]
-    if env.get("GITHUB_EVENT_NAME") == "push":
-        order.reverse()
-    for policy in order:
-        pressure(native, env, policy)
-    arrival(native, env)
-    started = time.monotonic()
-    code = 1
-    print("[START] E3c7", datetime.now(timezone.utc).isoformat(), flush=True)
-    try:
-        case = "snapshot_tests::arrival::native_timeline"
-        result = subprocess.run([native, "--ignored", "--exact", case, "--nocapture"],
-                                env=env, stdout=subprocess.PIPE, text=True, timeout=75)
-        print(result.stdout, flush=True)
-        result.check_returncode()
-        verify(result.stdout, env.get("GITHUB_EVENT_NAME") == "push")
-        code = 0
-    finally:
-        print("[END] E3c7", datetime.now(timezone.utc).isoformat(),
-              f"elapsed={time.monotonic() - started:.3f}s exit={code}", flush=True)
-    pages(native, env)
+    event = env.get("GITHUB_EVENT_NAME")
+    if suite in ("all", "snapshots"):
+        native = test_binary("lanlink-daemon", "-p", "lanlink-daemon", "--release")
+        order = ["stock", "fifo", "short"]
+        if env.get("GITHUB_EVENT_NAME") == "push":
+            order.reverse()
+        for policy in order:
+            pressure(native, env, policy)
+        arrival(native, env)
+        started = time.monotonic()
+        code = 1
+        print("[START] E3c7", datetime.now(timezone.utc).isoformat(), flush=True)
+        try:
+            case = "snapshot_tests::arrival::native_timeline"
+            result = subprocess.run([native, "--ignored", "--exact", case, "--nocapture"],
+                                    env=env, stdout=subprocess.PIPE, text=True, timeout=75)
+            print(result.stdout, flush=True)
+            result.check_returncode()
+            verify(result.stdout, env.get("GITHUB_EVENT_NAME") == "push")
+            code = 0
+        finally:
+            print("[END] E3c7", datetime.now(timezone.utc).isoformat(),
+                  f"elapsed={time.monotonic() - started:.3f}s exit={code}", flush=True)
+        pages(native, env)
     desktop = test_binary("lanlink-desktop", "--release", "--manifest-path",
                           "apps/desktop/Cargo.toml")
     if desktop == DESKTOP.resolve(strict=True):
@@ -146,54 +159,55 @@ def run():
     daemon = DAEMON.resolve(strict=True)
     cli = CLI.resolve(strict=True)
     with tempfile.TemporaryDirectory(dir=daemon.parent.parent, prefix="first-") as path:
-        builds = compile_variants(Path(path), daemon, dict(env, LANLINK_LOG_DIR=path))
         build_env = dict(env, LANLINK_LOG_DIR=path)
         prepared = isolated_binary(Path(path), cli, build_env, "lanlink", "lanlink_ci_prepared")
-        queued = isolated_binary(Path(path), daemon, build_env, "lanlink-daemon",
-                                 "lanlink_ci_snapshot_queue")
-        short = isolated_binary(Path(path), daemon, build_env, "lanlink-daemon",
-                                "lanlink_ci_snapshot_short")
-        if filecmp.cmp(short, queued, shallow=False):
-            raise RuntimeError("identical snapshot candidates")
-        event = env.get("GITHUB_EVENT_NAME")
-        batch = isolated_binary(Path(path), daemon, build_env, "lanlink-daemon",
-                                "lanlink_ci_two_pages")
-        comparison = [("stock50", daemon), ("queue50", queued), ("short50", short),
-                      ("pages50", batch), ("multi1", daemon), ("multi2", batch)]
-        if event == "push":
-            comparison.reverse()
-        for name, binary in comparison:
-            subprocess.run([sys.executable, CONTROLLER, "--candidate-test", binary,
-                            "--snapshot-pair", name, desktop, cli], env=env, check=True, timeout=80)
-        subprocess.run([sys.executable, CONTROLLER, "--candidate-test", batch,
-                        "--fair-cli", "pages50", prepared], env=env, check=True, timeout=80)
-        policies = [50, "activity", 10]
-        if event == "push":
-            policies.reverse()
-        for policy in policies:
-            subprocess.run([sys.executable, CONTROLLER, "--candidate-test", builds[policy],
-                            "--contest-cli", str(policy), cli], env=env, check=True, timeout=80)
-            subprocess.run([sys.executable, CONTROLLER, "--candidate-test", builds[policy],
-                            "--fair-cli", str(policy), prepared], env=env, check=True, timeout=80)
-        for kind, policy, repeat in matrix(event):
-            print(f"[CHECK] E3c1 {kind} policy={policy} repeat={repeat}", flush=True)
-            options = dict(env, LANLINK_E3_FIRST=str(repeat))
-            args = [sys.executable, CONTROLLER, "--candidate-test", builds[policy]]
-            if kind == "desktop":
-                options.update(LANLINK_E1_MS="receive-ack", LANLINK_E3_POLL=str(policy))
-                args.extend(["--desktop-latency", desktop, cli])
-            else:
-                args.extend(["--poll-cli", str(policy), cli])
-            subprocess.run(args, env=options, check=True, timeout=80)
+        if suite in ("all", "snapshots"):
+            queued = isolated_binary(Path(path), daemon, build_env, "lanlink-daemon",
+                                     "lanlink_ci_snapshot_queue")
+            short = isolated_binary(Path(path), daemon, build_env, "lanlink-daemon",
+                                    "lanlink_ci_snapshot_short")
+            if filecmp.cmp(short, queued, shallow=False):
+                raise RuntimeError("identical snapshot candidates")
+            single = isolated_binary(Path(path), daemon, build_env, "lanlink-daemon",
+                                     "lanlink_ci_single_page")
+            comparison = snapshot_matrix(event, single, queued, short, daemon)
+            for name, binary in comparison:
+                subprocess.run([sys.executable, CONTROLLER, "--candidate-test", binary,
+                                "--snapshot-pair", name, desktop, cli], env=env, check=True, timeout=80)
+            subprocess.run([sys.executable, CONTROLLER, "--candidate-test", daemon,
+                            "--fair-cli", "pages50", prepared], env=env, check=True, timeout=80)
+        if suite in ("all", "streams"):
+            builds = compile_variants(Path(path), daemon, build_env)
+            policies = [50, "activity", 10]
+            if event == "push":
+                policies.reverse()
+            for policy in policies:
+                subprocess.run([sys.executable, CONTROLLER, "--candidate-test", builds[policy],
+                                "--contest-cli", str(policy), cli], env=env, check=True, timeout=80)
+                subprocess.run([sys.executable, CONTROLLER, "--candidate-test", builds[policy],
+                                "--fair-cli", str(policy), prepared], env=env, check=True, timeout=80)
+            for kind, policy, repeat in matrix(event):
+                print(f"[CHECK] E3c1 {kind} policy={policy} repeat={repeat}", flush=True)
+                options = dict(env, LANLINK_E3_FIRST=str(repeat))
+                args = [sys.executable, CONTROLLER, "--candidate-test", builds[policy]]
+                if kind == "desktop":
+                    options.update(LANLINK_E1_MS="receive-ack", LANLINK_E3_POLL=str(policy))
+                    args.extend(["--desktop-latency", desktop, cli])
+                else:
+                    args.extend(["--poll-cli", str(policy), cli])
+                subprocess.run(args, env=options, check=True, timeout=80)
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--suite", choices=("all", "streams", "snapshots"), default="all")
+    suite = parser.parse_args().suite
     started = time.monotonic()
     code = 1
-    print("[START] E3c1+E3c2+E3c3+E3c4+E3c5+E3c6+E3c7+E4a+E4b", datetime.now(timezone.utc).isoformat(), flush=True)
+    print("[START] first_send", suite, datetime.now(timezone.utc).isoformat(), flush=True)
     try:
-        run()
+        run(suite)
         code = 0
     finally:
-        print("[END] E3c1+E3c2+E3c3+E3c4+E3c5+E3c6+E3c7+E4a+E4b", datetime.now(timezone.utc).isoformat(),
+        print("[END] first_send", suite, datetime.now(timezone.utc).isoformat(),
               f"elapsed={time.monotonic() - started:.3f}s exit={code}", flush=True)

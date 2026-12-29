@@ -175,7 +175,15 @@ jobs:
           python tools/p03-05/stability.py "$seconds"
 
   first-send:
-    name: First send and one-way text (ubuntu-22.04)
+    name: ${{ matrix.label }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - suite: streams
+            label: First send and one-way text (ubuntu-22.04)
+          - suite: snapshots
+            label: Snapshot pressure and contention (ubuntu-22.04)
     runs-on: ubuntu-22.04
     timeout-minutes: 25
     env:
@@ -218,12 +226,12 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libgl1-mesa-dev libgl1-mesa-dri libx11-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev xvfb xauth x11-utils dbus-daemon python3-dbus python3-gi
           python -c 'import ctypes; ctypes.CDLL("libxkbcommon-x11.so")'
-      - name: Verify isolated first sends and directional streams
+      - name: Verify isolated ${{ matrix.suite }}
         shell: bash
         run: |
           set -euo pipefail
           python -m unittest discover -s tools/p03-05 -p 'test_first_send.py' -v
           cargo build --workspace --release --locked
           cargo build --manifest-path "$MANIFEST" --release --locked
-          python tools/p03-05/first_send.py
+          python tools/p03-05/first_send.py --suite "${{ matrix.suite }}"
           git diff --exit-code -- Cargo.lock apps/desktop/Cargo.lock
