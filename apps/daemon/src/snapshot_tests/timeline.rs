@@ -1,5 +1,6 @@
 //! One child, one polling thread, two synthetic users requests.
 use super::*;
+use std::fmt::Write as _;
 
 struct Trace {
     origin: Instant,
@@ -64,8 +65,11 @@ pub(super) fn finish() {
         assert!(trace.first.is_none());
         let mut line = String::from("TIMING");
         for (key, time) in trace.events {
-            let ns = time.checked_duration_since(trace.origin).unwrap().as_nanos();
-            line.push_str(&format!(" {key}={ns}"));
+            let ns = time
+                .checked_duration_since(trace.origin)
+                .unwrap()
+                .as_nanos();
+            write!(line, " {key}={ns}").unwrap();
         }
         println!("{line}");
     }
