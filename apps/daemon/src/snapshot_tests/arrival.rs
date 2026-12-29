@@ -33,9 +33,13 @@ fn collect(
     Some(end)
 }
 
-fn sample(total: usize, lag: u64) -> bool {
+fn sample(total: usize, lag: u64, trace: bool) -> bool {
     let pid = std::process::id();
-    let name = format!("test-users-{pid}-{total}-{lag}-pressure-short");
+    let prefix = match trace {
+        true => "test-users-t",
+        false => "test-users",
+    };
+    let name = format!("{prefix}-{pid}-{total}-{lag}-pressure-short");
     let (mut child, rx) = fixture(&name, total);
     let mut lead = Connection::connect(&name).unwrap();
     lead.send("lead", "users").unwrap();
@@ -71,6 +75,22 @@ fn sample(total: usize, lag: u64) -> bool {
         Err(ErrorCode::NotRunning)
     ));
 
+    if trace {
+        let events = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(events.starts_with("TIMING "));
+        assert!(rx.recv_timeout(Duration::from_secs(5)).is_err());
+        let offset = sent.duration_since(anchor).as_nanos();
+        let received = offset + reply.as_nanos();
+        let lead_done = lead_end.duration_since(anchor).as_nanos();
+        let done = end.map_or(0, |time| time.duration_since(anchor).as_nanos());
+        let probe_ns = status.as_nanos();
+        println!(
+            "E3c7 rows={total} lag={lag} sent={offset} recv={received} \
+             lead={lead_done} done={done} status={probe_ns} {events}"
+        );
+        return end.is_some();
+    }
+
     let offset = sent.duration_since(anchor).as_micros();
     let service = lead_end.duration_since(anchor).as_micros();
     let reply = reply.as_micros();
@@ -99,10 +119,29 @@ fn native_arrival() {
     }
     let mut accepted = 0;
     for (rows, lag) in cases {
-        if sample(rows, lag) {
+        if sample(rows, lag, false) {
             accepted += 1;
         }
     }
     assert!((1..16).contains(&accepted));
     println!("[PASS] E3c6 arrival accepted={accepted} total=16");
+}
+
+#[test]
+#[ignore = "isolated Linux Release, verify each trace with timeline.py"]
+fn native_timeline() {
+    let mut cases = [480, 512, 513, 640, 672, 673];
+    if std::env::var("GITHUB_EVENT_NAME").as_deref() == Ok("push") {
+        cases.reverse();
+    }
+    for _ in 0..3 {
+        for rows in cases {
+            let lag = match rows {
+                480 | 512 | 513 => 0,
+                _ => 250,
+            };
+            sample(rows, lag, true);
+        }
+    }
+    println!("[PASS] E3c7 native total=18");
 }

@@ -358,7 +358,15 @@ impl Instance {
                     break;
                 }
                 Ok(Progress::Close) | Err(_) => {
+                    #[cfg(test)]
+                    let before = (self.users.fixture_active(), std::time::Instant::now());
                     endpoint.release(self.sessions.swap_remove(index))?;
+                    #[cfg(test)]
+                    if before.0 && !self.users.fixture_active() {
+                        use crate::snapshot_tests::timeline;
+                        timeline::at("drop", before.1);
+                        timeline::at("free", std::time::Instant::now());
+                    }
                 }
             }
         }

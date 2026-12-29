@@ -1,5 +1,7 @@
 //! Shared nonblocking connection state; at most one incomplete frame per direction.
 use crate::control;
+#[cfg(all(test, target_os = "linux"))]
+use crate::snapshot_tests::timeline;
 use crate::text_delivery::connection::{Endpoint, Lease};
 use lanlink_core::ipc::subscription::{SubscribeOutcome, encode_ack};
 use lanlink_core::ipc::users::{UsersOutcome, encode_response as encode_users_response};
@@ -153,6 +155,12 @@ impl UsersOwner {
         }
         let ticket = Rc::new(());
         self.waiting.push_back(Rc::downgrade(&ticket));
+        #[cfg(all(test, target_os = "linux"))]
+        if let Some(end) = cutoff {
+            timeline::at("base", now);
+            timeline::at("queued", Instant::now());
+            timeline::at("soft", end);
+        }
         Ok(Some(Phase::Waiting {
             ticket,
             cutoff,
@@ -173,10 +181,14 @@ impl UsersOwner {
         if self.active.strong_count() != 0 {
             return Err(ErrorCode::ResourceLimit);
         }
+        #[cfg(all(test, target_os = "linux"))]
+        timeline::at("capture", Instant::now());
         let snapshot = self
             .sequence
             .capture(table)
             .map_err(|_| ErrorCode::Internal)?;
+        #[cfg(all(test, target_os = "linux"))]
+        timeline::at("built", Instant::now());
         let lease = Rc::new(());
         self.active = Rc::downgrade(&lease);
         Ok(Some(SnapshotStream {
@@ -289,6 +301,8 @@ impl<T: Transport> Session<T> {
             };
             self.phase = output(encode_ack(&request.request_id, outcome)?, deadline, after);
         } else if request.method == "users" {
+            #[cfg(all(test, target_os = "linux"))]
+            timeline::decoded(deadline);
             #[cfg(any(test, all(target_os = "linux", lanlink_ci_snapshot_queue)))]
             if peers.is_some()
                 && let Some(phase) = users.defer(&request.request_id, deadline)?
@@ -488,6 +502,8 @@ impl<T: Transport> Session<T> {
                     if *used < bytes.len() {
                         return Ok(Progress::Pending);
                     }
+                    #[cfg(all(test, target_os = "linux"))]
+                    timeline::written(*deadline);
                     match after {
                         After::Close | After::Stop if T::DRAIN => {
                             self.phase = Phase::Drain {
@@ -550,8 +566,20 @@ impl<T: Transport> Session<T> {
                     if self.stream.poll_read(&mut [0; 1])?.is_some() {
                         return Ok(Progress::Close);
                     }
-                    if cutoff.is_some_and(|end| Instant::now() >= end) {
+                    let check = Instant::now();
+                    #[cfg(all(test, target_os = "linux"))]
+                    {
+                        let state = if users.fixture_active() {
+                            "held"
+                        } else {
+                            "idle"
+                        };
+                        timeline::at(state, check);
+                    }
+                    if cutoff.is_some_and(|end| check >= end) {
                         self.phase = UsersOwner::busy(id, *deadline)?;
+                        #[cfg(all(test, target_os = "linux"))]
+                        timeline::at("busy", Instant::now());
                         continue;
                     }
                     users.compact();
@@ -561,6 +589,8 @@ impl<T: Transport> Session<T> {
                     {
                         return Ok(Progress::Pending);
                     }
+                    #[cfg(all(test, target_os = "linux"))]
+                    timeline::at("head", Instant::now());
                     users.waiting.pop_front();
                     let id = std::mem::take(id);
                     let deadline = *deadline;

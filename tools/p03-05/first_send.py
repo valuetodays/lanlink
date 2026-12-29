@@ -9,6 +9,7 @@ import tempfile
 import time
 
 from directional import matrix
+from timeline import verify
 from poll_comparison import CONTROLLER, compile_variants
 
 
@@ -95,6 +96,20 @@ def run():
     for policy in order:
         pressure(native, env, policy)
     arrival(native, env)
+    started = time.monotonic()
+    code = 1
+    print("[START] E3c7", datetime.now(timezone.utc).isoformat(), flush=True)
+    try:
+        case = "snapshot_tests::arrival::native_timeline"
+        result = subprocess.run([native, "--ignored", "--exact", case, "--nocapture"],
+                                env=env, stdout=subprocess.PIPE, text=True, timeout=75)
+        print(result.stdout, flush=True)
+        result.check_returncode()
+        verify(result.stdout, env.get("GITHUB_EVENT_NAME") == "push")
+        code = 0
+    finally:
+        print("[END] E3c7", datetime.now(timezone.utc).isoformat(),
+              f"elapsed={time.monotonic() - started:.3f}s exit={code}", flush=True)
     desktop = test_binary("lanlink-desktop", "--release", "--manifest-path",
                           "apps/desktop/Cargo.toml")
     if desktop == DESKTOP.resolve(strict=True):
@@ -141,10 +156,10 @@ def run():
 if __name__ == "__main__":
     started = time.monotonic()
     code = 1
-    print("[START] E3c1+E3c2+E3c3+E3c4+E3c5+E3c6", datetime.now(timezone.utc).isoformat(), flush=True)
+    print("[START] E3c1+E3c2+E3c3+E3c4+E3c5+E3c6+E3c7", datetime.now(timezone.utc).isoformat(), flush=True)
     try:
         run()
         code = 0
     finally:
-        print("[END] E3c1+E3c2+E3c3+E3c4+E3c5+E3c6", datetime.now(timezone.utc).isoformat(),
+        print("[END] E3c1+E3c2+E3c3+E3c4+E3c5+E3c6+E3c7", datetime.now(timezone.utc).isoformat(),
               f"elapsed={time.monotonic() - started:.3f}s exit={code}", flush=True)
