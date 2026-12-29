@@ -124,3 +124,11 @@
 
 - 两轮 Desktop 常规测试均为 [Windows 2022](https://github.com/valuetodays/lanlink/actions/runs/52503153298/job/162429916566) 130 通过、[Ubuntu 22.04](https://github.com/valuetodays/lanlink/actions/runs/52503153298/job/162429916071) 134 通过、另 8 项在常规运行中忽略。新增 draft::tests::dismiss_empty_rejection_before_staging_a_manual_retry 使用 egui 粘贴 8193 字节，确认回滚为空且 Retry 被阻止。按下并释放 Dismiss 后按钮消失，草稿可读且为空，再次暂存进入重发确认态。各帧均未请求发送。
 - 既有非空选区原子回滚、重发时 Enter 保护通过。Ubuntu 独立隔离流程另行记录 C1d 输入法确认及多行发送、06C 合成未知结果手动重发与独立 ACK 通过。新增点击回归本身不发包。没有修改 IPC、Daemon、授权、自动重试或持久化策略。真实输入法与剪贴板仍待实机。
+
+## 14. Desktop 06E 会话底部可见性与本地未读设计
+
+基线 1185e20。§8 要求有焦点、可交互且显示到底部。history.rs 只判断滚动状态到底和整个滚动区与父级裁剪区相交，顶部露出一条时也可能清除未读。滚动区域更新后的偏移量还可能与本帧排版时的位置不同。
+
+在 inbox/history.rs 保留原滚动状态、焦点、交互和完整 PeerKey 条件，另检查本帧最后一行的底边是否落在可见范围。仍按会话清除本地角标，不逐条跟踪阅读，不发网络通知。不处理其他原生窗口遮挡检测。
+
+在 inbox/history/tests.rs 用同一 egui 上下文和合成收件，先仅显示顶部，再解除裁剪。验证未读及通知资格，保留跨设备、失焦、禁用、清空和淘汰回归。按双平台 PR 与独立 Main 产品及 Desktop 门禁核查。无协议、日志、持久化及候选变动。
