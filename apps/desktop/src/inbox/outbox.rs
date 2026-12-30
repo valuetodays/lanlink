@@ -28,15 +28,20 @@ pub(super) enum Phase {
     Accepted(MessageId),
     Terminal(SendStatus),
     Denied,
+    Limited,
     Unknown,
     NotStarted,
 }
 
 impl Phase {
+    pub(super) fn outcome_unknown(self) -> bool {
+        self == Self::Unknown || self == Self::Terminal(SendStatus::OutcomeUnknown)
+    }
+
     pub(super) fn retryable(self) -> bool {
         match self {
             Self::Requesting | Self::Accepted(_) => false,
-            Self::Denied | Self::Unknown | Self::NotStarted => true,
+            Self::Denied | Self::Limited | Self::Unknown | Self::NotStarted => true,
             Self::Terminal(status) => {
                 status.is_terminal()
                     && !matches!(status, SendStatus::AckMatched | SendStatus::SentWithoutAck)
@@ -56,6 +61,7 @@ impl Phase {
             Self::Terminal(SendStatus::ExpiredUnsent) => "Expired before submission.",
             Self::Terminal(SendStatus::CancelledUnsent) => "Cancelled before submission.",
             Self::Denied => "Send denied. Check permissions and the active session.",
+            Self::Limited => "Send refused: resource limit reached. Try again later.",
             Self::NotStarted => "Could not start the send worker.",
             Self::Unknown | Self::Terminal(_) => "Outcome unknown. No automatic resubmission.",
         }
@@ -194,7 +200,8 @@ impl Outbox {
                     self.waiting.insert(id, Waiting { phase, deadline });
                 }
             }
-            Err(ErrorCode::AccessDenied | ErrorCode::ResourceLimit) => phase.set(Phase::Denied),
+            Err(ErrorCode::AccessDenied) => phase.set(Phase::Denied),
+            Err(ErrorCode::ResourceLimit) => phase.set(Phase::Limited),
             _ => phase.set(Phase::Unknown),
         }
         self.early.clear();

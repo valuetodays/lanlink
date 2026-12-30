@@ -100,6 +100,9 @@ impl Inbox {
             worker.cancel.store(true, Ordering::Relaxed);
         }
         self.observed = None;
+        // A reply or timeout can finish just before the subscription ends.
+        // Keep only a warning when clearing the last evidence of an unknown send.
+        self.outbox.interrupted |= self.history.has_unknown_send();
         self.outbox.reset();
         self.history = history::History::default();
         self.session = None;
@@ -167,7 +170,7 @@ impl Inbox {
     pub fn controls(&mut self, ui: &mut egui::Ui, status: Option<TextAvailability>) {
         self.observed = status;
         if self.outbox.interrupted {
-            ui.label("Previous send interrupted. Outcome unknown. No automatic resubmission.");
+            ui.label("Send outcome unknown. No automatic retry. Resending may duplicate it.");
         }
         if self.stopping() {
             ui.label("Stopping text subscription...");

@@ -202,15 +202,20 @@ impl History {
         })
     }
 
+    fn send_phases(&self) -> impl Iterator<Item = Phase> {
+        self.rows.iter().filter_map(|row| match &row.content {
+            Content::Sent { phase, .. } => Some(phase.get()),
+            Content::Received(_) => None,
+        })
+    }
+
+    pub(super) fn has_unknown_send(&self) -> bool {
+        self.send_phases().any(Phase::outcome_unknown)
+    }
+
     #[cfg(test)]
     pub(super) fn phases(&self) -> Vec<Phase> {
-        self.rows
-            .iter()
-            .filter_map(|row| match &row.content {
-                Content::Sent { phase, .. } => Some(phase.get()),
-                Content::Received(_) => None,
-            })
-            .collect()
+        self.send_phases().collect()
     }
 
     pub(super) fn unread(&self, key: &PeerKey) -> usize {
