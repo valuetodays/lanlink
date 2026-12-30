@@ -281,3 +281,12 @@ A–F 是本文件的局部 backlog ID，非 docs/01 的 F01–F03 产品 ID。P
 1. 保留启动查询和显式 Refresh status。由 live_devices.rs 向 main.rs 报告连接边界，区分初次建立、掉线、恢复、两帧间重连和普通设备事件。不能从订阅成功推断 status 成功，也不能从断流推断进程退出。
 2. status.rs 标记旧读数失效。旧请求占用唯一槽至结束，丢弃其状态但保留日志错误。主窗和 dialogs.rs 统一提示重新检查，只有新查询产生新读数。不增定时查询，保持协议和权限边界。
 3. 用可控通道覆盖迟到回复、发送端消失、重连合并、手动刷新与详情引导。再核查 PR 和独立 Main 双平台产品及 Desktop 作业，复用现有进程重连与安全拒绝。固定候选与阶段状态不变。
+
+## 8. D08 自动化证据与清单变化
+
+[PR #257](https://github.com/valuetodays/lanlink/pull/257) 先记录核对表和设计 71d399ec，再实施 78e54d69。PR 合成 f0496f19 的[产品 #687](https://github.com/valuetodays/lanlink/actions/runs/52707337323) 和 [Desktop #312](https://github.com/valuetodays/lanlink/actions/runs/52707337291) 通过。独立 Main `3d8038e0898bad7f8dbf596767c6d85bfeabf524` 的[产品 #688](https://github.com/valuetodays/lanlink/actions/runs/52709832601) 和 [Desktop #313](https://github.com/valuetodays/lanlink/actions/runs/52709832571) 八个作业全部通过。
+
+- 两轮 Desktop 常规测试均为 [Windows 2022](https://github.com/valuetodays/lanlink/actions/runs/52709832571/job/163129061906) 150 项通过、[Ubuntu 22.04](https://github.com/valuetodays/lanlink/actions/runs/52709832571/job/163129061796) 154 项通过，Ubuntu 常规运行另忽略 8 项。四项新增测试覆盖订阅连接边界、迟到状态与日志错误、查询通道异常结束、状态详情引导。首次建立和普通设备事件不触发失效。掉线、恢复或两帧间重连后，请待原查询结束再点 Refresh status。
+- 实际进程回归在两平台强退测试自有 Daemon 后重新连接，重启前后 CLI 文本请求均拒绝。[Ubuntu 06G](https://github.com/valuetodays/lanlink/actions/runs/52709832571/job/163129061451) 继续通过。迟到结果和弹框文案分别由通道与模型测试验证，未做物理断链或真实窗口观察。
+
+§6 保留修复前统计。D08 从部分转为已接入，更新后 45 项已接入、5 项部分覆盖、13 项待做。A08、E04 仍需实机证据，C01、C08、D05 保留当前单会话浮窗、多草稿和窗口关注机制。系统多窗、原生通知中心及后续阶段均未在本批实施。P02 #249 与 P03 #535/#224 保持原样，两阶段仍开放。
