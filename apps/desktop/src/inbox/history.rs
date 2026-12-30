@@ -235,14 +235,27 @@ impl History {
             ui.small("No recent messages for this device.");
             return None;
         }
+        let scope = (
+            key.interface_scope,
+            key.endpoint,
+            &key.sender_name,
+            &key.sender_host,
+        );
+        let latest = ui
+            .push_id(("latest", scope), |ui| {
+                ui.horizontal(|ui| {
+                    let clicked = ui.button("Latest").clicked();
+                    let unread = self.unread(key);
+                    if unread > 0 {
+                        ui.label(format!("{unread} unread"));
+                    }
+                    clicked
+                })
+                .inner
+            })
+            .inner;
         let area = egui::ScrollArea::vertical()
-            .id_salt((
-                "conversation",
-                key.interface_scope,
-                key.endpoint,
-                &key.sender_name,
-                &key.sender_host,
-            ))
+            .id_salt(("conversation", scope))
             .max_height(260.0)
             .stick_to_bottom(true)
             .show(ui, |ui| {
@@ -256,6 +269,9 @@ impl History {
                     if action.is_some() {
                         retry = action;
                     }
+                }
+                if latest {
+                    ui.scroll_to_cursor(Some(egui::Align::BOTTOM));
                 }
                 // Sticky scrolling can update the offset after this layout pass.
                 (retry, ui.min_rect().bottom(), last_unread)

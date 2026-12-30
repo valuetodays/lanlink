@@ -354,3 +354,80 @@ fn retry_excludes_live_requests_and_successes() {
         assert!(phase.retryable());
     }
 }
+
+#[test]
+fn latest_restores_following_after_reading_and_switching_peers() {
+    let ctx = egui::Context::default();
+    let a = key();
+    let mut b = a.clone();
+    b.sender_host.push(b'x');
+    let mut history = History::default();
+    for n in 0..16 {
+        history.receive(incoming(a.clone(), n), false);
+        history.receive(incoming(b.clone(), n), false);
+    }
+    let frame = |history: &History, peer: &PeerKey, events, focused| {
+        let input = egui::RawInput {
+            events,
+            focused,
+            ..Default::default()
+        };
+        let mut offset = None;
+        let output = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let scope = (
+                    peer.interface_scope,
+                    peer.endpoint,
+                    &peer.sender_name,
+                    &peer.sender_host,
+                );
+                let id = ui.make_persistent_id(("conversation", scope));
+                assert!(history.draw(ui, peer).is_none());
+                offset = egui::containers::scroll_area::State::load(ctx, id);
+            });
+        });
+        (output, offset.unwrap().offset.y)
+    };
+    let settle = |history: &History, peer: &PeerKey, focused| {
+        for _ in 0..40 {
+            frame(history, peer, vec![], focused);
+        }
+        frame(history, peer, vec![], focused)
+    };
+    let (_, bottom) = settle(&history, &a, true);
+    assert!(bottom > 300.0);
+    assert_eq!(history.unread(&a), 0);
+    let wheel = egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::vec2(0.0, 200.0),
+        modifiers: egui::Modifiers::NONE,
+    };
+    let pointer = egui::Event::PointerMoved(egui::pos2(60.0, 120.0));
+    frame(&history, &a, vec![pointer, wheel], true);
+    let (_, reading) = settle(&history, &a, true);
+    assert!(reading > 0.0 && reading < bottom - 50.0);
+    history.receive(incoming(a.clone(), 20), false);
+    let (_, appended) = settle(&history, &a, true);
+    assert!((appended - reading).abs() < 1.0);
+    assert_eq!(history.unread(&a), 1);
+    let (_, other) = settle(&history, &b, true);
+    assert!(other > reading + 50.0);
+    assert_eq!(history.unread(&b), 0);
+    let (output, back) = settle(&history, &a, true);
+    assert!((back - reading).abs() < 1.0);
+    assert_eq!(history.unread(&a), 1);
+
+    crate::inbox::tests::click(&output, "Latest", |events| {
+        frame(&history, &a, events, true);
+    });
+    assert_eq!(history.unread(&a), 1);
+    let (_, latest) = settle(&history, &a, false);
+    assert!(latest > bottom);
+    assert_eq!(history.unread(&a), 1);
+    settle(&history, &a, true);
+    assert_eq!(history.unread(&a), 0);
+    history.receive(incoming(a.clone(), 21), false);
+    let (_, followed) = settle(&history, &a, true);
+    assert!(followed > latest);
+    assert_eq!(history.unread(&a), 0);
+}
