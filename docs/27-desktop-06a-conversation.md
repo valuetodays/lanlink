@@ -198,3 +198,13 @@
 1. 在 inbox/history/tests.rs 复用同一 egui 上下文，准备同端点、仅主机名不同的 A/B、两份不同的待确认重发草稿及两条未读。A 仅露出左侧 4 个逻辑像素时两侧均应未读，切到完整 B 只清 B。再回到 A，验证草稿、重发确认、通知以及末行是发件时的裁剪保护，解除裁剪后才清 A。
 2. 在 inbox/history.rs 复用正文控件实际布局矩形，按当前完整键的最新未读收件判断横向交集。维持原有焦点、交互、底部可见和会话级清除原则。无新持久状态、IPC、日志或已读回执。不推断其他窗口遮挡或用户确实阅读。
 3. 以双平台 egui 回归、既有垂直裁剪及 Linux 私网 06G 为门禁。核对 PR、独立 Main 产品和 Desktop 作业，固定候选及实机边界不变。
+
+## 23. Desktop 06H 双平台复现与自动化证据
+
+[PR #249](https://github.com/valuetodays/lanlink/pull/249) 先提交 §22 设计 8a9ab6b9 和回归测试 7d103024。原实现在 [Windows](https://github.com/valuetodays/lanlink/actions/runs/52664639044/job/162981127829) 和 [Ubuntu](https://github.com/valuetodays/lanlink/actions/runs/52664639044/job/162981127337) 均仅新增用例失败。A 只露出 4 个逻辑像素的边距时，两侧未读实际为 (0, 1)，预期为 (1, 1)。该次红灯未合并。
+
+8690e30c 只修改 inbox/history.rs，沿用同一测试。按本次布局中最新未读收件正文的矩形检查横向交集，保留末行底边与焦点等已有条件。切换至完整 B 时 (1, 1) 变为 (1, 0)，再切回 A 且末行为发件时，左边距仍不足以清除 A。解除裁剪后 A 才归零。两份待确认重发稿分别恢复，本地提示依次为 New、Keep、Keep、Clear。
+
+- PR 合成 b04ba8e5 的[产品 #668](https://github.com/valuetodays/lanlink/actions/runs/52664957245) 和 [Desktop #301](https://github.com/valuetodays/lanlink/actions/runs/52664957186) 全部通过。独立 Main `b8c135dd9f7af4d4b49e441fe2b0278249450c44` 的[产品 #669](https://github.com/valuetodays/lanlink/actions/runs/52667525329) 和 [Desktop #302](https://github.com/valuetodays/lanlink/actions/runs/52667525313) 八个作业全部成功。
+- 两轮常规测试均为 [Windows 2022](https://github.com/valuetodays/lanlink/actions/runs/52667525313/job/162990562096) 135 项通过，[Ubuntu 22.04](https://github.com/valuetodays/lanlink/actions/runs/52667525313/job/162990562102) 139 项通过、另 8 项常规忽略。[PR](https://github.com/valuetodays/lanlink/actions/runs/52664957186/job/162982182022) 与 [Main](https://github.com/valuetodays/lanlink/actions/runs/52667525313/job/162990562125) 私网专项均记录 06G busy=2 restored=2 enter=2 cli=1。
+- 06H 使用合成收件与 egui 布局，不判断逐字可读性或原生窗口遮挡，不发已读通知。未调整调度、授权、默认日志和固定候选。P02、P03 继续开放，实机暂缓。
