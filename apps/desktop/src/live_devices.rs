@@ -15,6 +15,7 @@ const MIN_QUERY_INTERVAL: Duration = Duration::from_millis(250);
 
 fn link_toast(previous: Link, update: Update) -> Option<ToastKind> {
     match (previous, update.link) {
+        (Link::Connected, Link::Connected) if update.resync => Some(ToastKind::UpdatesRestored),
         (Link::Connected, Link::Connected) => None,
         (_, Link::Connected) => Some(ToastKind::UpdatesConnected),
         (Link::Connected, _) => Some(ToastKind::UpdatesDisconnected),
@@ -286,7 +287,10 @@ mod tests {
     #[test]
     fn merged_reconnect_explains_cleared_conversation_once() {
         let reconnected = update(Link::Connected, true, false);
-        assert!(link_toast(Link::Connected, reconnected).is_some());
+        assert_eq!(
+            link_toast(Link::Connected, reconnected),
+            Some(ToastKind::UpdatesRestored)
+        );
         let peers = update(Link::Connected, false, true);
         assert!(link_toast(Link::Connected, peers).is_none());
     }
