@@ -132,6 +132,8 @@ impl Row {
 
 #[derive(Default)]
 pub(super) struct History {
+    #[cfg(test)]
+    last_offset: Cell<f32>,
     rows: VecDeque<Row>,
     pub(super) evicted: bool,
 }
@@ -277,6 +279,8 @@ impl History {
                 (retry, ui.min_rect().bottom(), last_unread)
             });
 
+        #[cfg(test)]
+        self.last_offset.set(area.state.offset.y);
         let (retry, last_bottom, last_unread) = area.inner;
         // An outgoing row can be last. Check the latest unread body, not
         // the bubble's padding, without changing conversation-level scrolling.

@@ -372,21 +372,12 @@ fn latest_restores_following_after_reading_and_switching_peers() {
             focused,
             ..Default::default()
         };
-        let mut offset = None;
         let output = ctx.run(input, |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
-                let scope = (
-                    peer.interface_scope,
-                    peer.endpoint,
-                    &peer.sender_name,
-                    &peer.sender_host,
-                );
-                let id = ui.make_persistent_id(("conversation", scope));
                 assert!(history.draw(ui, peer).is_none());
-                offset = egui::containers::scroll_area::State::load(ctx, id);
             });
         });
-        (output, offset.unwrap().offset.y)
+        (output, history.last_offset.get())
     };
     let settle = |history: &History, peer: &PeerKey, focused| {
         for _ in 0..40 {
