@@ -1,4 +1,4 @@
-//! Called only after the E4b private namespace checks and eight measured rounds.
+//! Only for the E4b controller after private namespace checks.
 use super::*;
 use lanlink_core::ipc::users_snapshot::{UsersRead, UsersReader};
 use lanlink_core::ipc::{self, encode_request};
@@ -104,15 +104,28 @@ fn enter(draft: &mut Draft, ctx: &egui::Context) {
     assert!(ctx.memory(|m| m.has_focus(editor)));
 }
 
+const BODIES: [&str; 2] = ["g06-private-one", "g06-private-two"];
+
+pub(crate) fn stage(panel: &mut DevicesPanel, expected: &[PeerKey]) {
+    let ctx = egui::Context::default();
+    assert_eq!(expected.len(), 256);
+    for (key, body) in expected[..2].iter().zip(BODIES) {
+        assert!(panel.native_select(key));
+        panel.draft.bind(&ctx, Some(key));
+        assert!(panel.draft.stage_retry(&ctx, key, body));
+    }
+}
+
 pub(crate) fn verify(panel: &mut DevicesPanel, expected: &[PeerKey]) -> u64 {
     let ctx = egui::Context::default();
     let previous = complete(panel, expected);
     let keys = [&expected[0], &expected[1]];
-    let bodies = ["g06-private-one", "g06-private-two"];
-    for (key, body) in keys.into_iter().zip(bodies) {
+    // Reopen the original drafts after the CLI rounds. Never re-stage them.
+    for (key, body) in keys.into_iter().zip(BODIES) {
         assert!(panel.native_select(key));
         panel.draft.bind(&ctx, Some(key));
-        assert!(panel.draft.stage_retry(&ctx, key, body));
+        assert!(panel.draft.text_for(key) == Some(body));
+        assert!(panel.draft.retrying());
     }
     let popup = egui::Id::new("draft-menu");
     panel.selected = Some(keys[0].clone());
@@ -135,7 +148,7 @@ pub(crate) fn verify(panel: &mut DevicesPanel, expected: &[PeerKey]) -> u64 {
     let fresh = complete(panel, expected);
     assert_eq!(fresh, previous + 3);
     assert!(panel.conversation.is_none());
-    for (key, body) in keys.into_iter().zip(bodies) {
+    for (key, body) in keys.into_iter().zip(BODIES) {
         assert!(panel.draft.text_for(key).is_none());
         assert!(panel.native_select(key));
         panel.draft.bind(&ctx, Some(key));
