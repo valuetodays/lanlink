@@ -42,7 +42,7 @@ def snapshot(output, scope):
     return result["snapshot_id"]
 
 
-def exercise_pages(desktop, scope, env, processes, root, spawn, wire, target):
+def exercise_pages(desktop, scope, env, processes, root, spawn, wire, target, drafts):
     check(wire("e4b-fill") == "FILLED", "missing synthetic discovery")
 
     def rounds(child, previous, marker):
@@ -101,8 +101,20 @@ def exercise_pages(desktop, scope, env, processes, root, spawn, wire, target):
                                  (udp-launch)//1000 if udp else 0,
                                  (done-ack)//1000 if ack else 0])
         check(sent and any(row[4] for row in rows[:4]), "no positive control")
+        if drafts:
+            child.stdin.write(b"DRAFTS\n")
+            recovered = marker(child)
+            check(recovered >= previous + 4, "missing draft recovery sequence")
+            cli = spawn("users", "--json")
+            output, errors = cli.communicate(timeout=6)
+            check(cli.returncode == 0 and not errors and snapshot(output, scope) == recovered + 1,
+                  "CLI did not recover after draft contention")
+            check(wire("quiet") == "QUIET", "unexpected draft traffic")
+            print("[PASS] Desktop 06G busy=2 restored=2 enter=2 cli=1", flush=True)
         return dict(columns=["action", "lag_ms", "offset_us", "gui_id", "cli_ok",
                              "refresh_us", "cli_us", "to_udp_us", "after_ack_us"],
                     samples=rows, sent=sent)
 
+    if drafts:
+        env = dict(env, LANLINK_06G="drafts")
     return measure(desktop, scope, env, processes, root, spawn, rounds)

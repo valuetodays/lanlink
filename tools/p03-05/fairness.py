@@ -2,6 +2,7 @@
 from datetime import datetime, timezone
 import json
 import os
+from pathlib import Path
 import select
 import signal
 import sys
@@ -276,7 +277,8 @@ def exercise(client, scope, env, processes, allowed, denied, root, launch, stopp
         witness(0)
         if label == "P03.05E4b":
             from multipage import exercise_pages
-            result.update(exercise_pages(desktop, scope, env, processes, root, spawn, wire, target))
+            result.update(exercise_pages(desktop, scope, env, processes, root, spawn, wire, target,
+                                         policy == "multi2"))
         elif contest:
             result.update(original())
             if desktop is not None:
@@ -320,6 +322,11 @@ def exercise(client, scope, env, processes, allowed, denied, root, launch, stopp
         check(b"text_revoked" in logs and b"command_completed" in logs
               and not any(v in logs for v in (b"fair-in-", b"fair-probe-", b"192.0.2.",
                                               b"616c6c6f776564")), "log privacy or lifecycle")
+        if policy == "multi2":
+            local = b"".join(p.read_bytes() for p in Path("/tmp/server-logs").glob("*.log"))
+            check(b"devices_checked" in local and b"g06-private-" not in logs + local
+                  and b"fair-in-" not in local and b"fair-probe-" not in local,
+                  "missing Desktop logs or leaked draft/message")
         result.update(events=len(events), readers=len(subscriptions), exit=0)
     finally:
         result.update(completed=len(rows), end_utc=datetime.now(timezone.utc).isoformat(),

@@ -230,6 +230,7 @@ fn snapshot_contention() {
     }
     let mut devices = LiveDevices::start(Default::default());
     let mut previous = 0;
+    let drafts = std::env::var("LANLINK_06G").as_deref() == Ok("drafts");
     for round in 0..=8 {
         if round != 0 {
             expect_command("REFRESH");
@@ -251,6 +252,9 @@ fn snapshot_contention() {
                         }
                         assert!(snapshot.id() > previous);
                         previous = snapshot.id();
+                        if drafts && round == 0 {
+                            crate::devices::draft_ipc::stage(panel, &expected);
+                        }
                         marker(&format!("SNAP {previous}"));
                     }
                     DeviceView::Failed(ErrorCode::ResourceLimit) if round != 0 => {
@@ -262,5 +266,10 @@ fn snapshot_contention() {
             }
             thread::sleep(Duration::from_millis(5));
         }
+    }
+    if drafts {
+        expect_command("DRAFTS");
+        let fresh = crate::devices::draft_ipc::verify(devices.native_panel(), &expected);
+        marker(&format!("SNAP {fresh}"));
     }
 }
