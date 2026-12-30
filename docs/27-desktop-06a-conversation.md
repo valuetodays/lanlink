@@ -155,3 +155,11 @@
 - 两轮 Desktop 常规测试均为 [Windows 2022](https://github.com/valuetodays/lanlink/actions/runs/52534432131/job/162535926625) 133 通过、[Ubuntu 22.04](https://github.com/valuetodays/lanlink/actions/runs/52534432131/job/162535926599) 137 通过，Ubuntu 常规运行另 8 项忽略。容量测试确认 16 份草稿全部暂存后仍受原上限约束。
 - 设备面板合成两份待确认重发草稿，连续两次 RESOURCE_LIMIT 后列表与会话均不可操作，两份草稿仍在内存。新快照中同端点换主机名的旧稿被移除，新键没有继承。另一完整键重新绑定后恢复正文并保留重发确认。另验发现关闭、无效帧、访问被拒、超时及连接失效均清除两份草稿。
 - [Linux 原生 IPC 独立专项](https://github.com/valuetodays/lanlink/actions/runs/52534432131/job/162535925858) 记录 E3c7 的 18 组服务端与客户端判定一致、E4a 的 10 组通过。专项没有在同一进程中复现带草稿的竞争场景。实机暂缓，P02 #249、P03 #535/#224 不变。
+
+## 18. Desktop 06G 草稿保护与真实 IPC（2026-12-30，实施前）
+
+基线 f0fc6774。06F 直接投递合成 Reading，E4b 有两客户端却没有草稿。Daemon session 按实例独占快照，写完即释放，单纯保持连接不能证明竞争。正式 users 只返回完整结果，因此测试中的另一客户端用首个未完成页作屏障。保持 Linux 每轮两页、Windows 一页、首帧 5 秒、总计 20 秒与立即忙拒绝。无产品开关或新增默认日志。
+
+1. G1 在现有 snapshots 作业、first_send 正式 multi2、fairness 私有双链路与 multipage 256 行夹具中追加独立断言，不改变原八轮采样。沿用实际 Release Daemon、CLI、Desktop 测试进程与受限 IPC 目录。测试代码限定 Linux。完整查询后，按两把同端点不同名称的键建立可区分的重发草稿，保留详情、菜单与当前会话。
+2. G2 另一原生 users 客户端读到首页后立即调用 DevicesPanel.refresh 和 poll。要求两次连续真实 RESOURCE_LIMIT，分别以新的占用查询同步并读至完整结束。核对列表、详情、菜单、会话、编辑绑定失效及两稿仍在。禁止用等待固定时长推断占用，错过竞争直接失败。恢复后先验无自动打开，再逐个显式打开并核对原文、重发确认和聚焦 Enter。正式 CLI 复查完整快照与序号，检查对端静默、订阅关闭、控制停止、日志脱敏与子进程退出。独立完成标记缺失即失败。
+3. G3 复核 PR、独立 Main 双平台产品与 Desktop 作业并归档。双平台保留 §17 换主机名、异常结果与失效清稿，结合 LiveDevices 断连、Inbox 停订、Daemon 撤销、[E4e](37-phase-03-recovery.md) 强退和端口重绑。分层证据不能宣称真实强退时同一窗口已验证。竞争占用者是原生客户端，CLI 并发另由同一作业 E4b 覆盖。保留真实桌面、跨机、Windows 私网等实机项及固定候选。
