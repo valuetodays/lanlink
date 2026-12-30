@@ -182,3 +182,11 @@
 复核 [01B4](25-parallel-development-and-desktop-plan.md) 时发现 devices.rs 只有完整快照才绘制搜索框，刷新清空投影时会连带移除输入控件。已有测试只核对查询字符串跨快照保留，无法捕捉刷新帧中丢失的输入。
 
 沿用当前窗口的本地条件，给搜索框稳定 ID，Checking 和仅 RESOURCE_LIMIT 时仍绘制搜索、状态筛选和排序。无完整快照时投影保持为空，旧行、详情与菜单不可操作。编辑不发 IPC、不恢复旧设备、不自动重试。断联、发现关闭和其他错误维持原行为。双平台 egui 测试用可控通道延迟结果，跨多帧输入、忙拒绝、重新获取快照并复核筛选、排序和焦点。保持 256 字符限制，不记录查询词。按 PR 与独立 Main 复核。
+
+## 21. Desktop 01B4a 双平台回归与 06G 复查
+
+[PR #247](https://github.com/valuetodays/lanlink/pull/247) 先归档 06G 和 §20 设计 251f1c69，再提交 0b2653cd。PR 合成 5c3ffce6 的[产品 #663](https://github.com/valuetodays/lanlink/actions/runs/52655541361) 和 [Desktop #298](https://github.com/valuetodays/lanlink/actions/runs/52655541384) 通过。独立 Main `cbfad8f610a1fac1729a27e235f87265d949c4c1` 的[产品 #664](https://github.com/valuetodays/lanlink/actions/runs/52657866554) 和 [Desktop #299](https://github.com/valuetodays/lanlink/actions/runs/52657866466) 八个作业全部成功。
+
+- 常规测试两轮均为 [Windows 2022](https://github.com/valuetodays/lanlink/actions/runs/52657866466/job/162958587934) 134 项通过、[Ubuntu 22.04](https://github.com/valuetodays/lanlink/actions/runs/52657866466/job/162958587683) 138 项通过、Ubuntu 另 8 项常规忽略。新增 search_keeps_focus_and_edits_across_refresh_and_busy_refusal 两平台均通过。
+- egui 合成输入依次跨完整快照、等待中的两帧、资源受限帧。延迟工作线程由有界通道控制。等待和拒绝时投影为空，编辑未发起查询。新快照按最终条件只显示第二行，焦点、Online 和 Endpoint 保留。此项使用合成结果，未覆盖真实中文输入法。
+- [PR 私网](https://github.com/valuetodays/lanlink/actions/runs/52655541384/job/162950953496) 和 [Main 私网](https://github.com/valuetodays/lanlink/actions/runs/52657866466/job/162958587921) 均再次记录 Desktop 06G busy=2 restored=2 enter=2 cli=1。设备快照策略和正式日志不变。后续优先复核会话切换与未读提示。P02 #249、P03 #535/#224 不变，实机继续暂缓，两个阶段保持开放。
