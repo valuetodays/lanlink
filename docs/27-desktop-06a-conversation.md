@@ -304,3 +304,13 @@
 1. 先在 draft/input/tests.rs 注入真实 egui 全选、删除、撤销或重新粘贴和 Enter。核对恢复的正文与编辑器返回的发送意图，不连接 Daemon，不发网络报文。先记录双平台复现，失败版本不合并。
 2. 若复现，重发确认应跟随本次编辑，普通删除不解除。空稿提供明确退出重发入口，重置撤销历史并允许普通新稿使用 Enter。保留非空稿 Clear draft、提交和切换时的原有清理规则，空稿不跨设备保存。拒绝提示、输入法、资源上限、断开清理、在线授权与 Send again 显式确认保持不变。
 3. 原样复跑复现用例，补充主动退出与普通草稿正例。PR 和独立 main 双平台产品与 Desktop CI，复用 06C 手动重发、06G 竞争和 06I 断开回归。未开展实机验收，候选、调度和日志不改。
+
+## 35. Desktop 06N 双平台复现与修复证据
+
+[PR #265](https://github.com/valuetodays/lanlink/pull/265) 先提交设计 2a78e01a，再仅提交复现测试 59e0e820。[Windows](https://github.com/valuetodays/lanlink/actions/runs/52784655102/job/163382151711) 与 [Ubuntu](https://github.com/valuetodays/lanlink/actions/runs/52784655102/job/163382151703) 各有两项新增断言失败。Retry 后全选并按退格，分两例按 Ctrl+Z 或重新粘贴。两例均已恢复原文，普通 Enter 使编辑器返回发送意图。测试未调用 IPC，未观测实际重复报文。其余常规测试分别通过 156 和 160 项。失败版本未合并。
+
+修复 e219bd46 保留同一重发编辑过程中暂时删空的确认标记。空重发稿点击 Cancel retry，非空稿点击 Clear draft，均清空正文、提示及撤销历史。普通空稿的 Dismiss 不变。切换时仍只暂存非空稿，不跨设备保留撤销栈。
+
+- PR 合成 17bf8d48 的[产品 #706](https://github.com/valuetodays/lanlink/actions/runs/52785189685) 与 [Desktop #323](https://github.com/valuetodays/lanlink/actions/runs/52785189676) 通过。独立 main `44697ae3532b85bc6bb547b0a6f7e5b4477aacef` 的[产品 #707](https://github.com/valuetodays/lanlink/actions/runs/52788222831) 和 [Desktop #324](https://github.com/valuetodays/lanlink/actions/runs/52788222992) 八个作业全部通过。
+- 两轮运行格式、严格 Clippy 和 `cargo test --manifest-path apps/desktop/Cargo.toml --locked`。[Windows 2022](https://github.com/valuetodays/lanlink/actions/runs/52788222992/job/163394372454) 常规 159 项通过，[Ubuntu 22.04](https://github.com/valuetodays/lanlink/actions/runs/52788222992/job/163394373073) 163 项通过、常规忽略 8 项。两项复现原样转绿。新增点击取消后 Ctrl+Z 不恢复旧文、新稿 Enter 可提交的正例。
+- 两轮 Ubuntu 06C 均由合成未知记录显式重发，经真实 IPC 获得独立 ACK。[06G](https://github.com/valuetodays/lanlink/actions/runs/52788222992/job/163394373115) 均为 `busy=2 restored=2 enter=2 cli=1`。双平台 IPC 稳定性及自有 Daemon 强退重连通过。隔离专项未注入本次删空与撤销序列。无自动重发、授权、日志、协议和调度变更。实机暂缓，固定候选 P02 #249、P03 #535/#224 不变。
