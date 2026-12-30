@@ -253,3 +253,12 @@
 1. 06K1 在 devices 下组合当前键、本次窗口最近打开的最多 16 个键（含空会话）、Draft 暂存键及 Inbox 有界收发记录键。后两者仅暴露借用的键。按完整 PeerKey 排序去重，在已接受快照逐键二分确认。独立于设备搜索和排序。左栏显示未读数、草稿标记、名称及端点，悬停可查主机和接口。无正文预览，无额外消息副本。
 2. 06K2 点击时核对完整键，取消待决设备点击并关闭详情，先切换草稿绑定再绘制右栏。复用手动重发确认、可见性清未读及关闭时丢弃当前稿规则。刷新期间隐藏列表与编辑器，成功时裁去消失的键，关闭窗口清空最近打开记录。资源拒绝沿用 06F，手动刷新后仍须主动打开会话。断开沿用原清理。无自动发送、刷新、持久化、诊断或协议变化。
 3. 双平台以合成快照、真实 egui 点击验证空会话回切、多稿、手动重发、完整键替换和失效，覆盖收发历史来源与最近打开上限。PR 和独立 main 执行产品与 Desktop CI，复用 Linux 06G 原生竞争和 06H 可见性门禁。记录证据后再评估下一步。真实桌面、跨设备及多窗口体验仍待验收，固定候选不变。
+
+## 29. Desktop 06K 自动化证据与边界
+
+[PR #259](https://github.com/valuetodays/lanlink/pull/259) 依次提交设计 b675e094、会话列表 77e6c228、测试 4339bcc5。[Desktop #314](https://github.com/valuetodays/lanlink/actions/runs/52725230258) 因最近键过滤的 rustfmt 换行检查失败，86467fa7 修正后重跑。未跳过门禁。
+
+- PR 合成 7e2a28e4 的[产品 #692](https://github.com/valuetodays/lanlink/actions/runs/52725403791) 和 [Desktop #315](https://github.com/valuetodays/lanlink/actions/runs/52725403953) 全部通过。独立 main `c695650598d82abf9f953dc4f498ac4e8f8ad911` 的[产品 #693](https://github.com/valuetodays/lanlink/actions/runs/52728713142) 和 [Desktop #316](https://github.com/valuetodays/lanlink/actions/runs/52728713280) 八个作业全部通过。
+- 两轮均经格式、严格 Clippy 和 `cargo test --manifest-path apps/desktop/Cargo.toml --locked`。[Windows 2022](https://github.com/valuetodays/lanlink/actions/runs/52728713280/job/163192482838) 常规 152 项通过，[Ubuntu 22.04](https://github.com/valuetodays/lanlink/actions/runs/52728713280/job/163192482861) 156 项通过、常规忽略 8 项。sidebar_click_restores_parked_retry_despite_device_filter 在两次合成资源拒绝后手动恢复快照，设备过滤无匹配，向左栏注入 egui 按下和释放事件，验证切换及两份待确认稿保护。sidebar_bounds_empty_chats_and_rejects_replaced_keys 验证 17 个空会话保留 16 个、刷新中不可用、同端点换主机键及失效清理。既有三发与回信测试增加收发键计数断言，裁剪未读回归通过。
+- [Ubuntu 06G 原生竞争](https://github.com/valuetodays/lanlink/actions/runs/52728713280/job/163192482678) 两轮均为 `busy=2 restored=2 enter=2 cli=1`。两平台自有 Daemon 强退重连、重启前后 CLI 文本拒绝及 IPC 稳定性作业通过。06G 使用既有会话入口，未在私网专项中加入左栏点击。合成面板点击不能证明实机窗口布局、窄屏或 DPI 体验。
+- 沿用关闭窗口丢弃当前稿规则。无原生多窗、自动发送或日志字段变更。C01、C08 仍部分覆盖。P02 #249、P03 #535/#224 保留，实机暂缓。
