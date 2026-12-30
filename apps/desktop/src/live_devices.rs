@@ -13,8 +13,8 @@ use std::time::{Duration, Instant};
 
 const MIN_QUERY_INTERVAL: Duration = Duration::from_millis(250);
 
-fn link_toast(previous: Link, current: Link) -> Option<ToastKind> {
-    match (previous, current) {
+fn link_toast(previous: Link, update: Update) -> Option<ToastKind> {
+    match (previous, update.link) {
         (Link::Connected, Link::Connected) => None,
         (_, Link::Connected) => Some(ToastKind::UpdatesConnected),
         (Link::Connected, _) => Some(ToastKind::UpdatesDisconnected),
@@ -108,7 +108,7 @@ impl LiveDevices {
             self.text
                 .link_changed(self.schedule.link == Link::Connected);
         }
-        if let Some(kind) = link_toast(previous, self.schedule.link) {
+        if let Some(kind) = link_toast(previous, update) {
             self.panel.notify(kind);
         }
     }
@@ -264,22 +264,31 @@ mod tests {
 
     #[test]
     fn connection_notices_follow_observed_transitions_only() {
+        let notice = |old, new| link_toast(old, update(new, false, false));
         let failed = Link::Failed(ReceiveError::Disconnected);
         assert_eq!(
-            link_toast(Link::Connecting, Link::Connected),
+            notice(Link::Connecting, Link::Connected),
             Some(ToastKind::UpdatesConnected)
         );
         assert_eq!(
-            link_toast(Link::Connected, failed),
+            notice(Link::Connected, failed),
             Some(ToastKind::UpdatesDisconnected)
         );
         assert_eq!(
-            link_toast(failed, Link::Connected),
+            notice(failed, Link::Connected),
             Some(ToastKind::UpdatesConnected)
         );
-        assert!(link_toast(failed, failed).is_none());
-        assert!(link_toast(Link::Connecting, failed).is_none());
-        assert!(link_toast(Link::Connected, Link::Connected).is_none());
+        assert!(notice(failed, failed).is_none());
+        assert!(notice(Link::Connecting, failed).is_none());
+        assert!(notice(Link::Connected, Link::Connected).is_none());
+    }
+
+    #[test]
+    fn merged_reconnect_explains_cleared_conversation_once() {
+        let reconnected = update(Link::Connected, true, false);
+        assert!(link_toast(Link::Connected, reconnected).is_some());
+        let peers = update(Link::Connected, false, true);
+        assert!(link_toast(Link::Connected, peers).is_none());
     }
 
     #[test]

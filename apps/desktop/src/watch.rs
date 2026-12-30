@@ -66,6 +66,28 @@ impl Update {
 }
 
 fn transition(shared: &Mutex<Update>, link: Link, output: &Output) {
+    transition_with(shared, link, || {
+        output
+            .logger()
+            .and_then(|logger| {
+                logger.record(Event {
+                    level: if link == Link::Connected {
+                        Level::Info
+                    } else {
+                        Level::Warn
+                    },
+                    component: "ipc",
+                    name: "subscription_changed",
+                    request_id: None,
+                    result: Some(if link == Link::Connected { 0 } else { 1 }),
+                    elapsed: None,
+                })
+            })
+            .is_err()
+    });
+}
+
+fn transition_with(shared: &Mutex<Update>, link: Link, log: impl FnOnce() -> bool) {
     // No file operations or IPC while holding the mailbox lock.
     if shared
         .lock()
@@ -75,23 +97,7 @@ fn transition(shared: &Mutex<Update>, link: Link, output: &Output) {
     {
         return;
     }
-    let log_failed = output
-        .logger()
-        .and_then(|logger| {
-            logger.record(Event {
-                level: if link == Link::Connected {
-                    Level::Info
-                } else {
-                    Level::Warn
-                },
-                component: "ipc",
-                name: "subscription_changed",
-                request_id: None,
-                result: Some(if link == Link::Connected { 0 } else { 1 }),
-                elapsed: None,
-            })
-        })
-        .is_err();
+    let log_failed = log();
     shared
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -217,6 +223,29 @@ mod tests {
     use lanlink_core::ipc::peer_events::PeerEvent;
     use lanlink_core::ipc::subscription::FixtureEvent;
     use lanlink_core::peer_table::{ChangeKind, PeerChange, PeerKey};
+
+    #[test]
+    fn disconnect_is_visible_before_logging_finishes() {
+        let shared = Mutex::new(Update {
+            link: Link::Connected,
+            peer_changed: true,
+            ..Update::default()
+        });
+        let lost = Link::Failed(ReceiveError::Disconnected);
+        transition_with(&shared, lost, || {
+            let observed = shared.try_lock().unwrap().take();
+            assert_eq!(observed.link, lost);
+            assert!(observed.resync && !observed.peer_changed);
+            true
+        });
+        let after = shared.lock().unwrap().take();
+        assert!(after.log_failed && !after.resync);
+        transition_with(&shared, lost, || panic!("duplicate log"));
+        transition_with(&shared, Link::Connected, || false);
+        let restored = shared.lock().unwrap().take();
+        assert_eq!(restored.link, Link::Connected);
+        assert!(restored.resync && !restored.log_failed);
+    }
 
     #[test]
     fn reconnect_is_sticky_and_invalidates_prior_peer_signal() {
