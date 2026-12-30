@@ -750,6 +750,9 @@ pub fn probe() -> std::process::ExitCode {
     }
 }
 
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) mod draft_ipc;
+
 #[cfg(test)]
 mod tests {
     use super::*;
