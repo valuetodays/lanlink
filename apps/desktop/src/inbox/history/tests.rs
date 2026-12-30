@@ -53,6 +53,8 @@ fn three_sends_two_replies_and_exact_peer_switch() {
     assert!(inbox.apply(Update::Message(incoming(other.clone(), 9))));
     assert_eq!(inbox.count(&key()), 2);
     assert_eq!(inbox.count(&other), 1);
+    assert_eq!(inbox.peers().filter(|peer| **peer == key()).count(), 5);
+    assert_eq!(inbox.peers().filter(|peer| **peer == other).count(), 1);
     let rows = &inbox.history.rows;
     assert_eq!(rows.len(), 6);
     for (index, status) in results.into_iter().enumerate() {

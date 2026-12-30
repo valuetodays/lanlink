@@ -1465,6 +1465,68 @@ mod tests {
     }
 
     #[test]
+    fn sidebar_click_restores_parked_retry_despite_device_filter() {
+        let ctx = egui::Context::default();
+        let (mut panel, first, second) = limited_panel(&ctx);
+        assert_eq!(panel.threads().count(), 0);
+        let fresh = snapshot(&[PeerState::Online; 2]);
+        let name = fresh.rows()[0].display_name();
+        let label = format!("[Draft] {name}\n{}", first.endpoint);
+        panel.list.query = "no matches".into();
+        accept_view(&mut panel, DeviceView::Snapshot(fresh));
+        assert!(panel.list.indices().is_empty());
+        assert!(panel.conversation.is_none());
+        panel.conversation = Some(second.clone());
+        panel.draft.bind(&ctx, Some(&second));
+        panel.remember_current();
+        assert_eq!(panel.threads().count(), 2);
+        let mut frame = |events| {
+            let input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    panel.sidebar(ui, 320.0);
+                });
+            })
+        };
+        let output = frame(vec![]);
+        crate::inbox::tests::click(&output, &label, |events| {
+            frame(events);
+        });
+        assert_eq!(panel.conversation.as_ref(), Some(&first));
+        assert!(panel.draft.text_for(&first) == Some("pending"));
+        assert!(panel.draft.retrying());
+        assert!(panel.draft.has_text(&second));
+        assert!(panel.draft.text_for(&second).is_none());
+    }
+
+    #[test]
+    fn sidebar_bounds_empty_chats_and_rejects_replaced_keys() {
+        let mut panel = DevicesPanel::default();
+        let fresh = snapshot(&[PeerState::Online; 17]);
+        let mut rows = fresh.rows().to_vec();
+        accept_view(&mut panel, DeviceView::Snapshot(fresh));
+        for row in &rows {
+            panel.conversation = Some(row.key.clone());
+            panel.remember_current();
+        }
+        assert_eq!(panel.threads().count(), 16);
+        assert!(panel.threads().all(|row| row.key != rows[0].key));
+        panel.reading.view = DeviceView::Checking;
+        assert_eq!(panel.threads().count(), 0);
+        rows[1].key.sender_host.push(b'x');
+        let endpoint = rows[1].key.endpoint;
+        accept_view(&mut panel, DeviceView::Snapshot(snapshot_rows(rows)));
+        assert_eq!(panel.threads().count(), 15);
+        assert!(panel.threads().all(|row| row.key.endpoint != endpoint));
+        panel.invalidate();
+        assert!(panel.recent.is_empty());
+        assert_eq!(panel.threads().count(), 0);
+    }
+
+    #[test]
     fn resource_limit_parks_drafts_until_exact_keys_are_rechecked() {
         let ctx = egui::Context::default();
         let (mut panel, first, second) = limited_panel(&ctx);
