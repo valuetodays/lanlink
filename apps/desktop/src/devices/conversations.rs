@@ -30,9 +30,34 @@ impl DevicesPanel {
             .filter_map(|key| self.row_for(key))
     }
 
+    pub(super) fn next_unread(&self) -> Option<&PeerKey> {
+        let current = self.conversation.as_ref()?;
+        self.threads()
+            .map(|row| &row.key)
+            .filter(|key| *key != current && self.inbox.unread(key) > 0)
+            .min_by_key(|key| (*key < current, *key))
+    }
+
     pub(super) fn sidebar(&mut self, ui: &mut egui::Ui, height: f32) {
+        let next = self.next_unread();
         let mut target = None;
-        ui.heading("Chats");
+        ui.horizontal(|ui| {
+            ui.heading("Chats");
+            let id = next.map(|key| {
+                (
+                    key.interface_scope,
+                    key.endpoint,
+                    &key.sender_name,
+                    &key.sender_host,
+                )
+            });
+            ui.push_id(("next_unread", id), |ui| {
+                let button = egui::Button::new("Next unread");
+                if ui.add_enabled(next.is_some(), button).clicked() {
+                    target = next.cloned();
+                }
+            });
+        });
         egui::ScrollArea::vertical()
             .id_salt("chat_list")
             .max_height(height)
@@ -57,6 +82,9 @@ impl DevicesPanel {
                         &key.sender_host,
                     );
                     let response = ui.push_id(id, |ui| ui.selectable_label(selected, label));
+                    if target.as_ref() == Some(key) {
+                        response.inner.scroll_to_me(Some(egui::Align::Center));
+                    }
                     let details = format!(
                         "{} @ {}\n{} / scope {}",
                         row.display_name(),

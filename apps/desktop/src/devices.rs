@@ -1501,6 +1501,101 @@ mod tests {
         assert!(panel.draft.text_for(&second).is_none());
     }
 
+    fn unread_frame(
+        ctx: &egui::Context,
+        panel: &mut DevicesPanel,
+        events: Vec<egui::Event>,
+    ) -> egui::FullOutput {
+        let input = egui::RawInput {
+            events,
+            ..Default::default()
+        };
+        ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                ui.set_width(180.0);
+                panel.sidebar(ui, 60.0);
+            });
+        })
+    }
+
+    #[test]
+    fn next_unread_wraps_by_exact_key_and_ignores_missing_peers() {
+        use crate::inbox::tests::receive_for_sidebar;
+        let mut panel = DevicesPanel::default();
+        let mut rows = snapshot(&[PeerState::Online; 3]).rows().to_vec();
+        rows[1].key.endpoint = rows[0].key.endpoint;
+        rows[1].key.sender_host.push(b'x');
+        let fresh = snapshot_rows(rows);
+        let a = fresh.rows()[0].key.clone();
+        let b = fresh.rows()[1].key.clone();
+        let c = fresh.rows()[2].key.clone();
+        accept_view(&mut panel, DeviceView::Snapshot(fresh));
+        panel.conversation = Some(a.clone());
+        receive_for_sidebar(&mut panel.inbox, &a, 1);
+        assert!(panel.next_unread().is_none());
+        let mut missing = a.clone();
+        missing.sender_name.push(b'y');
+        receive_for_sidebar(&mut panel.inbox, &missing, 2);
+        assert!(panel.next_unread().is_none());
+        receive_for_sidebar(&mut panel.inbox, &c, 3);
+        receive_for_sidebar(&mut panel.inbox, &b, 4);
+        assert_eq!(panel.next_unread(), Some(&b));
+        panel.conversation = Some(b);
+        assert_eq!(panel.next_unread(), Some(&c));
+        panel.conversation = Some(c);
+        assert_eq!(panel.next_unread(), Some(&a));
+        panel.reading.view = DeviceView::Checking;
+        assert!(panel.next_unread().is_none());
+        panel.invalidate();
+        assert_eq!(panel.inbox.unread(&a), 0);
+    }
+
+    #[test]
+    fn next_unread_click_preserves_retry_and_does_not_mark_read() {
+        use crate::inbox::tests::{click, receive_for_sidebar};
+        let ctx = egui::Context::default();
+        let (mut panel, a, b) = limited_panel(&ctx);
+        let fresh = snapshot(&[PeerState::Online; 2]);
+        panel.list.query = "no matches".into();
+        accept_view(&mut panel, DeviceView::Snapshot(fresh));
+        panel.conversation = Some(a.clone());
+        panel.draft.bind(&ctx, Some(&a));
+        receive_for_sidebar(&mut panel.inbox, &b, 1);
+        let output = unread_frame(&ctx, &mut panel, vec![]);
+        click(&output, "Next unread", |events| {
+            unread_frame(&ctx, &mut panel, events);
+        });
+        assert_eq!(panel.conversation.as_ref(), Some(&b));
+        assert!(panel.draft.has_text(&a));
+        assert!(panel.draft.text_for(&b) == Some("pending"));
+        assert!(panel.draft.retrying());
+        assert_eq!(panel.inbox.unread(&b), 1);
+        assert!(panel.next_unread().is_none());
+    }
+
+    #[test]
+    fn next_unread_does_not_retarget_a_held_click() {
+        use crate::inbox::tests::{click, receive_for_sidebar};
+        let ctx = egui::Context::default();
+        let mut panel = DevicesPanel::default();
+        let fresh = snapshot(&[PeerState::Online; 3]);
+        let a = fresh.rows()[0].key.clone();
+        let b = fresh.rows()[1].key.clone();
+        let c = fresh.rows()[2].key.clone();
+        accept_view(&mut panel, DeviceView::Snapshot(fresh));
+        panel.conversation = Some(a.clone());
+        receive_for_sidebar(&mut panel.inbox, &c, 1);
+        let output = unread_frame(&ctx, &mut panel, vec![]);
+        click(&output, "Next unread", |events| {
+            unread_frame(&ctx, &mut panel, events);
+            if panel.inbox.unread(&b) == 0 {
+                receive_for_sidebar(&mut panel.inbox, &b, 2);
+            }
+        });
+        assert_eq!(panel.conversation.as_ref(), Some(&a));
+        assert_eq!(panel.next_unread(), Some(&b));
+    }
+
     #[test]
     fn sidebar_bounds_empty_chats_and_rejects_replaced_keys() {
         let mut panel = DevicesPanel::default();
