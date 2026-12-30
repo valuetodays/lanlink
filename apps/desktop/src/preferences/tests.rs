@@ -332,4 +332,72 @@ mod settings {
         assert!(window.alerts && !window.session.editing());
         assert_eq!(window.session.current.value.nickname, "external");
     }
+
+    #[test]
+    fn failed_reloads_keep_edits_and_cancel_preserves_live_values() {
+        let mut window = Window::new();
+        window.press("Settings");
+        window.draft().nickname = "saved".into();
+        window.press("Save settings");
+        window.finish();
+        window.alerts = true;
+        window.press("Settings");
+        window.draft().nickname = "pending".into();
+        window.draft().theme = Theme::Dark;
+        let file = window.root.path().join("settings.json");
+        let broken = br#"{"version":1,"nickname":"#;
+        fs::write(&file, broken).unwrap();
+        window.press("Save settings");
+        window.finish();
+        assert_eq!(window.session.error, Some(Failure::Changed));
+        window.press("Reload from disk");
+        window.finish();
+        assert_eq!(window.session.error, Some(Failure::Invalid));
+        assert_eq!(fs::read(&file).unwrap(), broken);
+        assert_eq!(window.draft().nickname, "pending");
+
+        let future = br#"{"extra":true,"version":2,"message_alerts":false}"#;
+        fs::write(&file, future).unwrap();
+        window.press("Reload from disk");
+        window.finish();
+        assert_eq!(window.session.error, Some(Failure::Version));
+        assert_eq!(window.draft().nickname, "pending");
+        assert!(window.draft().theme == Theme::Dark);
+        window.press("Cancel");
+        assert!(window.alerts && !window.ctx.style().visuals.dark_mode);
+        assert_eq!(window.session.current.value.nickname, "saved");
+        window.session.start(false, false);
+        assert!(window.session.work.is_none());
+        assert_eq!(fs::read(&file).unwrap(), future);
+
+        let fixed = br#"{"version":1,"nickname":"repaired","theme":"dark"}"#;
+        fs::write(&file, fixed).unwrap();
+        window.press("Reload preferences from disk");
+        window.finish();
+        assert!(window.session.error.is_none() && !window.alerts);
+        assert!(window.ctx.style().visuals.dark_mode);
+        assert_eq!(window.session.current.value.nickname, "repaired");
+        let reopened = Session::open(Some(&window.root.0));
+        assert!(reopened.error.is_none());
+        assert!(reopened.current.value == window.session.current.value);
+        assert_eq!(fs::read(&file).unwrap(), fixed);
+    }
+
+    #[test]
+    fn reload_warns_only_when_alert_choice_is_unsaved() {
+        let mut window = Window::new();
+        window.session.error = Some(Failure::Access);
+        let warning = |output: egui::FullOutput| {
+            output.shapes.iter().any(|shape| {
+                let label = "Reload will replace your unsaved alert choice.";
+                matches!(&shape.shape, egui::Shape::Text(t) if t.galley.text() == label)
+            })
+        };
+        assert!(!warning(window.frame(vec![])));
+        window.press("New message alerts (no preview)");
+        assert!(warning(window.frame(vec![])));
+        window.press("New message alerts (no preview)");
+        assert!(!warning(window.frame(vec![])));
+        assert!(!window.root.path().exists());
+    }
 }

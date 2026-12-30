@@ -87,3 +87,44 @@ fn styles_apply_without_accumulating_scale_and_restore_defaults() {
     assert_eq!(body(), original);
     assert!(!ctx.style().visuals.dark_mode);
 }
+
+#[test]
+fn future_schema_is_not_reported_as_a_damaged_v1_file() {
+    for bytes in [
+        r#"{"version":2,"extra":{"nested":[true]}}"#,
+        r#"{"theme":{"mode":"auto"},"version":9}"#,
+        r#"{"message_alerts":"enabled","version":3}"#,
+    ] {
+        assert!(matches!(
+            Preferences::decode(bytes.as_bytes()),
+            Err(Failure::Version)
+        ));
+    }
+}
+
+#[test]
+fn version_diagnostics_never_accept_invalid_input() {
+    for bytes in [
+        r#"{"version":1,"extra":true}"#,
+        r#"{"version":1,"theme":{}}"#,
+        r#"{"version":2,"version":1}"#,
+        r#"{"version":2,"version":2}"#,
+        r#"{"version":"2","extra":true}"#,
+        r#"{"version":2.5}"#,
+        r#"{"version":2,"extra":"#,
+        r#"{"version":2} trailing"#,
+        r#"[2]"#,
+    ] {
+        assert!(matches!(
+            Preferences::decode(bytes.as_bytes()),
+            Err(Failure::Invalid)
+        ));
+    }
+    let mut bad = br#"{"version":2,"extra":"x"}"#.to_vec();
+    let index = bad.iter().rposition(|b| *b == b'x').unwrap();
+    bad[index] = 0xff;
+    assert!(matches!(Preferences::decode(&bad), Err(Failure::Invalid)));
+    let mut large = br#"{"version":2}"#.to_vec();
+    large.resize(LIMIT + 1, b' ');
+    assert!(matches!(Preferences::decode(&large), Err(Failure::Invalid)));
+}

@@ -84,6 +84,23 @@ fn local_directory(value: &str) -> bool {
     !path.components().any(|part| part == Component::ParentDir)
 }
 
+// Only classify an already rejected document. Never load preferences from
+// the permissive header or treat an unsupported schema as a damaged v1 file.
+fn decode_failure(bytes: &[u8]) -> Failure {
+    #[derive(Deserialize)]
+    struct Header {
+        version: u32,
+    }
+
+    let Ok(json) = std::str::from_utf8(bytes) else {
+        return Failure::Invalid;
+    };
+    match serde_json::from_str::<Header>(json) {
+        Ok(header) if header.version != 1 => Failure::Version,
+        _ => Failure::Invalid,
+    }
+}
+
 impl Preferences {
     pub(super) fn invalid_field(&self) -> Option<&'static str> {
         if !clean(&self.nickname, 64) {
@@ -122,7 +139,7 @@ impl Preferences {
         if bytes.iter().find(|b| !b.is_ascii_whitespace()) != Some(&b'{') {
             return Err(Failure::Invalid);
         }
-        let value: Self = serde_json::from_slice(bytes).map_err(|_| Failure::Invalid)?;
+        let value: Self = serde_json::from_slice(bytes).map_err(|_| decode_failure(bytes))?;
         value.validate()?;
         Ok(value)
     }
