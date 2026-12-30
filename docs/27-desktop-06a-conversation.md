@@ -190,3 +190,11 @@
 - 常规测试两轮均为 [Windows 2022](https://github.com/valuetodays/lanlink/actions/runs/52657866466/job/162958587934) 134 项通过、[Ubuntu 22.04](https://github.com/valuetodays/lanlink/actions/runs/52657866466/job/162958587683) 138 项通过、Ubuntu 另 8 项常规忽略。新增 search_keeps_focus_and_edits_across_refresh_and_busy_refusal 两平台均通过。
 - egui 合成输入依次跨完整快照、等待中的两帧、资源受限帧。延迟工作线程由有界通道控制。等待和拒绝时投影为空，编辑未发起查询。新快照按最终条件只显示第二行，焦点、Online 和 Endpoint 保留。此项使用合成结果，未覆盖真实中文输入法。
 - [PR 私网](https://github.com/valuetodays/lanlink/actions/runs/52655541384/job/162950953496) 和 [Main 私网](https://github.com/valuetodays/lanlink/actions/runs/52657866466/job/162958587921) 均再次记录 Desktop 06G busy=2 restored=2 enter=2 cli=1。设备快照策略和正式日志不变。后续优先复核会话切换与未读提示。P02 #249、P03 #535/#224 不变，实机继续暂缓，两个阶段保持开放。
+
+## 22. Desktop 06H 切换会话时保护横向裁剪的未读提示（实施前）
+
+基线 37a02939。§14 按最后一行底边判断纵向可见，横向只检查滚动区与父级有交集。当仅露出气泡左侧边距时，收件正文完全不可见，仍可能清空角标并消费通知。若末行是发件，不能用发件替代收件判断。
+
+1. 在 inbox/history/tests.rs 复用同一 egui 上下文，准备同端点、仅主机名不同的 A/B、两份不同的待确认重发草稿及两条未读。A 仅露出左侧 4 个逻辑像素时两侧均应未读，切到完整 B 只清 B。再回到 A，验证草稿、重发确认、通知以及末行是发件时的裁剪保护，解除裁剪后才清 A。
+2. 在 inbox/history.rs 复用正文控件实际布局矩形，按当前完整键的最新未读收件判断横向交集。维持原有焦点、交互、底部可见和会话级清除原则。无新持久状态、IPC、日志或已读回执。不推断其他窗口遮挡或用户确实阅读。
+3. 以双平台 egui 回归、既有垂直裁剪及 Linux 私网 06G 为门禁。核对 PR、独立 Main 产品和 Desktop 作业，固定候选及实机边界不变。
