@@ -296,3 +296,11 @@
 - 两轮均执行格式、严格 Clippy 与 `cargo test --manifest-path apps/desktop/Cargo.toml --locked`。[Windows 2022](https://github.com/valuetodays/lanlink/actions/runs/52769747724/job/163331190745) 常规 156 项通过，[Ubuntu 22.04](https://github.com/valuetodays/lanlink/actions/runs/52769747724/job/163331190776) 常规 160 项通过、8 项忽略。
 - latest_restores_following_after_reading_and_switching_peers 使用同端点不同主机键各 16 条合成收件。滚轮上翻后追加收件、切到另一会话再切回，两次偏移与上翻稳定位置的差值均小于 1 个 egui 逻辑点。点击 Latest 后本帧仍有未读，失焦绘制到底仍保留，聚焦可见后清除。再追加一条验证底部位置继续增加且未读清零。
 - 两轮 [Linux 06G](https://github.com/valuetodays/lanlink/actions/runs/52769747724/job/163331190812) 均为 `busy=2 restored=2 enter=2 cli=1`，双平台 IPC 稳定性和自有 Daemon 强退重连通过。Latest 使用合成 egui 输入验证，未在真实私网或物理桌面操作该按钮。布局变化、历史淘汰和实机 DPI 不在位置断言范围内。固定候选 P02 #249、P03 #535/#224 不变，实机暂缓。
+
+## 34. Desktop 06N 手动重发删空后的确认保护（实施前）
+
+基线 54621541。Retry 将可重试记录放入精确设备的空草稿。draft.rs 的 finish_edit 在正文变空时取消重发标记，但普通删除不会重置编辑器的撤销历史。需核查同一编辑器中恢复正文后，Enter 是否会被当作普通发送。
+
+1. 先在 draft/input/tests.rs 注入真实 egui 全选、删除、撤销或重新粘贴和 Enter。核对恢复的正文与编辑器返回的发送意图，不连接 Daemon，不发网络报文。先记录双平台复现，失败版本不合并。
+2. 若复现，重发确认应跟随本次编辑，普通删除不解除。空稿提供明确退出重发入口，重置撤销历史并允许普通新稿使用 Enter。保留非空稿 Clear draft、提交和切换时的原有清理规则，空稿不跨设备保存。拒绝提示、输入法、资源上限、断开清理、在线授权与 Send again 显式确认保持不变。
+3. 原样复跑复现用例，补充主动退出与普通草稿正例。PR 和独立 main 双平台产品与 Desktop CI，复用 06C 手动重发、06G 竞争和 06I 断开回归。未开展实机验收，候选、调度和日志不改。
