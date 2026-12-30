@@ -160,3 +160,46 @@ fn retry_never_accepts_plain_enter_as_confirmation() {
     assert!(editor.draft.retrying());
     assert!(editor.ready() == Some("again"));
 }
+
+fn shortcut(key: Key, modifiers: Modifiers) -> Vec<Event> {
+    [true, false]
+        .into_iter()
+        .map(|pressed| Event::Key {
+            key,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers,
+        })
+        .collect()
+}
+
+fn emptied_retry() -> Editor {
+    let mut editor = Editor::new();
+    editor.draft.submitted(&editor.ctx);
+    assert!(editor.draft.stage_retry(&editor.ctx, &editor.peer, "again"));
+    editor.frame(vec![]);
+    editor.ctx.memory_mut(|m| m.request_focus(editor_id()));
+    assert!(!editor.frame(shortcut(Key::A, Modifiers::COMMAND)));
+    assert!(!editor.frame(shortcut(Key::Backspace, Modifiers::NONE)));
+    assert!(editor.ready() == Some(""));
+    editor
+}
+
+#[test]
+fn retry_undo_after_deletion_still_requires_confirmation() {
+    let mut editor = emptied_retry();
+    assert!(!editor.frame(shortcut(Key::Z, Modifiers::COMMAND)));
+    assert!(editor.ready() == Some("again"));
+    assert!(!editor.frame(tap(Modifiers::NONE)));
+    assert!(editor.draft.retrying());
+}
+
+#[test]
+fn retry_paste_after_deletion_still_requires_confirmation() {
+    let mut editor = emptied_retry();
+    assert!(!editor.frame(vec![Event::Paste("again".into())]));
+    assert!(editor.ready() == Some("again"));
+    assert!(!editor.frame(tap(Modifiers::NONE)));
+    assert!(editor.draft.retrying());
+}
