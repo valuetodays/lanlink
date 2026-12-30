@@ -262,3 +262,11 @@
 - 两轮均经格式、严格 Clippy 和 `cargo test --manifest-path apps/desktop/Cargo.toml --locked`。[Windows 2022](https://github.com/valuetodays/lanlink/actions/runs/52728713280/job/163192482838) 常规 152 项通过，[Ubuntu 22.04](https://github.com/valuetodays/lanlink/actions/runs/52728713280/job/163192482861) 156 项通过、常规忽略 8 项。sidebar_click_restores_parked_retry_despite_device_filter 在两次合成资源拒绝后手动恢复快照，设备过滤无匹配，向左栏注入 egui 按下和释放事件，验证切换及两份待确认稿保护。sidebar_bounds_empty_chats_and_rejects_replaced_keys 验证 17 个空会话保留 16 个、刷新中不可用、同端点换主机键及失效清理。既有三发与回信测试增加收发键计数断言，裁剪未读回归通过。
 - [Ubuntu 06G 原生竞争](https://github.com/valuetodays/lanlink/actions/runs/52728713280/job/163192482678) 两轮均为 `busy=2 restored=2 enter=2 cli=1`。两平台自有 Daemon 强退重连、重启前后 CLI 文本拒绝及 IPC 稳定性作业通过。06G 使用既有会话入口，未在私网专项中加入左栏点击。合成面板点击不能证明实机窗口布局、窄屏或 DPI 体验。
 - 沿用关闭窗口丢弃当前稿规则。无原生多窗、自动发送或日志字段变更。C01、C08 仍部分覆盖。P02 #249、P03 #535/#224 保留，实机暂缓。
+
+## 30. Desktop 06L 定位其他未读会话（实施前）
+
+以 a3059ec2 为基线。06K 的未读标记可能在左栏可视范围之外。消息区已有按完整设备键隔离的滚动状态，沿用现有位置和清未读条件。
+
+1. 在 Chats 标题旁提供 Next unread。按左栏完整 PeerKey 顺序选择当前键之后第一个有本地未读的其他会话，末尾回绕。没有目标时禁用。只查已接受快照确认的会话，独立于设备筛选。按钮身份绑定目标完整键，避免按下至释放之间目标变化时选错人。
+2. 仅显式点击才切换并将目标行滚入左栏视野。复用 06K 的点击取消、详情关闭、草稿绑定及重发确认。导航不清角标、不强制消息区滚到底、不触发授权、发送或刷新。沿用现有日志及通知设置。
+3. 在 devices 和 inbox 测试中使用合成收件与 egui 指针事件，验证回绕、仅当前未读、同端点异键、刷新失效、按下后目标变化、草稿和角标保护。PR 与独立 main 运行双平台产品、Desktop 及既有 06G。实机滚动、DPI 与跨设备体验暂缓。
