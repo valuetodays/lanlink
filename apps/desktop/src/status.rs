@@ -11,6 +11,7 @@ use std::time::Instant;
 pub enum Status {
     Idle,
     Checking,
+    Stale,
     Running,
     Failed(ErrorCode),
 }
@@ -20,8 +21,9 @@ impl Status {
         match self {
             Self::Idle => "Not checked",
             Self::Checking => "Checking...",
+            Self::Stale => "Connection changed. Refresh status.",
             Self::Running => "Daemon running (last check)",
-            Self::Failed(ErrorCode::NotRunning) => "Daemon not running",
+            Self::Failed(ErrorCode::NotRunning) => "Daemon not running (last check)",
             Self::Failed(ErrorCode::AccessDenied) => "Access denied",
             Self::Failed(ErrorCode::Timeout) => "Connection timed out",
             Self::Failed(ErrorCode::InvalidFrame) => "Invalid IPC response",
@@ -128,18 +130,30 @@ impl StatusPanel {
         }
     }
 
+    pub fn invalidate(&mut self) {
+        // Only an explicit refresh can replace this state. Keep the slot
+        // occupied until the previous worker has returned or disconnected.
+        self.reading.status = Status::Stale;
+    }
+
     pub fn poll(&mut self) {
         let Some(rx) = &self.pending else {
             return;
         };
         match rx.try_recv() {
             Ok(reading) => {
-                self.reading = reading;
+                if self.reading.status == Status::Stale {
+                    self.reading.log_failed |= reading.log_failed;
+                } else {
+                    self.reading = reading;
+                }
                 self.pending = None;
             }
             Err(TryRecvError::Empty) => {}
             Err(TryRecvError::Disconnected) => {
-                self.reading.status = Status::Failed(ErrorCode::Internal);
+                if self.reading.status != Status::Stale {
+                    self.reading.status = Status::Failed(ErrorCode::Internal);
+                }
                 self.pending = None;
             }
         }
@@ -196,6 +210,49 @@ mod tests {
         panel.poll();
         assert!(!panel.busy());
         assert_eq!(panel.reading.status, Status::Failed(ErrorCode::Internal));
+    }
+
+    #[test]
+    fn reconnect_discards_late_status_but_retains_logging_failure() {
+        let mut panel = StatusPanel::default();
+        panel.reading.status = Status::Failed(ErrorCode::NotRunning);
+        panel.invalidate();
+        assert_eq!(panel.reading.status, Status::Stale);
+        let (tx, rx) = sync_channel(1);
+        panel.pending = Some(rx);
+        panel.reading.status = Status::Checking;
+        panel.invalidate();
+        panel.poll();
+        assert!(panel.busy());
+        assert!(!panel.refresh_with(|| panic!("overlapping status worker")));
+        tx.send(Reading {
+            status: Status::Running,
+            log_failed: true,
+        })
+        .unwrap();
+        panel.poll();
+        assert_eq!(panel.reading.status, Status::Stale);
+        assert!(panel.reading.log_failed && !panel.busy());
+        assert!(panel.refresh_with(|| Reading {
+            status: Status::Running,
+            log_failed: false,
+        }));
+        finish(&mut panel);
+        assert_eq!(panel.reading.status, Status::Running);
+        assert!(!panel.reading.log_failed);
+    }
+
+    #[test]
+    fn stale_worker_disconnect_cannot_replace_refresh_guidance() {
+        let mut panel = StatusPanel::default();
+        let (tx, rx) = sync_channel(1);
+        panel.pending = Some(rx);
+        panel.invalidate();
+        panel.invalidate();
+        drop(tx);
+        panel.poll();
+        assert!(!panel.busy());
+        assert_eq!(panel.reading.status, Status::Stale);
     }
 
     #[test]

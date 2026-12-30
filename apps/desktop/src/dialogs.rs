@@ -33,13 +33,17 @@ impl Notice {
         let (severity, guidance) = match reading.status {
             Status::Idle => (Severity::Info, "Refresh status to check the local Daemon."),
             Status::Checking => (Severity::Info, "Waiting for the current status check."),
+            Status::Stale => (
+                Severity::Warning,
+                "Refresh status to check the local Daemon after the connection change.",
+            ),
             Status::Running => (
                 Severity::Info,
                 "The last status check succeeded. This is not a LAN connectivity test.",
             ),
             Status::Failed(ErrorCode::NotRunning) => (
                 Severity::Warning,
-                "Start the local Daemon separately, then refresh status.",
+                "Refresh status before starting a local Daemon separately.",
             ),
             Status::Failed(ErrorCode::AccessDenied) => (
                 Severity::Error,
@@ -214,6 +218,14 @@ mod tests {
 
     fn reading(status: Status, log_failed: bool) -> Reading {
         Reading { status, log_failed }
+    }
+
+    #[test]
+    fn stale_reading_only_recommends_a_fresh_check() {
+        let notice = Notice::from_reading(reading(Status::Stale, true));
+        assert_eq!(notice.severity, Severity::Warning);
+        assert!(notice.log_failed && notice.guidance.starts_with("Refresh status"));
+        assert!(!notice.guidance.contains("Start"));
     }
 
     #[test]
