@@ -270,3 +270,12 @@
 1. 在 Chats 标题旁提供 Next unread。按左栏完整 PeerKey 顺序选择当前键之后第一个有本地未读的其他会话，末尾回绕。没有目标时禁用。只查已接受快照确认的会话，独立于设备筛选。按钮身份绑定目标完整键，避免按下至释放之间目标变化时选错人。
 2. 仅显式点击才切换并将目标行滚入左栏视野。复用 06K 的点击取消、详情关闭、草稿绑定及重发确认。导航不清角标、不强制消息区滚到底、不触发授权、发送或刷新。沿用现有日志及通知设置。
 3. 在 devices 和 inbox 测试中使用合成收件与 egui 指针事件，验证回绕、仅当前未读、同端点异键、刷新失效、按下后目标变化、草稿和角标保护。PR 与独立 main 运行双平台产品、Desktop 及既有 06G。实机滚动、DPI 与跨设备体验暂缓。
+
+## 31. Desktop 06L 双平台自动化证据
+
+[PR #261](https://github.com/valuetodays/lanlink/pull/261) 在设计 88a2bf6e 后提交实现和回归 0eeb361b。PR 合成 7a4125e2 的[产品 #696](https://github.com/valuetodays/lanlink/actions/runs/52747795035) 和 [Desktop #317](https://github.com/valuetodays/lanlink/actions/runs/52747794933) 通过。独立 main `e0ff20b1768e547489f87bd35fbcddc7f607e9bb` 的[产品 #697](https://github.com/valuetodays/lanlink/actions/runs/52750731982) 和 [Desktop #318](https://github.com/valuetodays/lanlink/actions/runs/52750732023) 八个作业均通过。
+
+- 两轮均运行格式、严格 Clippy 和 `cargo test --manifest-path apps/desktop/Cargo.toml --locked`。[Windows 2022](https://github.com/valuetodays/lanlink/actions/runs/52750732023/job/163266737242) 常规 155 项通过，[Ubuntu 22.04](https://github.com/valuetodays/lanlink/actions/runs/52750732023/job/163266737189) 159 项通过、常规忽略 8 项。
+- 三项 next_unread 测试通过。完整键排序覆盖同端点不同主机、末尾回绕、仅当前未读、缺失键和刷新失效。左栏 egui 点击覆盖设备过滤无匹配、资源拒绝后手动恢复的两份草稿及重试确认，绘制消息区前仍保留角标。按下和释放之间注入排序更靠前的新收件，原会话保持不变，再次定位才使用新目标。
+- 两轮 [Ubuntu 06G](https://github.com/valuetodays/lanlink/actions/runs/52750732023/job/163266737289) 均为 `busy=2 restored=2 enter=2 cli=1`。双平台 IPC 稳定性、自有 Daemon 强退重连和重启前后 CLI 文本拒绝通过。06G 沿用原入口，未在私网中点击新按钮。
+- 左栏请求滚动到目标，右侧保留完整键隔离的原滚动逻辑。未测量最终像素位置、真实窗口缩放或跨设备体验。未改变通知、授权、日志与调度。固定候选 P02 #249、P03 #535/#224 不变，两阶段实机验收暂缓。
