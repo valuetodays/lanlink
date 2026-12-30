@@ -234,3 +234,14 @@
 1. 在 watch.rs 抽出可控制的日志回调，先复现旧顺序。模拟 UI 在日志尚未返回时取值，检查已连接转失败必须立即提供断开、清除旧 peer_changed、只消费一次 resync。回调在锁外执行，完成后只补日志结果，不能重复清理或丢弃未消费的变化。初次连接、重复失败去重、2 秒重连间隔和原日志字段不变。
 2. 在 live_devices.rs 与 toast.rs 区分连续连接和 Connected → 断开 → Connected 的合并更新。只在 resync 确认重连时提示设备更新已恢复、聊天记录和草稿已清空。沿用原单条临时提示，不自动恢复文本订阅、发送、授权或打开会话。保持原查询槽和全量刷新条件。
 3. 双平台单测和 PR、独立 Main 产品及 Desktop 工作流。复核既有真实本机 Daemon 生命周期、迟到结果失效、草稿清理和 Ubuntu 隔离文本回归。回调顺序测试不声称实测磁盘阻塞时长，真实断链与原生通知仍待验收。固定候选不变。
+
+## 27. Desktop 06J 双平台复现与重连证据
+
+[PR #255](https://github.com/valuetodays/lanlink/pull/255) 先记录设计 6bcc5840，再以 6937044e 提取日志回调并保留原顺序。[Windows](https://github.com/valuetodays/lanlink/actions/runs/52696650772/job/163085954141) 和 [Ubuntu](https://github.com/valuetodays/lanlink/actions/runs/52696650772/job/163085953779) 均复现两处失败。回调内取值仍为 Connected，预期为 Failed(Disconnected)。两帧之间断开后恢复的合并更新没有提示。失败版本未合并。
+
+修复 6f127582 使已连接转断开时先发布失效信号，再于锁外写日志，返回后只更新日志故障位。界面在日志中或日志后取值均只消费一次 resync。首尾均连接且 resync 为真时，窗口提示设备更新已重连、聊天与草稿已清空。单纯设备变化不触发该提示。重连仍由同一工作线程执行，日志慢仍可能推迟下一次连接尝试。
+
+- PR 合成 36fe2f4f 的[产品 #683](https://github.com/valuetodays/lanlink/actions/runs/52696983244) 和 [Desktop #310](https://github.com/valuetodays/lanlink/actions/runs/52696983276) 通过。独立 Main `dec2f128165b9a9188aca5a097dcd6a2d7169ee6` 的[产品 #684](https://github.com/valuetodays/lanlink/actions/runs/52699215147) 与 [Desktop #311](https://github.com/valuetodays/lanlink/actions/runs/52699215101) 八个作业全部通过。
+- 两轮常规测试均为 [Windows 2022](https://github.com/valuetodays/lanlink/actions/runs/52699215101/job/163094287586) 146 项通过、[Ubuntu 22.04](https://github.com/valuetodays/lanlink/actions/runs/52699215101/job/163094287208) 150 项通过，Ubuntu 常规另忽略 8 项。包括两项修复回归及新增日志先完成、未消费断开信号仍在的测试。
+- 两平台 watch-probe 和 live-probe 均验证 Daemon 缺席、连接、退出和重连。P03.05A1 强退测试自有 Daemon，重启后 Desktop 重新连接，重启前后 CLI 文本均被拒绝。Ubuntu 共享服务异常退出清理及 [06G](https://github.com/valuetodays/lanlink/actions/runs/52699215101/job/163094287282) 两稿恢复通过。
+- 回调测试验证先后顺序，未测量真实磁盘阻塞。未在真实桌面验证提示可见时间或物理断链。无授权、日志字段、轮询和重试间隔变更。P02 #249、P03 #535/#224 不变，实机暂缓。
