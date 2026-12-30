@@ -226,3 +226,11 @@
 - PR 合成 43e5fef3 的[产品 #673](https://github.com/valuetodays/lanlink/actions/runs/52675050757) 与 [Desktop #304](https://github.com/valuetodays/lanlink/actions/runs/52675050768) 通过。独立 Main `2f8cc0f84d8c652c0d6a590fae7578676e1c7520` 的[产品 #674](https://github.com/valuetodays/lanlink/actions/runs/52677650539) 和 [Desktop #305](https://github.com/valuetodays/lanlink/actions/runs/52677650469) 八个作业全部通过。
 - 两轮原样复跑四项新增用例，常规测试均为 [Windows 2022](https://github.com/valuetodays/lanlink/actions/runs/52677650469/job/163023788437) 139 项通过、[Ubuntu 22.04](https://github.com/valuetodays/lanlink/actions/runs/52677650469/job/163023788140) 143 项通过，Ubuntu 另 8 项常规忽略。两轮 Ubuntu 隔离检查均通过 06C 合成未知记录的真实 IPC 手动重发和独立 ACK、共享服务异常退出清理及 [06G](https://github.com/valuetodays/lanlink/actions/runs/52677650469/job/163023788537) 双稿恢复。
 - 同帧时序使用已就绪的有界通道验证，未在物理断网中复现。ACK 不证明身份、送达或已读。未修改默认日志、重试、调度和授权，固定候选不变，P02、P03 实机仍暂缓。
+
+## 26. Desktop 06J 断线清理与跨帧重连反馈（实施前）
+
+基线 d0176a4c。沿用 [01B3](25-parallel-development-and-desktop-plan.md) 的单写者 Watch 和合并通知。当前 transition 在文件日志完成后才发布断线，慢日志会延长旧会话可见时间。若两次取值之间断开后已重连，resync 仍触发失效，但首尾均 Connected，原提示函数静默，用户看不到草稿消失的原因。
+
+1. 在 watch.rs 抽出可控制的日志回调，先复现旧顺序。模拟 UI 在日志尚未返回时取值，检查已连接转失败必须立即提供断开、清除旧 peer_changed、只消费一次 resync。回调在锁外执行，完成后只补日志结果，不能重复清理或丢弃未消费的变化。初次连接、重复失败去重、2 秒重连间隔和原日志字段不变。
+2. 在 live_devices.rs 与 toast.rs 区分连续连接和 Connected → 断开 → Connected 的合并更新。只在 resync 确认重连时提示设备更新已恢复、聊天记录和草稿已清空。沿用原单条临时提示，不自动恢复文本订阅、发送、授权或打开会话。保持原查询槽和全量刷新条件。
+3. 双平台单测和 PR、独立 Main 产品及 Desktop 工作流。复核既有真实本机 Daemon 生命周期、迟到结果失效、草稿清理和 Ubuntu 隔离文本回归。回调顺序测试不声称实测磁盘阻塞时长，真实断链与原生通知仍待验收。固定候选不变。
