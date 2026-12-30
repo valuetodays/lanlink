@@ -409,9 +409,8 @@ impl DevicesPanel {
                     self.rebuild_list();
                     if let DeviceView::Snapshot(snapshot) = &self.reading.view {
                         let rows = snapshot.rows();
-                        self.recent.retain(|key| {
-                            rows.binary_search_by(|row| row.key.cmp(key)).is_ok()
-                        });
+                        self.recent
+                            .retain(|key| rows.binary_search_by(|row| row.key.cmp(key)).is_ok());
                         self.draft.retain_saved(|key| {
                             rows.binary_search_by(|row| row.key.cmp(key)).is_ok()
                         });
