@@ -31,7 +31,7 @@ impl Failure {
         match self {
             Self::Access => "Preferences unavailable. Check file access and permissions.",
             Self::Invalid => "Invalid preferences. Repair the file before reloading.",
-            Self::Version => "Unsupported preferences version. Original file preserved.",
+            Self::Version => "Unsupported preferences version. Use a compatible release.",
             Self::Changed => "Preferences changed on disk. Reload before saving.",
             #[cfg(target_os = "linux")]
             Self::Sync => "File replaced but directory sync failed. Reload to check.",
@@ -214,6 +214,9 @@ impl Session {
             ui.small("Updating preferences...");
         } else if let Some(reason) = self.error {
             ui.label(reason.label());
+            if *alerts != self.current.value.message_alerts {
+                ui.small("Reload will replace your unsaved alert choice.");
+            }
             if ui.button("Reload preferences from disk").clicked() {
                 self.start(true, *alerts);
             }
