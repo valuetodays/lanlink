@@ -216,3 +216,13 @@
 1. 先在 inbox/outbox/tests.rs 用有界通道同时准备超时回复和断开信号，单次 poll 检查无正文警告、历史与草稿清理。另验受理后本地到期、Daemon 未知终态、明确失败和 ACK，包含未知后另一条成功。补充资源拒绝的可重试性及文案区分。
 2. 在 inbox.rs 清空前检查 history.rs 有界记录中是否仍有结果未知的发件。复用原警告位，重置不抹除警告，沿用下一次提交时清除的规则。仅提示可能重复，不保留正文、设备键或序号。不为已淘汰记录扩展历史。outbox.rs 分开资源与权限文案，保留 Retry 暂存、明确 Send again 和 Enter 保护。
 3. 使用双平台 PR 和独立 Main 产品及 Desktop 作业，复核原 Linux 私网手动重发、断开与 06G。无主动重发、自动订阅、调度、授权、日志或协议改动。实机与固定候选不变。
+
+## 25. Desktop 06I 复现与自动化证据
+
+[PR #251](https://github.com/valuetodays/lanlink/pull/251) 先记录设计 bb6d8c63，随后只增加四项测试 0e287153。[Windows](https://github.com/valuetodays/lanlink/actions/runs/52674727484/job/163014176859) 和 [Ubuntu](https://github.com/valuetodays/lanlink/actions/runs/52674727484/job/163014176880) 均在四项新增断言失败，其余常规测试分别通过 135 和 139 项。原实现对超时回复与断开同帧、受理后本地到期、Daemon 未知后另一条 ACK 均未保留警告，资源拒绝与权限拒绝显示相同文案。未合并失败版本。
+
+修复 77810057 在清空历史之前检查仍保留的未知发件。只保留原警告位，清空正文和目标，提示重发可能重复。明确提交失败、过期未提交、取消未提交、无 ACK 本地提交和 ACK 匹配均不单独触发未知警告。资源拒绝提示稍后再试，仍需手动确认。已淘汰的记录不参与判断。
+
+- PR 合成 43e5fef3 的[产品 #673](https://github.com/valuetodays/lanlink/actions/runs/52675050757) 与 [Desktop #304](https://github.com/valuetodays/lanlink/actions/runs/52675050768) 通过。独立 Main `2f8cc0f84d8c652c0d6a590fae7578676e1c7520` 的[产品 #674](https://github.com/valuetodays/lanlink/actions/runs/52677650539) 和 [Desktop #305](https://github.com/valuetodays/lanlink/actions/runs/52677650469) 八个作业全部通过。
+- 两轮原样复跑四项新增用例，常规测试均为 [Windows 2022](https://github.com/valuetodays/lanlink/actions/runs/52677650469/job/163023788437) 139 项通过、[Ubuntu 22.04](https://github.com/valuetodays/lanlink/actions/runs/52677650469/job/163023788140) 143 项通过，Ubuntu 另 8 项常规忽略。两轮 Ubuntu 隔离检查均通过 06C 合成未知记录的真实 IPC 手动重发和独立 ACK、共享服务异常退出清理及 [06G](https://github.com/valuetodays/lanlink/actions/runs/52677650469/job/163023788537) 双稿恢复。
+- 同帧时序使用已就绪的有界通道验证，未在物理断网中复现。ACK 不证明身份、送达或已读。未修改默认日志、重试、调度和授权，固定候选不变，P02、P03 实机仍暂缓。
