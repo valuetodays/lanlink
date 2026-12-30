@@ -217,6 +217,10 @@ impl Inbox {
         self.history.take_alert(self.alerts)
     }
 
+    pub fn peers(&self) -> impl Iterator<Item = &PeerKey> {
+        self.history.peers()
+    }
+
     pub fn unread(&self, key: &PeerKey) -> usize {
         self.history.unread(key)
     }

@@ -85,6 +85,10 @@ impl Draft {
         self.saved.retain(|key, _| keep(key));
     }
 
+    pub fn saved_keys(&self) -> impl Iterator<Item = &PeerKey> {
+        self.saved.keys()
+    }
+
     pub fn has_text(&self, key: &PeerKey) -> bool {
         self.saved.contains_key(key)
             || (self.peer.as_ref() == Some(key) && !self.body.text.is_empty())

@@ -1,4 +1,6 @@
 //! Read-only, complete device observations via the native typed IPC client.
+mod conversations;
+
 use crate::device_list::{DeviceList, Filter, Sort};
 use crate::draft::Draft;
 use crate::inbox::Inbox;
@@ -297,6 +299,7 @@ pub struct DevicesPanel {
     menu: DeviceMenu,
     clicks: RowClicks,
     conversation: Option<PeerKey>,
+    recent: Vec<PeerKey>,
     draft: Draft,
     pub inbox: Inbox,
     toast: Toast,
@@ -317,6 +320,7 @@ impl Default for DevicesPanel {
             menu: DeviceMenu::default(),
             clicks: RowClicks::default(),
             conversation: None,
+            recent: Vec::new(),
             draft: Draft::default(),
             inbox: Inbox::default(),
             toast: Toast::default(),
@@ -405,6 +409,9 @@ impl DevicesPanel {
                     self.rebuild_list();
                     if let DeviceView::Snapshot(snapshot) = &self.reading.view {
                         let rows = snapshot.rows();
+                        self.recent.retain(|key| {
+                            rows.binary_search_by(|row| row.key.cmp(key)).is_ok()
+                        });
                         self.draft.retain_saved(|key| {
                             rows.binary_search_by(|row| row.key.cmp(key)).is_ok()
                         });
@@ -511,6 +518,7 @@ impl DevicesPanel {
     }
 
     fn close_conversation(&mut self) {
+        self.recent.clear();
         self.conversation = None;
         self.draft.discard();
     }
@@ -525,27 +533,9 @@ impl DevicesPanel {
             .id(egui::Id::new("device_conversation"))
             .open(&mut open)
             .collapsible(false)
-            .default_width(420.0)
+            .default_width(640.0)
             .show(ctx, |ui| {
-                if let Some(row) = self.conversation_row() {
-                    ui.label("Unauthenticated observation; not a verified identity.");
-                    ui.label(format!("Name: {}", row.display_name()));
-                    ui.label(format!("Host: {}", row.display_host()));
-                    ui.label(format!("Endpoint: {}", row.key.endpoint));
-                    ui.label(format!("Interface scope: {}", row.key.interface_scope));
-                    ui.label(format!("State: {}", state_label(row.peer.state)));
-                    ui.separator();
-                    let key = row.key.clone();
-                    let online = row.peer.state == PeerState::Online;
-                    if let Some(body) = self.inbox.draw(ui, &key)
-                        && !self.draft.stage_retry(ctx, &key, body)
-                    {
-                        self.toast.show(ToastKind::DraftBusy, Instant::now());
-                    }
-                    self.inbox.compose(ui, &key, online, &mut self.draft);
-                } else {
-                    ui.label("Refreshing device observation...");
-                }
+                self.draw_threads(ui);
             });
         if !open {
             self.close_conversation();
