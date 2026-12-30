@@ -263,4 +263,9 @@ fn snapshot_contention() {
             thread::sleep(Duration::from_millis(5));
         }
     }
+    if std::env::var("LANLINK_06G").as_deref() == Ok("drafts") {
+        expect_command("DRAFTS");
+        let fresh = crate::devices::draft_ipc::verify(devices.native_panel(), &expected);
+        marker(&format!("SNAP {fresh}"));
+    }
 }
