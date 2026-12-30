@@ -203,3 +203,24 @@ fn retry_paste_after_deletion_still_requires_confirmation() {
     assert!(!editor.frame(tap(Modifiers::NONE)));
     assert!(editor.draft.retrying());
 }
+
+#[test]
+fn cancel_empty_retry_forgets_undo_and_allows_a_new_send() {
+    let mut editor = emptied_retry();
+    let output = editor.ctx.run(egui::RawInput::default(), |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            assert!(!editor.draft.draw(ui));
+        });
+    });
+    crate::inbox::tests::click(&output, "Cancel retry", |events| {
+        assert!(!editor.frame(events));
+    });
+    assert!(!editor.draft.retrying());
+    editor.frame(vec![]);
+    editor.ctx.memory_mut(|m| m.request_focus(editor_id()));
+    assert!(!editor.frame(shortcut(Key::Z, Modifiers::COMMAND)));
+    assert!(editor.ready() == Some(""));
+    assert!(!editor.frame(vec![Event::Paste("new".into())]));
+    assert!(editor.ready() == Some("new"));
+    assert!(editor.frame(tap(Modifiers::NONE)));
+}
