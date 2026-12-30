@@ -31,6 +31,13 @@ pub(super) fn incoming(peer: PeerKey, number: u32) -> Incoming {
     }
 }
 
+pub(crate) fn receive_for_sidebar(inbox: &mut Inbox, peer: &PeerKey, number: u32) {
+    if inbox.session.is_none() {
+        assert!(inbox.apply(Update::Accepted(7)));
+    }
+    assert!(inbox.apply(Update::Message(incoming(peer.clone(), number))));
+}
+
 fn until(inbox: &mut Inbox, done: impl Fn(&Inbox) -> bool) {
     let end = Instant::now() + Duration::from_secs(3);
     while !done(inbox) {
