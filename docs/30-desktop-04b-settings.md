@@ -206,3 +206,14 @@ Windows D2c 私有网络正例、普通账户、真实断链、兼容性、跨�
 1. 先在 preferences/model/tests.rs 复现新版字段与类型变化，保留畸形、重复版本、未知字段、非整数版本、超限和错误编码的拒绝。preferences/tests.rs 用临时私有目录、真实后台任务与 egui 操作串联外部改动、保存冲突、失败重载、取消、修复后显式重载和重新打开。
 2. 保留原 16 KiB 上限、对象检查和 v1 严格校验。仅在解码失败时做只读版本识别，要求完整 UTF-8 JSON 对象、唯一可解析的 u32 版本。识别结果只能选择错误提示，不能生成可用配置。新版引导使用兼容程序。主窗口在错误态且提醒选择未保存时提示重载的影响。设置窗口沿用放弃草稿提示。
 3. 失败时禁止写入和应用部分字段。保留原文件、当前运行值和正在编辑的内容，取消只丢弃编辑，成功重载再使用磁盘值。不引入自动降级、隐式保存、授权或日志内容。双平台 PR 和独立 Main 产品、Desktop 门禁，保留真实桌面与固定候选边界。
+
+## 10. Desktop 04B7 双平台复现与自动化证据
+
+[PR #253](https://github.com/valuetodays/lanlink/pull/253) 先提交设计 b6ee9fe4，再以 4aeb7d27 增加四项测试。旧实现在 [Windows](https://github.com/valuetodays/lanlink/actions/runs/52683890449/job/163044279809) 和 [Ubuntu](https://github.com/valuetodays/lanlink/actions/runs/52683890449/job/163044279818) 各失败三项。新版字段被判为 Invalid，连续重载也显示同一错误，主窗口缺少未保存提醒警告。拒绝异常输入的对照用例在修复前已通过。失败版本未合并。
+
+修复 f8def196 保留严格读取，仅在反序列化失败后识别版本用于错误分类。遇到不支持的版本，保留原件，使用兼容版本打开。请勿直接改低版本号。若临时提醒选择与已加载值不同，主窗口在重载前提示会替换该选择。成功重载会放弃未保存的编辑，失败时保留编辑。其他操作见 [04A §4](29-desktop-04a-preferences.md)。
+
+- PR 合成 1ad3084d 的[产品 #678](https://github.com/valuetodays/lanlink/actions/runs/52684195888) 和 [Desktop #307](https://github.com/valuetodays/lanlink/actions/runs/52684195744) 通过。独立 Main `cb274541a3ad16ef8a8367a2b336085a78278b9c` 的[产品 #679](https://github.com/valuetodays/lanlink/actions/runs/52686470439) 和 [Desktop #308](https://github.com/valuetodays/lanlink/actions/runs/52686470468) 八个作业均通过。
+- 两轮原样复跑，常规测试均为 [Windows 2022](https://github.com/valuetodays/lanlink/actions/runs/52686470468/job/163052680308) 143 项通过，[Ubuntu 22.04](https://github.com/valuetodays/lanlink/actions/runs/52686470468/job/163052679973) 147 项通过、另 8 项常规忽略。两平台四项新增用例全部通过。覆盖未知字段与类型变化、重复或非法版本、截断、尾随内容、无效 UTF-8 和超限。
+- 设置恢复使用临时私有目录、真实后台读写和 egui 合成点击。外部损坏后保存冲突，先后重载损坏及新版文件均保留编辑。取消后运行时昵称、主题与临时提醒保持原值，阻止覆盖新版文件。修复并明确重载后重新打开 Session，验证与磁盘一致。未模拟整机断电或原生桌面重启。
+- 既有手动重发、异常退出和 [06G 私网专项](https://github.com/valuetodays/lanlink/actions/runs/52686470468/job/163052680361) 通过。P02 #249、P03 #535/#224 固定候选不变，实机继续暂缓。
