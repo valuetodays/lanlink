@@ -219,3 +219,89 @@ fn prior_timeout_and_ack_progress_during_next_request() {
     drain(&mut out);
     assert_eq!(phase(&log), Phase::Terminal(SendStatus::LocalFailure));
 }
+
+#[test]
+fn ambiguous_reply_and_disconnect_in_one_poll_keep_only_the_warning() {
+    use crate::inbox::{ReceiveError, Worker};
+
+    let mut inbox = Inbox::default();
+    let (_updates, updates) = sync_channel(1);
+    let (end, ended) = sync_channel(1);
+    inbox.worker = Some(Worker {
+        cancel: Default::default(),
+        updates,
+        ended,
+    });
+    assert!(inbox.apply(Update::Accepted(7)));
+    let phase = Rc::new(Cell::new(Phase::Requesting));
+    inbox.history.send(&peer(), "draft", Rc::clone(&phase));
+    let (reply, pending) = sync_channel(1);
+    inbox.outbox.requesting = Some((7, Rc::clone(&phase)));
+    inbox.outbox.pending = Some(pending);
+    reply.send(Err(ErrorCode::Timeout)).unwrap();
+    end.send(ReceiveError::Disconnected).unwrap();
+
+    assert!(inbox.poll());
+    assert_eq!(phase.get(), Phase::Unknown);
+    assert_eq!(inbox.error, Some(ReceiveError::Disconnected));
+    assert!(inbox.worker.is_none() && inbox.session.is_none());
+    assert!(inbox.outbox.pending.is_none() && inbox.outbox.waiting.is_empty());
+    assert_eq!(inbox.history.len(), 0);
+    assert!(inbox.take_clear_drafts());
+    assert!(inbox.outbox.interrupted);
+    inbox.reset();
+    assert!(inbox.outbox.interrupted && !inbox.take_clear_drafts());
+}
+
+#[test]
+fn clearing_history_distinguishes_unknown_from_definite_results() {
+    for (status, warn) in [
+        (SendStatus::OutcomeUnknown, true),
+        (SendStatus::AckMatched, false),
+        (SendStatus::SentWithoutAck, false),
+        (SendStatus::ExpiredUnsent, false),
+        (SendStatus::CancelledUnsent, false),
+        (SendStatus::LocalFailure, false),
+    ] {
+        let mut inbox = Inbox::default();
+        assert!(inbox.apply(Update::Accepted(7)));
+        for (sequence, result) in [(1, status), (2, SendStatus::AckMatched)] {
+            let send = move |_| Ok(id(sequence));
+            let out = &mut inbox.outbox;
+            assert!(out.submit(&mut inbox.history, 7, &peer(), "draft", send));
+            drain(out);
+            out.event(event(sequence, result));
+        }
+        assert!(inbox.outbox.waiting.is_empty());
+        inbox.reset();
+        assert_eq!(inbox.outbox.interrupted, warn, "{status:?}");
+        assert_eq!(inbox.history.len(), 0);
+    }
+}
+
+#[test]
+fn local_deadline_without_pending_work_still_warns_on_reset() {
+    let mut inbox = Inbox::default();
+    assert!(inbox.apply(Update::Accepted(7)));
+    let out = &mut inbox.outbox;
+    assert!(out.submit(&mut inbox.history, 7, &peer(), "draft", |_| Ok(id(1))));
+    drain(out);
+    out.poll(out.waiting[&id(1)].deadline);
+    assert_eq!(phase(&inbox.history), Phase::Unknown);
+    inbox.reset();
+    assert!(inbox.outbox.interrupted);
+}
+
+#[test]
+fn resource_refusal_does_not_direct_the_user_to_permissions() {
+    let mut out = Outbox::default();
+    let mut log = History::default();
+    let limited = |_| Err(ErrorCode::ResourceLimit);
+    assert!(out.submit(&mut log, 7, &peer(), "draft", limited));
+    drain(&mut out);
+    let result = phase(&log);
+    assert!(result.retryable());
+    assert_ne!(result.label(), Phase::Denied.label());
+    assert!(result.label().contains("resource limit"));
+    assert!(!out.busy() && out.waiting.is_empty());
+}
