@@ -218,6 +218,10 @@ impl History {
         self.send_phases().collect()
     }
 
+    pub(super) fn peers(&self) -> impl Iterator<Item = &PeerKey> {
+        self.rows.iter().map(Row::peer)
+    }
+
     pub(super) fn unread(&self, key: &PeerKey) -> usize {
         self.rows
             .iter()
