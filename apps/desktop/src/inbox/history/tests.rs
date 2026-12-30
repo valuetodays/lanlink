@@ -212,6 +212,60 @@ fn clipped_conversation_keeps_unread_and_alert_until_bottom_is_visible() {
 }
 
 #[test]
+fn switching_drafts_keeps_unread_when_only_the_bubble_margin_is_visible() {
+    use crate::draft::Draft;
+    use crate::toast::Alert;
+
+    let a = key();
+    let mut b = a.clone();
+    b.sender_host.push(b'x');
+    let mut inbox = Inbox::default();
+    assert!(inbox.apply(Update::Accepted(7)));
+    inbox.alerts = true;
+    for (peer, number) in [(&a, 1), (&b, 2)] {
+        assert!(inbox.apply(Update::Message(incoming(peer.clone(), number))));
+    }
+    let ctx = egui::Context::default();
+    let mut draft = Draft::default();
+    for (peer, body) in [(&b, "second"), (&a, "first")] {
+        draft.bind(&ctx, Some(peer));
+        assert!(draft.stage_retry(&ctx, peer, body));
+    }
+    let draw = |inbox: &Inbox, draft: &mut Draft, peer: &PeerKey, clipped: bool| {
+        draft.bind(&ctx, Some(peer));
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                if clipped {
+                    let mut clip = ui.clip_rect();
+                    clip.max.x = ui.cursor().left() + 4.0;
+                    ui.set_clip_rect(clip);
+                }
+                assert!(inbox.draw(ui, peer).is_none());
+            });
+        });
+        assert!(draft.retrying());
+    };
+
+    draw(&inbox, &mut draft, &a, true);
+    assert_eq!((inbox.unread(&a), inbox.unread(&b)), (1, 1));
+    assert!(inbox.take_alert() == Alert::New);
+    draw(&inbox, &mut draft, &b, false);
+    assert!(draft.text_for(&b) == Some("second"));
+    assert_eq!((inbox.unread(&a), inbox.unread(&b)), (1, 0));
+    assert!(inbox.take_alert() == Alert::Keep);
+
+    let phase = Rc::new(Cell::new(Phase::Denied));
+    inbox.history.send(&a, "outgoing", phase);
+    draw(&inbox, &mut draft, &a, true);
+    assert!(draft.text_for(&a) == Some("first"));
+    assert_eq!(inbox.unread(&a), 1);
+    assert!(inbox.take_alert() == Alert::Keep);
+    draw(&inbox, &mut draft, &a, false);
+    assert_eq!(inbox.unread(&a), 0);
+    assert!(inbox.take_alert() == Alert::Clear);
+}
+
+#[test]
 fn oldest_in_flight_row_survives_outbound_eviction() {
     let mut history = History::default();
     let first = Rc::new(Cell::new(Phase::Requesting));
