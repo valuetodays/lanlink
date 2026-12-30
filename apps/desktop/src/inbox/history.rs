@@ -132,6 +132,8 @@ impl Row {
 
 #[derive(Default)]
 pub(super) struct History {
+    #[cfg(test)]
+    last_offset: Cell<f32>,
     rows: VecDeque<Row>,
     pub(super) evicted: bool,
 }
@@ -235,14 +237,27 @@ impl History {
             ui.small("No recent messages for this device.");
             return None;
         }
+        let scope = (
+            key.interface_scope,
+            key.endpoint,
+            &key.sender_name,
+            &key.sender_host,
+        );
+        let latest = ui
+            .push_id(("latest", scope), |ui| {
+                ui.horizontal(|ui| {
+                    let clicked = ui.button("Latest").clicked();
+                    let unread = self.unread(key);
+                    if unread > 0 {
+                        ui.label(format!("{unread} unread"));
+                    }
+                    clicked
+                })
+                .inner
+            })
+            .inner;
         let area = egui::ScrollArea::vertical()
-            .id_salt((
-                "conversation",
-                key.interface_scope,
-                key.endpoint,
-                &key.sender_name,
-                &key.sender_host,
-            ))
+            .id_salt(("conversation", scope))
             .max_height(260.0)
             .stick_to_bottom(true)
             .show(ui, |ui| {
@@ -257,10 +272,15 @@ impl History {
                         retry = action;
                     }
                 }
+                if latest {
+                    ui.scroll_to_cursor(Some(egui::Align::BOTTOM));
+                }
                 // Sticky scrolling can update the offset after this layout pass.
                 (retry, ui.min_rect().bottom(), last_unread)
             });
 
+        #[cfg(test)]
+        self.last_offset.set(area.state.offset.y);
         let (retry, last_bottom, last_unread) = area.inner;
         // An outgoing row can be last. Check the latest unread body, not
         // the bubble's padding, without changing conversation-level scrolling.
