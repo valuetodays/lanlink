@@ -208,3 +208,11 @@
 - PR 合成 b04ba8e5 的[产品 #668](https://github.com/valuetodays/lanlink/actions/runs/52664957245) 和 [Desktop #301](https://github.com/valuetodays/lanlink/actions/runs/52664957186) 全部通过。独立 Main `b8c135dd9f7af4d4b49e441fe2b0278249450c44` 的[产品 #669](https://github.com/valuetodays/lanlink/actions/runs/52667525329) 和 [Desktop #302](https://github.com/valuetodays/lanlink/actions/runs/52667525313) 八个作业全部成功。
 - 两轮常规测试均为 [Windows 2022](https://github.com/valuetodays/lanlink/actions/runs/52667525313/job/162990562096) 135 项通过，[Ubuntu 22.04](https://github.com/valuetodays/lanlink/actions/runs/52667525313/job/162990562102) 139 项通过、另 8 项常规忽略。[PR](https://github.com/valuetodays/lanlink/actions/runs/52664957186/job/162982182022) 与 [Main](https://github.com/valuetodays/lanlink/actions/runs/52667525313/job/162990562125) 私网专项均记录 06G busy=2 restored=2 enter=2 cli=1。
 - 06H 使用合成收件与 egui 布局，不判断逐字可读性或原生窗口遮挡，不发已读通知。未调整调度、授权、默认日志和固定候选。P02、P03 继续开放，实机暂缓。
+
+## 24. Desktop 06I 断开时保留结果未知警告并区分资源拒绝（实施前）
+
+基线 92da2d79。Inbox.poll 先处理发送回复和本地截止时间，再处理订阅结束。如果请求已转为 Unknown，requesting 或 waiting 已被移除。此时 reset 清空历史，原有 interrupted 只看仍在途的请求，用户可能连一帧未知提示也没看到。Daemon 已报告 OutcomeUnknown 后同样可能丢失该提醒。另外 RESOURCE_LIMIT 与 ACCESS_DENIED 共享权限拒绝文案，无法据此选择下一步。
+
+1. 先在 inbox/outbox/tests.rs 用有界通道同时准备超时回复和断开信号，单次 poll 检查无正文警告、历史与草稿清理。另验受理后本地到期、Daemon 未知终态、明确失败和 ACK，包含未知后另一条成功。补充资源拒绝的可重试性及文案区分。
+2. 在 inbox.rs 清空前检查 history.rs 有界记录中是否仍有结果未知的发件。复用原警告位，重置不抹除警告，沿用下一次提交时清除的规则。仅提示可能重复，不保留正文、设备键或序号。不为已淘汰记录扩展历史。outbox.rs 分开资源与权限文案，保留 Retry 暂存、明确 Send again 和 Enter 保护。
+3. 使用双平台 PR 和独立 Main 产品及 Desktop 作业，复核原 Linux 私网手动重发、断开与 06G。无主动重发、自动订阅、调度、授权、日志或协议改动。实机与固定候选不变。
