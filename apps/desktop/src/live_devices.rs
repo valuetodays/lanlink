@@ -102,9 +102,10 @@ impl LiveDevices {
         }
     }
 
-    fn apply_update(&mut self, update: Update) {
+    fn apply_update(&mut self, update: Update) -> bool {
         let previous = self.schedule.link;
-        if self.schedule.update(update) {
+        let changed = self.schedule.update(update);
+        if changed {
             self.panel.invalidate();
             self.text
                 .link_changed(self.schedule.link == Link::Connected);
@@ -112,6 +113,11 @@ impl LiveDevices {
         if let Some(kind) = link_toast(previous, update) {
             self.panel.notify(kind);
         }
+        // Startup has its own status request. Only invalidate it across
+        // established connection boundaries, never for ordinary peer events.
+        changed
+            && previous != Link::Connecting
+            && (previous == Link::Connected || update.link == Link::Connected)
     }
 
     pub fn message_alerts(&mut self) -> &mut bool {
@@ -122,10 +128,11 @@ impl LiveDevices {
         self.panel.draw_toast(ctx);
     }
 
-    pub fn poll(&mut self) {
+    pub fn poll(&mut self) -> bool {
+        let mut invalidate_status = false;
         if self.watch.as_ref().is_some_and(Watch::is_finished) {
             self.watch = None;
-            self.apply_update(Update {
+            invalidate_status = self.apply_update(Update {
                 link: Link::Failed(ReceiveError::Protocol(ErrorCode::Internal)),
                 resync: true,
                 peer_changed: false,
@@ -134,7 +141,7 @@ impl LiveDevices {
         }
         if let Some(update) = self.watch.as_ref().map(Watch::take) {
             self.watch_log_failed = update.log_failed;
-            self.apply_update(update);
+            invalidate_status |= self.apply_update(update);
         }
         // Invalidate before receiving the result. Keep one slot occupied until
         // the old request finishes, so a reconnect cannot create extra workers.
@@ -147,6 +154,7 @@ impl LiveDevices {
         if self.schedule.take_query(self.panel.busy(), Instant::now()) {
             self.panel.refresh();
         }
+        invalidate_status
     }
 
     fn link_label(&self) -> &'static str {
@@ -261,6 +269,26 @@ mod tests {
             peer_changed,
             log_failed: false,
         }
+    }
+
+    #[test]
+    fn status_expires_on_loss_recovery_and_merged_reconnect_only() {
+        let mut live = LiveDevices {
+            panel: DevicesPanel::default(),
+            text: TextStatus::default(),
+            watch: None,
+            schedule: Schedule::new(Instant::now()),
+            watch_log_failed: false,
+        };
+        let connected = update(Link::Connected, true, false);
+        let lost = Link::Failed(ReceiveError::Disconnected);
+        assert!(!live.apply_update(connected));
+        assert!(!live.apply_update(update(Link::Connected, false, true)));
+        assert!(live.apply_update(update(lost, true, false)));
+        assert!(!live.apply_update(update(lost, false, false)));
+        assert!(live.apply_update(connected));
+        assert!(live.apply_update(connected));
+        assert!(!live.apply_update(update(Link::Connected, false, false)));
     }
 
     #[test]

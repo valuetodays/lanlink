@@ -39,7 +39,9 @@ struct Desktop {
 impl eframe::App for Desktop {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.panel.poll();
-        self.devices.poll();
+        if self.devices.poll() {
+            self.panel.invalidate();
+        }
         self.exit_dialog.intercept_close(ctx);
         self.shell.update(ctx, &mut self.exit_dialog);
         if self.exit_dialog.pending() {
