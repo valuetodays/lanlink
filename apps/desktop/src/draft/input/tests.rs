@@ -160,3 +160,67 @@ fn retry_never_accepts_plain_enter_as_confirmation() {
     assert!(editor.draft.retrying());
     assert!(editor.ready() == Some("again"));
 }
+
+fn shortcut(key: Key, modifiers: Modifiers) -> Vec<Event> {
+    [true, false]
+        .into_iter()
+        .map(|pressed| Event::Key {
+            key,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers,
+        })
+        .collect()
+}
+
+fn emptied_retry() -> Editor {
+    let mut editor = Editor::new();
+    editor.draft.submitted(&editor.ctx);
+    assert!(editor.draft.stage_retry(&editor.ctx, &editor.peer, "again"));
+    editor.frame(vec![]);
+    editor.ctx.memory_mut(|m| m.request_focus(editor_id()));
+    assert!(!editor.frame(shortcut(Key::A, Modifiers::COMMAND)));
+    assert!(!editor.frame(shortcut(Key::Backspace, Modifiers::NONE)));
+    assert!(editor.ready() == Some(""));
+    editor
+}
+
+#[test]
+fn retry_undo_after_deletion_still_requires_confirmation() {
+    let mut editor = emptied_retry();
+    assert!(!editor.frame(shortcut(Key::Z, Modifiers::COMMAND)));
+    assert!(editor.ready() == Some("again"));
+    assert!(!editor.frame(tap(Modifiers::NONE)));
+    assert!(editor.draft.retrying());
+}
+
+#[test]
+fn retry_paste_after_deletion_still_requires_confirmation() {
+    let mut editor = emptied_retry();
+    assert!(!editor.frame(vec![Event::Paste("again".into())]));
+    assert!(editor.ready() == Some("again"));
+    assert!(!editor.frame(tap(Modifiers::NONE)));
+    assert!(editor.draft.retrying());
+}
+
+#[test]
+fn cancel_empty_retry_forgets_undo_and_allows_a_new_send() {
+    let mut editor = emptied_retry();
+    let output = editor.ctx.run(egui::RawInput::default(), |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            assert!(!editor.draft.draw(ui));
+        });
+    });
+    crate::inbox::tests::click(&output, "Cancel retry", |events| {
+        assert!(!editor.frame(events));
+    });
+    assert!(!editor.draft.retrying());
+    editor.frame(vec![]);
+    editor.ctx.memory_mut(|m| m.request_focus(editor_id()));
+    assert!(!editor.frame(shortcut(Key::Z, Modifiers::COMMAND)));
+    assert!(editor.ready() == Some(""));
+    assert!(!editor.frame(vec![Event::Paste("new".into())]));
+    assert!(editor.ready() == Some("new"));
+    assert!(editor.frame(tap(Modifiers::NONE)));
+}

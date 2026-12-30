@@ -165,11 +165,9 @@ impl Draft {
             self.warning = Some(reason);
             return false;
         }
+        // Deleting all text is reversible. Undo must not turn a retry into a normal send.
         if before != self.body.text {
             self.warning = None;
-            if self.body.text.is_empty() {
-                self.body.retry = false;
-            }
         }
         true
     }
@@ -229,11 +227,18 @@ impl Draft {
                 "{} / {MAX_DATAGRAM_BYTES} UTF-8 bytes (draft)",
                 self.body.text.len()
             ));
-            if self.body.text.is_empty() {
+            let empty = self.body.text.is_empty();
+            if empty && !self.retrying() {
                 if self.warning.is_some() && ui.button("Dismiss").clicked() {
                     self.warning = None;
                 }
-            } else if ui.button("Clear draft").clicked() {
+                return;
+            }
+            let action = match empty {
+                true => "Cancel retry",
+                false => "Clear draft",
+            };
+            if ui.button(action).clicked() {
                 self.body = Body::default();
                 self.warning = None;
                 reset_editor(ui.ctx());
