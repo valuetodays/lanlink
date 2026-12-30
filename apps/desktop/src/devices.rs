@@ -562,7 +562,13 @@ impl DevicesPanel {
         if self.reading.log_failed {
             ui.label("Device query file logging unavailable");
         }
-        if matches!(&self.reading.view, DeviceView::Snapshot(_)) {
+        // Local controls can stay focused without exposing any old rows.
+        if matches!(
+            &self.reading.view,
+            DeviceView::Snapshot(_)
+                | DeviceView::Checking
+                | DeviceView::Failed(ErrorCode::ResourceLimit)
+        ) {
             let previous_filter = self.list.filter;
             let previous_sort = self.list.sort;
             let mut changed = false;
@@ -570,6 +576,7 @@ impl DevicesPanel {
                 changed |= ui
                     .add(
                         egui::TextEdit::singleline(&mut self.list.query)
+                            .id(egui::Id::new("device-search"))
                             .hint_text("Search name, host, IP")
                             .char_limit(256),
                     )
@@ -891,6 +898,64 @@ mod tests {
         .unwrap();
         panel.poll();
         assert_eq!(panel.list.indices(), &[0]);
+    }
+
+    #[test]
+    fn search_keeps_focus_and_edits_across_refresh_and_busy_refusal() {
+        let mut panel = DevicesPanel::default();
+        panel.list.filter = Filter::Online;
+        panel.list.sort = Sort::Endpoint;
+        let initial = snapshot(&[PeerState::Online]);
+        accept_view(&mut panel, DeviceView::Snapshot(initial));
+        let ctx = egui::Context::default();
+        let editor = egui::Id::new("device-search");
+        let frame = |panel: &mut DevicesPanel, text: &str| {
+            let mut input = egui::RawInput::default();
+            if !text.is_empty() {
+                input.events.push(egui::Event::Text(text.to_owned()));
+            }
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| panel.draw(ui));
+            });
+        };
+        frame(&mut panel, "");
+        ctx.memory_mut(|m| m.request_focus(editor));
+        frame(&mut panel, "192");
+        assert_eq!(panel.list.indices(), &[0]);
+
+        let (tx, rx) = sync_channel(1);
+        assert!(panel.refresh_with(move || {
+            rx.recv_timeout(Duration::from_secs(2)).unwrap();
+            Reading {
+                view: DeviceView::Failed(ErrorCode::ResourceLimit),
+                log_failed: false,
+            }
+        }));
+        frame(&mut panel, ".0");
+        frame(&mut panel, ".2");
+        assert!(panel.busy());
+        assert_eq!(panel.list.query, "192.0.2");
+        assert!(panel.list.indices().is_empty());
+        tx.send(()).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while panel.busy() {
+            panel.poll();
+            assert!(Instant::now() < deadline);
+            thread::yield_now();
+        }
+        frame(&mut panel, ".2");
+        assert_eq!(panel.list.query, "192.0.2.2");
+        assert!(panel.list.indices().is_empty());
+        assert!(!panel.busy());
+
+        let fresh = snapshot(&[PeerState::Online, PeerState::Online]);
+        accept_view(&mut panel, DeviceView::Snapshot(fresh));
+        frame(&mut panel, "");
+        assert!(ctx.memory(|m| m.has_focus(editor)));
+        assert_eq!(panel.list.filter, Filter::Online);
+        assert_eq!(panel.list.sort, Sort::Endpoint);
+        assert_eq!(panel.list.indices(), &[1]);
+        assert!(!panel.busy());
     }
 
     fn accept_view(panel: &mut DevicesPanel, view: DeviceView) {

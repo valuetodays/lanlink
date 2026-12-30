@@ -163,3 +163,22 @@
 1. G1 在现有 snapshots 作业、first_send 正式 multi2、fairness 私有双链路与 multipage 256 行夹具中追加独立断言，不改变原八轮采样。沿用实际 Release Daemon、CLI、Desktop 测试进程与受限 IPC 目录。测试代码限定 Linux。完整查询后，按两把同端点不同名称的键建立可区分的重发草稿，保留详情、菜单与当前会话。
 2. G2 另一原生 users 客户端读到首页后立即调用 DevicesPanel.refresh 和 poll。要求两次连续真实 RESOURCE_LIMIT，分别以新的占用查询同步并读至完整结束。核对列表、详情、菜单、会话、编辑绑定失效及两稿仍在。禁止用等待固定时长推断占用，错过竞争直接失败。恢复后先验无自动打开，再逐个显式打开并核对原文、重发确认和聚焦 Enter。正式 CLI 复查完整快照与序号，检查对端静默、订阅关闭、控制停止、日志脱敏与子进程退出。独立完成标记缺失即失败。
 3. G3 复核 PR、独立 Main 双平台产品与 Desktop 作业并归档。双平台保留 §17 换主机名、异常结果与失效清稿，结合 LiveDevices 断连、Inbox 停订、Daemon 撤销、[E4e](37-phase-03-recovery.md) 强退和端口重绑。分层证据不能宣称真实强退时同一窗口已验证。竞争占用者是原生客户端，CLI 并发另由同一作业 E4b 覆盖。保留真实桌面、跨机、Windows 私网等实机项及固定候选。
+
+## 19. Desktop 06G 自动化证据
+
+[PR #246](https://github.com/valuetodays/lanlink/pull/246) 先提交 §18 设计 abcef6b8，随后将建稿提前至首份完整快照，原八轮采样之前。分支 bddae549，PR 合成 a38f50fe。独立 Main `eb9c8411ace971c2e71bd6c6e8679171fa497bb8`。两轮各 8 个作业全部成功。
+
+| 运行 | 产品 | Desktop | Ubuntu 私网 multi2（含原八轮、06G 和清理） | snapshots 套件 |
+| --- | --- | --- | --- | --- |
+| PR | [#661](https://github.com/valuetodays/lanlink/actions/runs/52649865522) | [#296](https://github.com/valuetodays/lanlink/actions/runs/52649865505) | [13.532 秒](https://github.com/valuetodays/lanlink/actions/runs/52649865505/job/162932222507) | 338.092 秒 |
+| Main 反序 | [#662](https://github.com/valuetodays/lanlink/actions/runs/52652661071) | [#297](https://github.com/valuetodays/lanlink/actions/runs/52652661095) | [13.534 秒](https://github.com/valuetodays/lanlink/actions/runs/52652661095/job/162941445678) | 339.150 秒 |
+
+- 两轮首组 users 均为正式 CLI 成功、Desktop 明确忙拒绝，耗时分别为 Desktop 50,785 / 50,793 微秒。后续三组 users 均双成功。四组 CLI send 中各一次明确被拒、三次按预期匹配合成报文及 ACK。先前建立的两份不同正文、同端点不同键的草稿在八轮后逐份核对，未重新填入。时序取决于调度，不要求每次首组都由 CLI 获胜。
+- 同一进程再以原生首页同步，两轮均记录 `busy=2 restored=2 enter=2 cli=1`。两次拒绝均无旧行、菜单、详情、会话或编辑绑定，完整快照后手动恢复两稿，重发确认保留，聚焦 Enter 不触发提交。CLI 再获下一份完整 256 行快照。三位监听者、会话关闭、控制停止、UDP 重绑、对端静默与日志检查通过。静默指未出现额外报文。测试使用 egui 草稿控件及真实面板查询，未模拟物理键盘或点击最终发送。
+- 两轮常规 Desktop 均为 [Windows 133](https://github.com/valuetodays/lanlink/actions/runs/52652661095/job/162941445274)、[Ubuntu 137](https://github.com/valuetodays/lanlink/actions/runs/52652661095/job/162941445718) 通过，Ubuntu 常规另忽略 8 项。清理、换键和强退证据按 §18 分层，固定候选及实机范围不变。
+
+## 20. Desktop 01B4a 设备刷新期间连续搜索（实施前）
+
+复核 [01B4](25-parallel-development-and-desktop-plan.md) 时发现 devices.rs 只有完整快照才绘制搜索框，刷新清空投影时会连带移除输入控件。已有测试只核对查询字符串跨快照保留，无法捕捉刷新帧中丢失的输入。
+
+沿用当前窗口的本地条件，给搜索框稳定 ID，Checking 和仅 RESOURCE_LIMIT 时仍绘制搜索、状态筛选和排序。无完整快照时投影保持为空，旧行、详情与菜单不可操作。编辑不发 IPC、不恢复旧设备、不自动重试。断联、发现关闭和其他错误维持原行为。双平台 egui 测试用可控通道延迟结果，跨多帧输入、忙拒绝、重新获取快照并复核筛选、排序和焦点。保持 256 字符限制，不记录查询词。按 PR 与独立 Main 复核。
