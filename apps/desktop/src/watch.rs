@@ -5,7 +5,7 @@ use lanlink_core::logging::{Event, Level};
 use lanlink_ipc::subscription::{ReceiveError, Subscription, SubscriptionEvent};
 use std::io::Write;
 use std::sync::{
-    Arc, Mutex,
+    Arc, Mutex, PoisonError,
     atomic::{AtomicBool, Ordering},
 };
 use std::thread;
@@ -66,36 +66,48 @@ impl Update {
 }
 
 fn transition(shared: &Mutex<Update>, link: Link, output: &Output) {
-    // No file operations or IPC while holding the mailbox lock.
-    if shared
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .link
-        == link
-    {
+    transition_with(shared, link, || {
+        output
+            .logger()
+            .and_then(|logger| {
+                logger.record(Event {
+                    level: if link == Link::Connected {
+                        Level::Info
+                    } else {
+                        Level::Warn
+                    },
+                    component: "ipc",
+                    name: "subscription_changed",
+                    request_id: None,
+                    result: Some(if link == Link::Connected { 0 } else { 1 }),
+                    elapsed: None,
+                })
+            })
+            .is_err()
+    });
+}
+
+fn transition_with(shared: &Mutex<Update>, link: Link, log: impl FnOnce() -> bool) {
+    let mailbox = || shared.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut update = mailbox();
+    if update.link == link {
         return;
     }
-    let log_failed = output
-        .logger()
-        .and_then(|logger| {
-            logger.record(Event {
-                level: if link == Link::Connected {
-                    Level::Info
-                } else {
-                    Level::Warn
-                },
-                component: "ipc",
-                name: "subscription_changed",
-                request_id: None,
-                result: Some(if link == Link::Connected { 0 } else { 1 }),
-                elapsed: None,
-            })
-        })
-        .is_err();
-    shared
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .transition(link, log_failed);
+    // Only the watch worker writes link states. Publish a loss before any
+    // filesystem work so the UI can invalidate the previous session now.
+    let lost = update.link == Link::Connected;
+    if lost {
+        let previous_error = update.log_failed;
+        update.transition(link, previous_error);
+    }
+    drop(update);
+    let log_failed = log();
+    if lost {
+        // The UI may already have consumed resync while logging.
+        mailbox().log_failed = log_failed;
+    } else {
+        mailbox().transition(link, log_failed);
+    }
 }
 
 fn run(shared: &Mutex<Update>, stop: &AtomicBool, output: &Output) {
@@ -108,7 +120,7 @@ fn run(shared: &Mutex<Update>, stop: &AtomicBool, output: &Output) {
                     match subscription.receive_next(None, stop) {
                         Ok(event) => shared
                             .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .unwrap_or_else(PoisonError::into_inner)
                             .observe(&event),
                         Err(error) => break error,
                     }
@@ -165,7 +177,7 @@ impl Watch {
         }
         self.shared
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(PoisonError::into_inner)
             .take()
     }
 }
@@ -217,6 +229,44 @@ mod tests {
     use lanlink_core::ipc::peer_events::PeerEvent;
     use lanlink_core::ipc::subscription::FixtureEvent;
     use lanlink_core::peer_table::{ChangeKind, PeerChange, PeerKey};
+
+    #[test]
+    fn disconnect_is_visible_before_logging_finishes() {
+        let shared = Mutex::new(Update {
+            link: Link::Connected,
+            peer_changed: true,
+            ..Update::default()
+        });
+        let lost = Link::Failed(ReceiveError::Disconnected);
+        transition_with(&shared, lost, || {
+            let observed = shared.try_lock().unwrap().take();
+            assert_eq!(observed.link, lost);
+            assert!(observed.resync && !observed.peer_changed);
+            true
+        });
+        let after = shared.lock().unwrap().take();
+        assert!(after.log_failed && !after.resync);
+        transition_with(&shared, lost, || panic!("duplicate log"));
+        transition_with(&shared, Link::Connected, || false);
+        let restored = shared.lock().unwrap().take();
+        assert_eq!(restored.link, Link::Connected);
+        assert!(restored.resync && !restored.log_failed);
+    }
+
+    #[test]
+    fn logging_does_not_consume_an_unobserved_disconnect() {
+        let shared = Mutex::new(Update {
+            link: Link::Connected,
+            log_failed: true,
+            ..Update::default()
+        });
+        let lost = Link::Failed(ReceiveError::Disconnected);
+        transition_with(&shared, lost, || false);
+        let observed = shared.lock().unwrap().take();
+        assert_eq!(observed.link, lost);
+        assert!(observed.resync && !observed.log_failed);
+        assert!(!shared.lock().unwrap().take().resync);
+    }
 
     #[test]
     fn reconnect_is_sticky_and_invalidates_prior_peer_signal() {

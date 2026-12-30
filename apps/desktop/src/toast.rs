@@ -11,6 +11,7 @@ pub enum ToastKind {
     IpCopyRequested,
     EndpointCopyRequested,
     UpdatesConnected,
+    UpdatesRestored,
     UpdatesDisconnected,
 }
 
@@ -22,6 +23,7 @@ impl ToastKind {
             Self::IpCopyRequested => "IP address copy requested",
             Self::EndpointCopyRequested => "Endpoint copy requested",
             Self::UpdatesConnected => "Device updates connected",
+            Self::UpdatesRestored => "Device updates reconnected. Chats and drafts cleared.",
             Self::UpdatesDisconnected => "Device updates disconnected",
         }
     }
