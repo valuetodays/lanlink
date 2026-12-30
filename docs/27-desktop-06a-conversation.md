@@ -287,3 +287,12 @@
 1. 在 inbox/history.rs 的消息区上方增加绑定完整键的 Latest，显示当前本地未读数量。点击时仅向本会话内层滚动区请求定位末尾，不直接清未读，不改变编辑器、草稿、订阅、通知、授权和发送状态。没有消息时沿用原提示。保留原焦点、启用、底部和实际可见性检查。
 2. 在 inbox/history/tests.rs 使用合成收件、egui 滚轮及指针点击。验证滚离底部后追加收件保持位置、同端点不同键独立、切回时恢复、点击返回后可见才清角标、随后跟随新消息。使用有界绘制帧，无固定等待。保留 06E、06H 裁剪及 06K、06L 切换回归。
 3. PR 和独立 main 执行双平台产品与 Desktop CI，复用 Linux 06G。只验证同一窗口布局、记录仍保留时的阅读位置，不承诺消息淘汰、窗口重排或跨会话重连后保持相同像素位置。实机暂缓，候选不变。
+
+## 33. Desktop 06M 双平台自动化证据
+
+[PR #263](https://github.com/valuetodays/lanlink/pull/263) 先提交设计 9c6e6176，再提交实现与回归 948b2c6f。[Desktop #319](https://github.com/valuetodays/lanlink/actions/runs/52765683534) 双平台新增测试在首次读取偏移量时失败。测试自行推算的存储 ID 没有取到状态，尚未执行位置断言。9e8ed021 改为仅在测试构建中从 ScrollArea 输出读取实际偏移量，保留原有位置和未读断言。
+
+- PR 合成 48dea807 的[产品 #701](https://github.com/valuetodays/lanlink/actions/runs/52766072925) 与 [Desktop #320](https://github.com/valuetodays/lanlink/actions/runs/52766072636) 通过。独立 main `eb29f64622c749ae8b0715074edba541aabeb3f3` 的[产品 #702](https://github.com/valuetodays/lanlink/actions/runs/52769747867) 与 [Desktop #321](https://github.com/valuetodays/lanlink/actions/runs/52769747724) 八个作业全部成功。
+- 两轮均执行格式、严格 Clippy 与 `cargo test --manifest-path apps/desktop/Cargo.toml --locked`。[Windows 2022](https://github.com/valuetodays/lanlink/actions/runs/52769747724/job/163331190745) 常规 156 项通过，[Ubuntu 22.04](https://github.com/valuetodays/lanlink/actions/runs/52769747724/job/163331190776) 常规 160 项通过、8 项忽略。
+- latest_restores_following_after_reading_and_switching_peers 使用同端点不同主机键各 16 条合成收件。滚轮上翻后追加收件、切到另一会话再切回，两次偏移与上翻稳定位置的差值均小于 1 个 egui 逻辑点。点击 Latest 后本帧仍有未读，失焦绘制到底仍保留，聚焦可见后清除。再追加一条验证底部位置继续增加且未读清零。
+- 两轮 [Linux 06G](https://github.com/valuetodays/lanlink/actions/runs/52769747724/job/163331190812) 均为 `busy=2 restored=2 enter=2 cli=1`，双平台 IPC 稳定性和自有 Daemon 强退重连通过。Latest 使用合成 egui 输入验证，未在真实私网或物理桌面操作该按钮。布局变化、历史淘汰和实机 DPI 不在位置断言范围内。固定候选 P02 #249、P03 #535/#224 不变，实机暂缓。
