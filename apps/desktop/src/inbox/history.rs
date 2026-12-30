@@ -80,7 +80,8 @@ impl Row {
         }
     }
 
-    fn draw(&self, ui: &mut egui::Ui) -> Option<&str> {
+    fn draw(&self, ui: &mut egui::Ui) -> (Option<&str>, egui::Rect) {
+        let mut body_rect = egui::Rect::NOTHING;
         let mut retry = false;
         let (side, role, body, status) = match &self.content {
             Content::Received(item) => (egui::Align::Min, "Received", &item.message.body, None),
@@ -113,10 +114,11 @@ impl Row {
                                 retry = ui.small_button("Retry").clicked();
                             }
                         });
-                        let _body = ui.add(egui::Label::new(body.as_str()).wrap().selectable(true));
+                        let label = egui::Label::new(body.as_str()).wrap().selectable(true);
+                        body_rect = ui.add(label).rect;
                         let _status = status.map(|label| ui.small(label));
                         #[cfg(all(test, target_os = "linux"))]
-                        if ui.is_rect_visible(_body.rect)
+                        if ui.is_rect_visible(body_rect)
                             && _status.as_ref().is_none_or(|s| ui.is_rect_visible(s.rect))
                         {
                             super::timing::record_visible(body, status);
@@ -124,7 +126,7 @@ impl Row {
                     });
                 });
         });
-        retry.then_some(body.as_str())
+        (retry.then_some(body.as_str()), body_rect)
     }
 }
 
@@ -236,20 +238,32 @@ impl History {
             .stick_to_bottom(true)
             .show(ui, |ui| {
                 let mut retry = None;
+                let mut last_unread = None;
                 for row in messages {
-                    if let Some(body) = ui.push_id(row.widget, |ui| row.draw(ui)).inner {
-                        retry = Some(body);
+                    let (action, rect) = ui.push_id(row.widget, |ui| row.draw(ui)).inner;
+                    if row.unread.get() {
+                        last_unread = Some(rect);
+                    }
+                    if action.is_some() {
+                        retry = action;
                     }
                 }
                 // Sticky scrolling can update the offset after this layout pass.
-                (retry, ui.min_rect().bottom())
+                (retry, ui.min_rect().bottom(), last_unread)
             });
 
-        let (retry, last_bottom) = area.inner;
+        let (retry, last_bottom, last_unread) = area.inner;
+        // An outgoing row can be last. Check the latest unread body, not
+        // the bubble's padding, without changing conversation-level scrolling.
+        let Some(rect) = last_unread else {
+            return retry;
+        };
         let visible = area.inner_rect.intersect(ui.clip_rect());
         let bottom = area.state.offset.y + area.inner_rect.height();
         if bottom + 1.0 >= area.content_size.y
             && visible.is_positive()
+            && rect.left() < visible.right()
+            && rect.right() > visible.left()
             && last_bottom > visible.top()
             && last_bottom <= visible.bottom() + 1.0
             && ui.is_enabled()
