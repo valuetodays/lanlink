@@ -50,12 +50,8 @@ fn draw_workspace(
     devices.update_alerts(ui.ctx());
 }
 
-impl eframe::App for Desktop {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        self.panel.poll();
-        if self.devices.poll() {
-            self.panel.invalidate();
-        }
+impl Desktop {
+    fn draw(&mut self, ctx: &egui::Context) {
         self.exit_dialog.intercept_close(ctx);
         self.shell.update(ctx, &mut self.exit_dialog);
         if self.exit_dialog.pending() {
@@ -98,6 +94,16 @@ impl eframe::App for Desktop {
             }
             self.status_dialog.draw(ctx, self.panel.reading);
         }
+    }
+}
+
+impl eframe::App for Desktop {
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.panel.poll();
+        if self.devices.poll() {
+            self.panel.invalidate();
+        }
+        self.draw(ctx);
         // Poll the bounded mailbox while the window is idle; no IPC here.
         ctx.request_repaint_after(Duration::from_millis(100));
         if self.panel.busy() {
