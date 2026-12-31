@@ -299,7 +299,7 @@ A–F 是本文件的局部 backlog ID，非 docs/01 的 F01–F03 产品 ID。P
 
 [06O 设计与证据](27-desktop-06a-conversation.md#37-desktop-06o-双平台复现与恢复验证) 见 §36～37。B02～B05、B07～B08、C03～C04、C07、C13 和 D08 的交叉回归已补充。刷新排队时旧行立即隐藏，失联和退出分别提示。同键恢复只沿用仍有效的编辑状态，重新上线不能恢复授权。其他设备即使占用相同端点也不会取得原草稿和未读。未扩展原生窗口、系统通知或授权入口。§8 统计仍为 45 项已接入、5 项部分覆盖、13 项待做。
 
-下一项建议核查设备筛选后的找回操作。当前 Clear 只清搜索词，状态筛选仍可隐藏带草稿或未读的设备。优先验证从无匹配结果恢复到全部设备时能否保留排序、会话和草稿，不自动取消用户的筛选，也不把刷新中或资源拒绝当作零匹配。此项尚未实施。
+下一项建议核查设备筛选后的找回操作。当前 Clear 只清搜索词，状态筛选仍可隐藏带草稿或未读的设备。优先验证从无匹配结果恢复到全部设备时能否保留排序、会话和草稿，不自动取消用户的筛选，也不把刷新中或资源拒绝当作零匹配。后续实现与验证见 §11～12。
 
 ## 11. Desktop 01B4b 找回被筛选的设备（2026-12-31，实施前）
 
@@ -309,3 +309,19 @@ A–F 是本文件的局部 backlog ID，非 docs/01 的 F01–F03 产品 ID。P
 2. 当隐藏设备有未读或草稿时，同时显示被筛掉的本地未读消息条数与非空草稿份数。复用 device_list.rs 的匹配逻辑和 devices/conversations.rs 中按完整键去重及快照确认的会话来源。只核对有界会话，不逐帧重建全表，不计同端点异键、缺失键或仅滚出可视区域的行。无正文预览、不增加持久化或日志。
 3. devices.rs 中保留完整快照无观测、无匹配、Checking、RESOURCE_LIMIT、发现关闭和其他错误的区分。无有效快照不提供找回按钮或隐藏计数，不展示旧行。沿用 [01B4a、06F/G、06O](27-desktop-06a-conversation.md) 的搜索编辑、草稿暂存、手动恢复和排队失效规则。
 4. 用合成设备快照和 egui 指针按下、释放验证零匹配、部分匹配、Clear 区别、数值排序、完整键隔离、刷新或拒绝打断点击及恢复。再核对双平台 PR 和独立 main 产品、Desktop 作业以及 Linux 06G。只增加本地操作，保留两组固定候选、实机待验项及阶段状态。
+
+## 12. Desktop 01B4b 自动化证据
+
+[PR #269](https://github.com/valuetodays/lanlink/pull/269) 按顺序提交设计 29f01488、实现与用户说明 608a8d71、四项测试 2740631f。原 Clear 行为保留，本批是增加操作入口，没有把缺少新按钮记作既有功能失败。PR 合成 83f2ea4c 与独立 main `7cb2dd17a1d239ea5bd8e951673dde47ce140f9e` 各八个作业通过。两轮均执行格式、严格 Clippy 和 `cargo test --manifest-path apps/desktop/Cargo.toml --locked`。
+
+| 运行 | 产品 | Desktop | Windows 2022 常规 | Ubuntu 22.04 常规 | Linux 竞争 |
+| --- | --- | --- | --- | --- | --- |
+| PR | [#715](https://github.com/valuetodays/lanlink/actions/runs/52907139019) | [#328](https://github.com/valuetodays/lanlink/actions/runs/52907139036) | [170 通过](https://github.com/valuetodays/lanlink/actions/runs/52907139036/job/163795542213) | [174 通过，8 忽略](https://github.com/valuetodays/lanlink/actions/runs/52907139036/job/163795542187) | [06G](https://github.com/valuetodays/lanlink/actions/runs/52907139036/job/163795542157) |
+| Main | [#716](https://github.com/valuetodays/lanlink/actions/runs/52909141527) | [#329](https://github.com/valuetodays/lanlink/actions/runs/52909141489) | [170 通过](https://github.com/valuetodays/lanlink/actions/runs/52909141489/job/163802092554) | [174 通过，8 忽略](https://github.com/valuetodays/lanlink/actions/runs/52909141489/job/163802092639) | [06G](https://github.com/valuetodays/lanlink/actions/runs/52909141489/job/163802092742) |
+
+- [新增 egui 测试](../apps/desktop/src/devices/tests/filters.rs) 用完整合成快照和指针事件操作设备面板。零匹配时点 Clear，两台设备中只显示符合 Online 条件的一台，再点 Show all，恢复 2/2 并保留数值端点排序，按钮消失。另一用例在零匹配时直接点击数量栏按钮，保留详情、会话、两份重发稿和一条未读，取消菜单和待决点击。该用例单独绘制数量栏，避免测试浮窗挡住按钮。
+- 同端点不同主机的两个键中，隐藏键有两条未读、一份草稿。可见键的未读和草稿、快照中不存在的另一接口键的未读均未计入隐藏数量。找回后不自动开窗，三个设备键的未读数各自保持不变。按钮按下后开始刷新再释放，状态筛选保持不变。资源拒绝、发现关闭、查询拒绝与空快照均无按钮或零匹配误报，后续完整快照继续套用原条件。
+- 两轮均通过 01B4a 连续搜索、06O 排队保护、双平台 IPC 稳定性及自有 Daemon 强退重连。Ubuntu 06C 手动重发与独立 ACK、GUI 和 CLI 共享会话、E4e 旧 ACK 和重启均通过。06G 两轮均为 `busy=2 restored=2 enter=2 cli=1`。隔离专项沿用原操作，未在真实私网点击 Show all。
+- §8 的 45/5/13 统计不变。未修改授权、消息与草稿生命周期、日志、网络调度或候选。P02 #249、P03 #535/#224 保留，实机继续暂缓，两阶段保持开放。
+
+后续建议核查 D05 与 E08 的联动。main.rs 在编辑设置时仍轮询收件，但跳过设备面板绘制。当前窗口关注命令随设备面板绘制发出。先验证设置窗口打开、失焦收件、重新聚焦、取消或保存设置时的请求与复位顺序，再判断是否需要调整。尚未复现漏提醒，未接入系统通知中心。
