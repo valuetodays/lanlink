@@ -45,6 +45,9 @@ fn draw_workspace(
     if !preferences.editing() {
         devices.draw(ui);
     }
+    // Consume after any visible chat has marked its rows read. The settings
+    // dialog hides chats but must not defer attention or its reset.
+    devices.update_alerts(ui.ctx());
 }
 
 impl eframe::App for Desktop {

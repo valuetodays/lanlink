@@ -345,6 +345,11 @@ impl DevicesPanel {
         self.toast.show(kind, Instant::now());
     }
 
+    pub fn update_alerts(&mut self, ctx: &egui::Context) {
+        let alert = self.inbox.take_alert();
+        self.toast.message(ctx, alert, Instant::now());
+    }
+
     pub fn draw_toast(&mut self, ctx: &egui::Context) {
         self.toast.draw(ctx, Instant::now());
     }
@@ -745,8 +750,6 @@ impl DevicesPanel {
         }
         self.draw_details(ui.ctx());
         self.draw_conversation(ui.ctx());
-        self.toast
-            .message(ui.ctx(), self.inbox.take_alert(), Instant::now());
     }
 }
 

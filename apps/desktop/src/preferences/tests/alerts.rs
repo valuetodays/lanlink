@@ -125,3 +125,64 @@ fn settings_cancel_does_not_replay_a_foreground_receipt_after_focus_loss() {
     assert!(window.requests(false).is_empty());
     assert_eq!(window.live.native_panel().inbox.unread(&key()), 1);
 }
+
+#[test]
+fn settings_subscription_end_with_modal_open_resets_attention_once() {
+    let mut window = Window::new(true);
+    window.open();
+    window.receive(1);
+    assert_eq!(window.requests(false), [Informational]);
+    window.live.native_panel().inbox.reset();
+    assert_eq!(window.requests(false), [Reset]);
+    assert!(window.requests(false).is_empty());
+    assert_eq!(window.live.native_panel().inbox.unread(&key()), 0);
+    assert!(window.session.editing());
+}
+
+#[test]
+fn settings_save_enables_only_future_receipts() {
+    let mut window = Window::new(false);
+    window.open();
+    window.press("Notifications");
+    window.press("Show new message alerts");
+    assert!(!*window.live.message_alerts());
+    window.receive(1);
+    assert!(window.requests(false).is_empty());
+    window.press("Save settings");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while window.session.work.is_some() {
+        assert!(Instant::now() < deadline);
+        assert!(window.requests(false).is_empty());
+        thread::yield_now();
+    }
+    assert!(window.session.saved && !window.session.editing());
+    assert!(*window.live.message_alerts());
+    assert!(window.requests(false).is_empty());
+    window.receive(2);
+    assert_eq!(window.requests(false), [Informational]);
+    assert_eq!(window.live.native_panel().inbox.unread(&key()), 2);
+}
+
+#[test]
+fn settings_unsaved_disable_keeps_runtime_alerts_without_a_modal_preview() {
+    let mut window = Window::new(true);
+    window.open();
+    window.press("Notifications");
+    window.press("Show new message alerts");
+    assert!(*window.live.message_alerts());
+    window.receive(1);
+    let output = window.frame(false, vec![]);
+    assert_eq!(attention(&output), [Informational]);
+    for shape in &output.shapes {
+        if let egui::Shape::Text(text) = &shape.shape {
+            assert_ne!(text.galley.text(), "New message");
+            assert!(!text.galley.text().contains("fixture-1"));
+        }
+    }
+    assert_eq!(window.requests(true), [Reset]);
+    window.press("Cancel");
+    assert!(*window.live.message_alerts());
+    assert!(window.requests(false).is_empty());
+    window.receive(2);
+    assert_eq!(window.requests(false), [Informational]);
+}

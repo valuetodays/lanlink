@@ -124,6 +124,10 @@ impl LiveDevices {
         &mut self.panel.inbox.alerts
     }
 
+    pub fn update_alerts(&mut self, ctx: &egui::Context) {
+        self.panel.update_alerts(ctx);
+    }
+
     pub fn draw_toast(&mut self, ctx: &egui::Context) {
         self.panel.draw_toast(ctx);
     }
