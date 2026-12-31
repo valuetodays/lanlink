@@ -76,7 +76,7 @@ pub struct LiveDevices {
 }
 
 impl LiveDevices {
-    #[cfg(all(test, target_os = "linux"))]
+    #[cfg(test)]
     pub(crate) fn native_panel(&mut self) -> &mut DevicesPanel {
         &mut self.panel
     }
@@ -273,6 +273,12 @@ mod tests {
             resync,
             peer_changed,
             log_failed: false,
+        }
+    }
+
+    impl LiveDevices {
+        pub(crate) fn settings_fixture() -> Self {
+            connected_before_next_slot()
         }
     }
 

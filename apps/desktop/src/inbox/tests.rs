@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 #[cfg(target_os = "linux")]
 pub(crate) mod private_receive;
 
-pub(super) fn key() -> PeerKey {
+pub(crate) fn key() -> PeerKey {
     PeerKey {
         interface_scope: 1,
         endpoint: "192.0.2.2:2425".parse().unwrap(),
