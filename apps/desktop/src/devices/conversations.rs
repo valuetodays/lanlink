@@ -30,6 +30,17 @@ impl DevicesPanel {
             .filter_map(|key| self.row_for(key))
     }
 
+    pub(super) fn hidden_activity(&self) -> (usize, usize) {
+        let matches = self.list.matcher();
+        let mut unread = 0;
+        let mut drafts = 0;
+        for row in self.threads().filter(|row| !matches(row)) {
+            unread += self.inbox.unread(&row.key);
+            drafts += usize::from(self.draft.has_text(&row.key));
+        }
+        (unread, drafts)
+    }
+
     pub(super) fn next_unread(&self) -> Option<&PeerKey> {
         let current = self.conversation.as_ref()?;
         self.threads()

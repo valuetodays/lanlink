@@ -79,18 +79,27 @@ impl DeviceList {
         self.indices.clear();
     }
 
-    // Keep only indices into the currently owned snapshot, not copies of peers.
-    // Rebuild on a new snapshot or control change, never every repaint.
-    pub fn rebuild(&mut self, rows: &[SnapshotRow]) {
-        self.clear_rows();
+    // Both the projection and the hidden chat counts use the same predicate.
+    // Own the normalized query so rebuilding can mutate indices independently.
+    pub fn matcher(&self) -> impl Fn(&SnapshotRow) -> bool + use<> {
         let query = self.query.trim().to_ascii_lowercase();
-        for (index, row) in rows.iter().enumerate() {
-            if self.filter.matches(row.peer.state)
+        let filter = self.filter;
+        move |row| {
+            filter.matches(row.peer.state)
                 && (query.is_empty()
                     || row.display_name().to_ascii_lowercase().contains(&query)
                     || row.display_host().to_ascii_lowercase().contains(&query)
                     || row.key.endpoint.to_string().contains(&query))
-            {
+        }
+    }
+
+    // Keep only indices into the currently owned snapshot, not copies of peers.
+    // Rebuild on a new snapshot or control change, never every repaint.
+    pub fn rebuild(&mut self, rows: &[SnapshotRow]) {
+        self.clear_rows();
+        let matches = self.matcher();
+        for (index, row) in rows.iter().enumerate() {
+            if matches(row) {
                 self.indices.push(index);
             }
         }
