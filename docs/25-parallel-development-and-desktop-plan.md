@@ -223,7 +223,7 @@ A–F 是本文件的局部 backlog ID，非 docs/01 的 F01–F03 产品 ID。P
 | B03 | 设备列表实时更新 | P0 | 已接入 | watch 合并变化后重查，live_devices.rs |
 | B04 | 搜索与过滤 | P1 | 已接入 | 名称、主机、端点及状态，刷新中可编辑，27 §21 |
 | B05 | 排序 | P1 | 已接入 | 状态、名称、数值端点，device_list.rs |
-| B06 | 设备详情弹框 | P1 | 已接入 | 按完整设备键展示只读详情，§4 |
+| B06 | 设备详情弹框 | P1 | 已接入 | 按完整设备键展示只读详情，支持打开会话，§4、§16～17 |
 | B07 | 双击设备打开聊天窗口 | P0 | 已接入 | 双击打开单会话，devices.rs |
 | B08 | 设备右键菜单 | P1 | 已接入 | 会话、详情和复制地址，系统剪贴板待验 |
 | C01 | 独立聊天窗口 | P0 | 部分 | 独立 egui 浮窗，非独立系统窗口，27 §1 |
@@ -360,3 +360,27 @@ A–F 是本文件的局部 backlog ID，非 docs/01 的 F01–F03 产品 ID。P
 1. 在 apps/desktop/src/devices/tests/details_chat.rs 先写实际 egui 按下与释放的测试，验证入口缺失及正常打开，覆盖切换键、同端点替换、刷新、筛选、草稿和未读边界。复用既有完整快照和合成收件，不向真实网络发送。
 2. 在 devices.rs 增加入口，复用 selected_row、draw_conversation 与 Draft.bind。检查三种观测状态及失效分支，验证已有会话和被暂存的重发稿，保留原双击和菜单测试。
 3. 产品及 Desktop 双平台 PR 门禁全绿后合并，独立核对 main 两套工作流和实际日志。证据写入本文件。自动化不替代真实桌面、输入法和跨设备实机，§8 的统计口径不变。
+
+## 17. Desktop 01B5b 自动化证据
+
+[PR #277](https://github.com/valuetodays/lanlink/pull/277) 按[设计](https://github.com/valuetodays/lanlink/commit/b3730f79cb0bbd7e6a8567d11155352a995602b4) 为详情增加 Open conversation。[产品改动](https://github.com/valuetodays/lanlink/commit/9dc1960df2decd5861064e74b5d54e2eb292d153) 仅在 devices.rs 的 draw_details 中从当前完整快照解析行，用完整键构建按钮 ID。有效点击撤销待决行操作和菜单，将选中键转给唯一会话，随后由既有绘制路径绑定草稿并检查未读。未新增设备查询、订阅或发送操作。
+
+### 17.1 实施前与门禁记录
+
+- [Desktop #339](https://github.com/valuetodays/lanlink/actions/runs/52975658618) 的状态断言与 [#340](https://github.com/valuetodays/lanlink/actions/runs/52976741477) 新增的粘贴输入调用需要按 rustfmt 换行。两轮均在格式检查停止，未作为功能复现证据。
+- [测试提交](https://github.com/valuetodays/lanlink/commit/75302195d1c349a70a9acb87c6e07b93a1743982) 的 PR 合成 `d9313d1bfa540a5c5359199e5c95d97c4f94c7d0` 通过[产品 #736](https://github.com/valuetodays/lanlink/actions/runs/52976856321)。[Desktop #341 Windows](https://github.com/valuetodays/lanlink/actions/runs/52976856230/job/164026131655) 与 [Ubuntu](https://github.com/valuetodays/lanlink/actions/runs/52976856230/job/164026131625) 原有 190 和 194 项常规测试均通过。新增六项中一项检查按钮可见性失败，五项找不到按钮。六项均指向同一个未实现入口。以上版本均未单独合并。
+- 产品实现未修改[六项测试](../apps/desktop/src/devices/tests/details_chat.rs)。PR 合成 `735cf8d831119ab64a69d63fdebec9859404feed` 与独立 main `6c6554e2a516b94a8d32ee47e14fe7aa337ed538` 分别运行格式检查、严格 Clippy、`cargo test --manifest-path apps/desktop/Cargo.toml --locked`、实际进程与隔离专项。
+
+| 运行 | 产品 | Desktop | Windows 2022 常规 | Ubuntu 22.04 常规 | Linux 竞争 |
+| --- | --- | --- | --- | --- | --- |
+| PR | [#737](https://github.com/valuetodays/lanlink/actions/runs/52977234710) | [#342](https://github.com/valuetodays/lanlink/actions/runs/52977234702) | [196 通过](https://github.com/valuetodays/lanlink/actions/runs/52977234702/job/164027403160) | [200 通过，8 忽略](https://github.com/valuetodays/lanlink/actions/runs/52977234702/job/164027402781) | [06G](https://github.com/valuetodays/lanlink/actions/runs/52977234702/job/164027402805) |
+| Main | [#738](https://github.com/valuetodays/lanlink/actions/runs/52979674440) | [#343](https://github.com/valuetodays/lanlink/actions/runs/52979674553) | [196 通过](https://github.com/valuetodays/lanlink/actions/runs/52979674553/job/164035478175) | [200 通过，8 忽略](https://github.com/valuetodays/lanlink/actions/runs/52979674553/job/164035477774) | [06G](https://github.com/valuetodays/lanlink/actions/runs/52979674553/job/164035478258) |
+
+### 17.2 覆盖边界
+
+- 用 egui 实际按下和释放按钮，Online、Stale、Offline 均可打开对应会话，关闭详情，无复制命令、Enter 提交意图或设备查询。无发送工作线程，后两种状态保留等待重新发现提示。未授予通信权限。
+- 按下后分别改变原始主机、名称、接口和端口，旧释放均不能改开新目标，重新点击可以打开。刷新中隐藏入口，完整快照重新确认同键且状态变为 Stale 后需重新点击。原设备被同端点另一键替换、空快照、发现关闭、权限或资源拒绝、连接失效均未误开，恢复快照不自动重开。
+- 零匹配时，从详情主动打开经完整快照重新确认的设备可恢复资源拒绝后暂存的重发稿。单独绘制详情检查导航后两个键仍各有一条未读，再绘制可见会话只清当前键。已有聊天切换用例分开绘制浮窗避免互相遮挡，验证同端点不同主机的普通稿与重发稿往返切换、重复打开去重、待决点击与菜单取消。
+- 两轮双平台 IPC 稳定性、自有 Daemon 强退重连均通过。Ubuntu 06C 手动重发及独立 ACK、共享会话异常退出、E4e 恢复通过，06G 均为 `busy=2 restored=2 enter=2 cli=1`。这些专项沿用原流程，未在真实私网操作新按钮。P02 #249、P03 #535/#224 不变，实机继续暂缓，两阶段仍开放。§8 统计仍为 45/5/13。
+
+后续建议核查详情页复制地址的操作路径。当前只有设备行右键菜单提供 Copy IP address 和 Copy endpoint，可评估复用同一纯数值复制与提示逻辑，避免设备行被搜索条件隐藏后必须返回列表重新定位。本批未增加复制入口。
