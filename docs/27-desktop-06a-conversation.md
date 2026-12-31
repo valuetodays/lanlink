@@ -335,3 +335,21 @@
 1. O1 先用可控时钟和合成完整快照重现两个窗口。Watch 已报告变化但查询被 250 ms 间隔挡住，或旧查询完成时下一次刷新还在排队。检查旧 Online 行能否继续被解析。另查手动刷新从点击到下一帧的间隙。先记录双平台失败，再将隐藏旧观察提前到刷新排队时，并在接收旧结果后、绘制前复核。沿用单槽、合并事件、完整结果对草稿的原有清理与断线丢弃；不丢弃错误或绕过撤销。
 2. O2 在聊天内分别说明 Stale、Offline、文本状态和恢复动作，明确设备重新出现不授予发送权限。在设备区解释当前键消失的关窗。复用当前控件与有界状态，无消息副本或身份日志。合成快照组合搜索、状态排序、同键返回、同端点换键、未读及草稿，使用 egui 编辑和 Enter 检查离线与恢复，不提交真实文本。
 3. O3 核对原样回归、双平台 PR 产品与 Desktop 工作流、合并后独立 main，复查 Linux 隔离 06C、06G 与进程重连，归档证据。设备变化可能连续发生，只有被 UI 消费的通知能触发失效，不承诺 IPC 原子同步。无网络调度、协议、日志、持久化、消息生命周期和授权规则变更。固定 P02 #249、P03 #535/#224，实机继续暂缓，两阶段保持开放。
+
+## 37. Desktop 06O 双平台复现与恢复验证
+
+[PR #267](https://github.com/valuetodays/lanlink/pull/267) 先记录 §36 设计 a28a9fab，再单独提交三项复现测试 16156c5a。[Windows](https://github.com/valuetodays/lanlink/actions/runs/52881763611/job/163711952062) 与 [Ubuntu](https://github.com/valuetodays/lanlink/actions/runs/52881763611/job/163711952009) 都在三项新增断言失败，其他常规测试分别通过 159 和 163 项。设备变化等待下一次查询、排队期间在途结果返回、手动点击 Refresh devices 当帧，三者均预期 Checking，实际仍为含 Online 行的 Snapshot。失败版本未合并。该证据只表明旧观察仍可供界面使用，未测到错误网络发送。
+
+4fb54954 将隐藏观察、清空投影、作废菜单和取消待决点击集中到 begin_refresh。LiveDevices.poll 在处理查询结果后检查队列，仍有变化等待重查时，在绘制前隐藏刚返回的快照。点击刷新也在当帧隐藏。仍处理完整查询结果所要求的清稿、裁剪和拒绝，不延长旧键寿命。未修改 250 ms 间隔、单查询槽、Daemon 或协议。持续变化时可能连续显示刷新中，未承诺事件与快照原子同步。
+
+de30ca6a 增加失联、退出、缺失键关窗与文本状态提示。f7950d9f 补充四项测试。PR 合成 caa0a458 与独立 main `ff79397de0488856478929a04eb260311daa7935` 各八个作业成功。两轮均执行格式、严格 Clippy、locked 常规测试和原有隔离专项。
+
+| 运行 | 产品 | Desktop | Windows 2022 | Ubuntu 22.04 | Linux IPC 竞争 |
+| --- | --- | --- | --- | --- | --- |
+| PR | [#711](https://github.com/valuetodays/lanlink/actions/runs/52882347674) | [#326](https://github.com/valuetodays/lanlink/actions/runs/52882347804) | [166 通过](https://github.com/valuetodays/lanlink/actions/runs/52882347804/job/163713894819) | [170 通过，8 忽略](https://github.com/valuetodays/lanlink/actions/runs/52882347804/job/163713894850) | [06G](https://github.com/valuetodays/lanlink/actions/runs/52882347804/job/163713894805) |
+| Main | [#712](https://github.com/valuetodays/lanlink/actions/runs/52884805228) | [#327](https://github.com/valuetodays/lanlink/actions/runs/52884805203) | [166 通过](https://github.com/valuetodays/lanlink/actions/runs/52884805203/job/163722151416) | [170 通过，8 忽略](https://github.com/valuetodays/lanlink/actions/runs/52884805203/job/163722151549) | [06G](https://github.com/valuetodays/lanlink/actions/runs/52884805203/job/163722151453) |
+
+- 三项原样转绿。合成快照按 Online → Stale → Online → Offline → Online 切换，核对搜索、状态排序、Online 筛选、详情和会话绑定、重发稿、菜单和待决点击。同端点替换主机键不会继承草稿或未读。订阅未结束时，原键未读仍属原键，重新出现不会自动开窗或恢复已清草稿。
+- egui 编辑测试以模拟活跃订阅分别准备普通稿和重发稿，离线帧不显示提交按钮，聚焦 Enter 后恢复在线不产生发件或在途提交。另一测试区分状态不可用、文本禁用、会话关闭和未订阅。状态变更与输入在不同层验证，没有把模拟活跃订阅当成真实授权在离线后仍然有效的证据。
+- 双平台产品日志覆盖静默失联后遗忘、退出与重现、同轮退出重现仍撤权、过期后授权不恢复和 Daemon 撤权取消文本帧。双平台进程回归验证自有 Daemon 强退重连及重启前后 CLI 文本拒绝。两轮 Ubuntu 均通过 06C 显式重发与独立 ACK、共享服务异常退出清理、E4e 旧 ACK 及重启，06G 均为 `busy=2 restored=2 enter=2 cli=1`。
+- 保留 [实机边界](31-phase-03-integrated-acceptance.md)，未在真实 LAN、桌面输入法或物理断链中执行上述组合。P02 #249、P03 #535/#224 不替换。两阶段继续开放。
