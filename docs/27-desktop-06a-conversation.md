@@ -362,3 +362,26 @@ de30ca6a 增加失联、退出、缺失键关窗与文本状态提示。f7950d9f
 2. P2 若复现，设置遮住设备时仍按当前运行开关处理一次提示和关注状态。保持正常路径在会话绘制后处理以尊重当帧可见性清未读。隐藏时不绘制会话和设备、不改变未读、不在设置上覆盖 Toast。沿用单条三秒期限和合并规则，关窗只能显示尚未过期的剩余提示，禁止重新计时或补发旧关注。不预览正文，不抢焦点。
 3. P3 复跑原测试，补充设置草稿与成功保存、取消及停订的联动。遵守 [04B 设置](30-desktop-04b-settings.md)，编辑不改变运行开关，显式保存成功后生效。关闭时收到的消息不得因随后开启而追补。检查 PR、独立 main 的双平台产品和 Desktop 作业及 Ubuntu 隔离回归，归档失败与通过证据。
 4. 不增加系统通知中心、后台线程、定时器或 IPC。保留授权、日志、草稿和消息生命周期、固定候选及实机边界。本批验证 egui 输出命令，不据此宣称真实窗口闪烁、最小化或系统提示体验通过。
+
+## 39. Desktop 06P 双平台复现与自动化证据
+
+[PR #271](https://github.com/valuetodays/lanlink/pull/271) 先提交 §38 设计 73a227bd，再以 7c897120 抽出主窗原有设置与设备绘制分支并增加三项测试。[Windows](https://github.com/valuetodays/lanlink/actions/runs/52923990268/job/163850589205) 和 [Ubuntu](https://github.com/valuetodays/lanlink/actions/runs/52923990268/job/163850589327) 都只有这三项新增测试失败，原常规测试分别通过 170 和 174 项。该提交未单独合并。
+
+| 设置与焦点变化 | 修复前 | 修复后 |
+| --- | --- | --- |
+| 已开启提醒，打开设置后在后台收到消息 | 没有窗口关注命令 | 当帧发出 Informational，连续后台收件不重复请求，重新聚焦后可再次提醒 |
+| 正常后台收件已请求关注，回到前台时设置仍打开 | 未发出 Reset | 只复位一次，未读保留 |
+| 设置内前台收件，点击 Cancel，随后应用失焦 | 没有新收件仍发出关注请求 | 不补发，原消息仍未读 |
+
+修复 f6779678 在主窗处理完偏好和可见的聊天后统一执行 update_alerts。设置隐藏设备面板时照常消费一次性提醒，无需绘制会话。保留会话当帧可见性判断和三秒单条提示，不把设置页草稿当作运行开关。没有新增计时任务、网络操作、授权、日志或原生通知中心。
+
+PR 合成 b157f9bf 和独立 main `03665927d101b3ac46f9542fc79cc9f441002d2d` 各八个作业成功。两轮均执行格式、严格 Clippy 和 `cargo test --manifest-path apps/desktop/Cargo.toml --locked`。
+
+| 运行 | 产品 | Desktop | Windows 2022 常规 | Ubuntu 22.04 常规 | Linux 竞争 |
+| --- | --- | --- | --- | --- | --- |
+| PR | [#720](https://github.com/valuetodays/lanlink/actions/runs/52924509560) | [#331](https://github.com/valuetodays/lanlink/actions/runs/52924509568) | [176 通过](https://github.com/valuetodays/lanlink/actions/runs/52924509568/job/163852278060) | [180 通过，8 忽略](https://github.com/valuetodays/lanlink/actions/runs/52924509568/job/163852277855) | [06G](https://github.com/valuetodays/lanlink/actions/runs/52924509568/job/163852277805) |
+| Main | [#721](https://github.com/valuetodays/lanlink/actions/runs/52927437295) | [#332](https://github.com/valuetodays/lanlink/actions/runs/52927437336) | [176 通过](https://github.com/valuetodays/lanlink/actions/runs/52927437336/job/163861835079) | [180 通过，8 忽略](https://github.com/valuetodays/lanlink/actions/runs/52927437336/job/163861835145) | [06G](https://github.com/valuetodays/lanlink/actions/runs/52927437336/job/163861834753) |
+
+- [六项测试](../apps/desktop/src/preferences/tests/alerts.rs) 中，前三项原样转绿。另三项验证订阅重置只复位一次、从关闭到显式保存开启后只提醒新收件、未保存的关闭选项不影响运行开关。使用临时偏好目录、实际后台保存、合成收件与 egui 点击。测试检查窗口命令、未读和设置遮挡期间没有通用提示或正文预览，同时断言没有主动 Focus 命令。
+- 两轮均通过双平台 IPC 稳定性和自有 Daemon 强退重连。Ubuntu 06C 显式重发与独立 ACK、共享会话异常退出、E4e 恢复通过，06G 均为 `busy=2 restored=2 enter=2 cli=1`。上述隔离专项未执行设置窗口交互。
+- 尚未验证真实操作系统关注效果、最小化、托盘或跨设备收件。D05 仍部分覆盖，P02 #249、P03 #535/#224 保持原样，实机暂缓，两阶段继续开放。
