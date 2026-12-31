@@ -45,7 +45,7 @@ pub struct Toast {
 impl Toast {
     pub fn message(&mut self, ctx: &egui::Context, alert: Alert, now: Instant) {
         use egui::{UserAttentionType, ViewportCommand::RequestUserAttention};
-        let focused = ctx.input(|i| i.focused);
+        let focused = ctx.input(|i| i.focused && i.viewport().minimized != Some(true));
         if self.attention && (focused || alert == Alert::Clear) {
             ctx.send_viewport_cmd(RequestUserAttention(UserAttentionType::Reset));
             self.attention = false;

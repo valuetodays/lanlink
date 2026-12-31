@@ -94,6 +94,16 @@ impl Draft {
             || (self.peer.as_ref() == Some(key) && !self.body.text.is_empty())
     }
 
+    pub fn suspend(&mut self, ctx: &egui::Context) {
+        // Drop transient composition, never the bound body or its retry flag.
+        self.input = input::Input::default();
+        if self.reset {
+            reset_editor(ctx);
+        } else {
+            ctx.memory_mut(|memory| memory.surrender_focus(editor_id()));
+        }
+    }
+
     pub fn discard(&mut self) {
         self.peer = None;
         self.input = input::Input::default();

@@ -602,6 +602,14 @@ impl DevicesPanel {
         if self.inbox.take_clear_drafts() {
             self.draft.clear_all();
         }
+        // Context-owned windows don't inherit the central panel's disabled
+        // state. Suspend before drawing them, including the first close frame.
+        if !ui.is_enabled() || ui.input(|i| i.viewport().minimized == Some(true)) {
+            self.menu.dismiss(ui.ctx());
+            self.clicks.cancel();
+            self.draft.suspend(ui.ctx());
+            return;
+        }
         self.menu.begin_draw(ui.ctx());
         ui.label(self.reading.view.summary());
         if self.reading.log_failed {
@@ -800,6 +808,7 @@ mod tests {
     use lanlink_core::peer_table::Peer;
     use std::net::{Ipv4Addr, SocketAddrV4};
 
+    mod exit;
     mod filters;
 
     fn snapshot(states: &[PeerState]) -> PeerSnapshot {

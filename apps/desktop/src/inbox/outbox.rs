@@ -244,6 +244,10 @@ impl Inbox {
             ui.small("Submitting to the daemon...");
         }
         let enter = draft.draw(ui);
+        #[cfg(test)]
+        if enter {
+            self.enter_intents += 1;
+        }
         let Some(session) = self.send_session(online) else {
             if online {
                 ui.small(self.subscription_hint());

@@ -55,6 +55,8 @@ pub struct Inbox {
     history: history::History,
     clear_drafts: bool,
     pub(crate) alerts: bool,
+    #[cfg(test)]
+    pub(crate) enter_intents: usize,
     error: Option<ReceiveError>,
 }
 
