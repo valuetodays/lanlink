@@ -557,6 +557,42 @@ impl DevicesPanel {
         }
     }
 
+    fn controls_changed(&mut self, ctx: &egui::Context) {
+        self.menu.dismiss(ctx);
+        self.clicks.cancel();
+        self.rebuild_list();
+    }
+
+    fn draw_results(&mut self, ui: &mut egui::Ui) {
+        let DeviceView::Snapshot(snapshot) = &self.reading.view else {
+            return;
+        };
+        let total = snapshot.total();
+        if self.chat_missing {
+            ui.label("Chat closed. The device left the list and its draft was cleared.");
+            ui.small("If it returns, verify the device and open the chat again.");
+        }
+        ui.label("Unauthenticated observations; not verified identities.");
+        ui.horizontal_wrapped(|ui| {
+            if self.list.indices().len() < total && ui.button("Show all").clicked() {
+                self.list.query.clear();
+                self.list.filter = Filter::All;
+                self.controls_changed(ui.ctx());
+            }
+            let shown = self.list.indices().len();
+            ui.label(format!("Showing {shown} of {total}"));
+            if shown < total {
+                let (unread, drafts) = self.hidden_activity();
+                if unread > 0 || drafts > 0 {
+                    ui.label(format!("Hidden unread: {unread} · Hidden drafts: {drafts}"));
+                }
+            }
+        });
+        if total > 0 && self.list.indices().is_empty() {
+            ui.label("No devices match the current search and filter.");
+        }
+    }
+
     pub fn draw(&mut self, ui: &mut egui::Ui) {
         if self.inbox.take_clear_drafts() {
             self.draft.clear_all();
@@ -609,11 +645,10 @@ impl DevicesPanel {
                     });
             });
             if changed || self.list.filter != previous_filter || self.list.sort != previous_sort {
-                self.menu.dismiss(ui.ctx());
-                self.clicks.cancel();
-                self.rebuild_list();
+                self.controls_changed(ui.ctx());
             }
         }
+        self.draw_results(ui);
         let mut menu_drawn = false;
         let mut click_drawn = false;
         let now = ui.ctx().input(|input| input.time);
@@ -621,19 +656,6 @@ impl DevicesPanel {
             .ctx()
             .options(|options| options.input_options.max_double_click_delay);
         if let DeviceView::Snapshot(snapshot) = &self.reading.view {
-            if self.chat_missing {
-                ui.label("Chat closed. The device left the list and its draft was cleared.");
-                ui.small("If it returns, verify the device and open the chat again.");
-            }
-            ui.label("Unauthenticated observations; not verified identities.");
-            ui.label(format!(
-                "Showing {} of {}",
-                self.list.indices().len(),
-                snapshot.total()
-            ));
-            if snapshot.total() > 0 && self.list.indices().is_empty() {
-                ui.label("No devices match the current search and filter.");
-            }
             if !self.list.indices().is_empty() {
                 ui.label("Click: details; double-click: conversation; right-click: actions.");
             }
