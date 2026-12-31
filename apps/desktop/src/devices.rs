@@ -39,7 +39,7 @@ impl DeviceView {
         match self {
             Self::Idle => "Devices not checked".to_owned(),
             Self::Checking => "Checking devices...".to_owned(),
-            Self::Disabled => "Discovery disabled".to_owned(),
+            Self::Disabled => "Discovery disabled. Review discovery settings.".to_owned(),
             Self::Snapshot(snapshot) if snapshot.total() == 0 => {
                 "Discovery enabled; no devices observed".to_owned()
             }
@@ -48,6 +48,9 @@ impl DeviceView {
             }
             Self::Failed(ErrorCode::ResourceLimit) => {
                 "Device query reached a resource limit. Use Refresh devices to retry.".to_owned()
+            }
+            Self::Failed(ErrorCode::AccessDenied) => {
+                "Device query denied. Check local access to the daemon.".to_owned()
             }
             Self::Failed(error) => {
                 format!("Device query failed: {}", Status::Failed(*error).label())
@@ -299,6 +302,7 @@ pub struct DevicesPanel {
     menu: DeviceMenu,
     clicks: RowClicks,
     conversation: Option<PeerKey>,
+    chat_missing: bool,
     recent: Vec<PeerKey>,
     draft: Draft,
     pub inbox: Inbox,
@@ -320,6 +324,7 @@ impl Default for DevicesPanel {
             menu: DeviceMenu::default(),
             clicks: RowClicks::default(),
             conversation: None,
+            chat_missing: false,
             recent: Vec::new(),
             draft: Draft::default(),
             inbox: Inbox::default(),
@@ -353,16 +358,20 @@ impl DevicesPanel {
         self.refresh_with(move || read_devices(&output))
     }
 
-    fn refresh_with(&mut self, query: impl FnOnce() -> Reading + Send + 'static) -> bool {
-        if self.busy() {
-            return false;
-        }
-        // Drop the old snapshot before the new query; never present stale
-        // observations as current during checking, disconnect or failure.
+    // A queued refresh can wait for the next slot. Hide the observation now,
+    // keeping the exact bindings until a complete result resolves them.
+    pub(super) fn begin_refresh(&mut self) {
         self.menu.invalidate();
         self.clicks.cancel();
         self.reading.view = DeviceView::Checking;
         self.list.clear_rows();
+    }
+
+    fn refresh_with(&mut self, query: impl FnOnce() -> Reading + Send + 'static) -> bool {
+        if self.busy() {
+            return false;
+        }
+        self.begin_refresh();
         self.discard_pending = false;
         let (tx, rx) = sync_channel(1);
         match thread::Builder::new()
@@ -389,6 +398,7 @@ impl DevicesPanel {
         self.draft.clear_all();
         self.menu.invalidate();
         self.clicks.cancel();
+        self.chat_missing = false;
         self.reading.view = DeviceView::Idle;
         self.list.clear_rows();
         self.selected = None;
@@ -425,6 +435,10 @@ impl DevicesPanel {
                         self.selected = None;
                     }
                     if self.conversation_row().is_none() {
+                        if self.conversation.is_some() {
+                            let view = &self.reading.view;
+                            self.chat_missing = matches!(view, DeviceView::Snapshot(_));
+                        }
                         self.close_conversation();
                     }
                 }
@@ -527,6 +541,7 @@ impl DevicesPanel {
         if self.conversation.is_none() {
             return;
         }
+        self.chat_missing = false;
         let mut open = true;
         let _ = egui::Window::new("Conversation")
             .id(egui::Id::new("device_conversation"))
@@ -606,6 +621,10 @@ impl DevicesPanel {
             .ctx()
             .options(|options| options.input_options.max_double_click_delay);
         if let DeviceView::Snapshot(snapshot) = &self.reading.view {
+            if self.chat_missing {
+                ui.label("Chat closed. The device left the list and its draft was cleared.");
+                ui.small("If it returns, verify the device and open the chat again.");
+            }
             ui.label("Unauthenticated observations; not verified identities.");
             ui.label(format!(
                 "Showing {} of {}",
@@ -945,6 +964,25 @@ mod tests {
         assert_eq!(panel.list.sort, Sort::Endpoint);
         assert_eq!(panel.list.indices(), &[1]);
         assert!(!panel.busy());
+    }
+
+    impl DevicesPanel {
+        pub(crate) fn queue_online_reply(&mut self) {
+            let (tx, rx) = sync_channel(1);
+            self.pending = Some(rx);
+            tx.send(Reading {
+                view: DeviceView::Snapshot(snapshot(&[PeerState::Online])),
+                log_failed: false,
+            })
+            .unwrap();
+        }
+
+        pub(crate) fn assert_refresh_hidden(&self) {
+            assert_eq!(self.reading.view, DeviceView::Checking);
+            assert!(self.list.indices().is_empty());
+            assert!(self.conversation_row().is_none());
+            assert!(self.selected_row().is_none());
+        }
     }
 
     fn accept_view(panel: &mut DevicesPanel, view: DeviceView) {
@@ -1657,6 +1695,84 @@ mod tests {
             assert!(!panel.draft.has_text(&first));
             assert!(!panel.draft.has_text(&second));
         }
+    }
+
+    #[test]
+    fn presence_changes_rebuild_projection_without_losing_the_bound_retry() {
+        use PeerState::{Offline, Online, Stale};
+        let mut panel = DevicesPanel::default();
+        let ctx = egui::Context::default();
+        let first = snapshot(&[Online, Online]);
+        let key = first.rows()[0].key.clone();
+        panel.list.query = "HOST".into();
+        panel.list.sort = Sort::State;
+        accept_view(&mut panel, DeviceView::Snapshot(first));
+        panel.selected = Some(key.clone());
+        panel.conversation = Some(key.clone());
+        panel.draft.bind(&ctx, Some(&key));
+        assert!(panel.draft.stage_retry(&ctx, &key, "retry"));
+        for state in [Stale, Online, Offline, Online] {
+            let popup = egui::Id::new("presence");
+            panel.menu.open_for(&key, popup, &ctx);
+            assert!(!panel.clicks.click(&key, false, 0.0, 1.0));
+            panel.begin_refresh();
+            panel.assert_refresh_hidden();
+            assert!(!panel.menu.matches(&key, popup));
+            assert!(panel.clicks.due(2.0).is_none());
+            let view = DeviceView::Snapshot(snapshot(&[state, Online]));
+            accept_view(&mut panel, view);
+            let order = match state {
+                Online => [0, 1],
+                _ => [1, 0],
+            };
+            assert_eq!(panel.list.indices(), &order);
+            panel.list.filter = Filter::Online;
+            panel.rebuild_list();
+            assert_eq!(panel.list.indices().contains(&0), state == Online);
+            assert_eq!(panel.selected_row().unwrap().peer.state, state);
+            assert_eq!(panel.conversation_row().unwrap().peer.state, state);
+            assert!(panel.draft.text_for(&key) == Some("retry"));
+            assert!(panel.draft.retrying());
+            assert!(!panel.chat_missing);
+            panel.list.filter = Filter::All;
+        }
+    }
+
+    #[test]
+    fn missing_chat_does_not_transfer_drafts_or_unread_to_a_replacement() {
+        use crate::inbox::tests::receive_for_sidebar;
+        let ctx = egui::Context::default();
+        let mut panel = DevicesPanel::default();
+        let initial = snapshot(&[PeerState::Online; 2]);
+        let mut rows = initial.rows().to_vec();
+        let old = rows[0].key.clone();
+        let kept = rows[1].key.clone();
+        accept_view(&mut panel, DeviceView::Snapshot(initial));
+        for key in [&kept, &old] {
+            panel.conversation = Some(key.clone());
+            panel.draft.bind(&ctx, Some(key));
+            assert!(panel.draft.stage_retry(&ctx, key, "pending"));
+        }
+        receive_for_sidebar(&mut panel.inbox, &old, 1);
+        rows[0].key.sender_host.push(b'x');
+        let replacement = rows[0].key.clone();
+        accept_view(&mut panel, DeviceView::Snapshot(snapshot_rows(rows)));
+        assert!(panel.chat_missing && panel.conversation.is_none());
+        assert!(!panel.draft.has_text(&old));
+        assert!(!panel.draft.has_text(&replacement));
+        assert!(panel.draft.has_text(&kept));
+        assert_eq!(panel.inbox.unread(&replacement), 0);
+        assert_eq!(panel.inbox.unread(&old), 1);
+        assert_eq!(panel.threads().count(), 1);
+        let fresh = snapshot(&[PeerState::Online; 2]);
+        accept_view(&mut panel, DeviceView::Snapshot(fresh));
+        assert!(panel.conversation.is_none());
+        assert!(!panel.draft.has_text(&old));
+        assert_eq!(panel.inbox.unread(&old), 1);
+        panel.invalidate();
+        assert!(!panel.chat_missing);
+        assert_eq!(panel.inbox.unread(&old), 0);
+        assert!(!panel.draft.has_text(&kept));
     }
 
     #[test]

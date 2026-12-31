@@ -314,3 +314,24 @@
 - PR 合成 17bf8d48 的[产品 #706](https://github.com/valuetodays/lanlink/actions/runs/52785189685) 与 [Desktop #323](https://github.com/valuetodays/lanlink/actions/runs/52785189676) 通过。独立 main `44697ae3532b85bc6bb547b0a6f7e5b4477aacef` 的[产品 #707](https://github.com/valuetodays/lanlink/actions/runs/52788222831) 和 [Desktop #324](https://github.com/valuetodays/lanlink/actions/runs/52788222992) 八个作业全部通过。
 - 两轮运行格式、严格 Clippy 和 `cargo test --manifest-path apps/desktop/Cargo.toml --locked`。[Windows 2022](https://github.com/valuetodays/lanlink/actions/runs/52788222992/job/163394372454) 常规 159 项通过，[Ubuntu 22.04](https://github.com/valuetodays/lanlink/actions/runs/52788222992/job/163394373073) 163 项通过、常规忽略 8 项。两项复现原样转绿。新增点击取消后 Ctrl+Z 不恢复旧文、新稿 Enter 可提交的正例。
 - 两轮 Ubuntu 06C 均由合成未知记录显式重发，经真实 IPC 获得独立 ACK。[06G](https://github.com/valuetodays/lanlink/actions/runs/52788222992/job/163394373115) 均为 `busy=2 restored=2 enter=2 cli=1`。双平台 IPC 稳定性及自有 Daemon 强退重连通过。隔离专项未注入本次删空与撤销序列。无自动重发、授权、日志、协议和调度变更。实机暂缓，固定候选 P02 #249、P03 #535/#224 不变。
+
+## 36. Desktop 06O 设备状态与会话恢复（2026-12-31，实施前）
+
+基线 981fcdfd，沿用 [01B3～01B7](25-parallel-development-and-desktop-plan.md)、[P02 设备表](23-phase-02-implementation-plan.md) 和 [P03 文本授权](26-phase-03-implementation-plan.md)。核查入口为 main 的 poll/draw 顺序、watch、live_devices、devices 与 conversations、device_list、draft、inbox 与 outbox、IPC users、Daemon session/text_delivery 和 Core peer_table/text_policy。设置恢复只影响本机偏好，见 [04B7](30-desktop-04b-settings.md)。发现和文本授权各自独立。
+
+| 观察或操作 | 会话与草稿 | 发送与恢复 |
+| --- | --- | --- |
+| 完整快照同键 Online → Offline（收到退出）或 Stale（观察超时） | 仅状态变化时仍可阅读和编辑，保留普通稿与重发标记。筛选可隐藏设备行，不切换会话 | 两者均不提供提交，Enter 不排队。分别说明退出和观察过期，等待重新发现并检查授权 |
+| 同键重新 Online | 只有仍保留的会话与草稿可继续。撤销或清稿后不复活 | 不能据此推定授权。要求本地订阅与 Active 会话一致、未停止，仍由 Daemon 复核权限。无自动发送或重发 |
+| 新完整快照已无该键，含同端点换名、主机或接口 | 关对应详情和当前聊天，清该键草稿，旧菜单、待决点击失效。提示聊天关闭原因，其他仍存在的键按原规则保留 | 收件与未读仍属有界订阅，缺失键不出现在导航，不借给新键。同键再出现须主动打开，不恢复已清草稿 |
+| 用户刷新或收到设备变化 | 立即隐藏旧行、菜单、详情内容和编辑器。保留搜索、状态和排序条件，结果按完整键核对 | 等待有效快照期间禁用旧目标。事件只要求重查，不从中推断状态或填充设备 |
+| 查询资源受限 | 沿用 06F/G，最多 16 份非空暂存稿，各 8192 字节，关闭聊天 | Refresh devices 成功后主动打开匹配会话。区别于单次发送被拒 |
+| 发现关闭、查询拒绝或其他查询故障 | 沿用查询失败清稿和关窗规则，给出相应状态。不能仅据此判定远端退出 | 检查发现配置或访问条件，无隐式启动或授权 |
+| Watch 失联或跨帧重连 | 06J/D08 使设备、在途结果、订阅及旧内容失效，保留结果未知警告 | 恢复后等完整快照，单独检查文本状态并按需显式订阅 |
+| 停止文本订阅、订阅结束或授权撤销 | Inbox 清历史、未读和草稿。Core 对 Stale、Offline、Forgotten、Reappeared 撤销已有 grant，Daemon 的 revoke_peer 结束整个文本 epoch，可能同时影响其他会话 | 不从断流猜测原因。区分未订阅、状态待查、文本关闭及拒绝。重新发现不能恢复旧 grant，须另行显式授权 |
+
+分批实施与验收：
+
+1. O1 先用可控时钟和合成完整快照重现两个窗口。Watch 已报告变化但查询被 250 ms 间隔挡住，或旧查询完成时下一次刷新还在排队。检查旧 Online 行能否继续被解析。另查手动刷新从点击到下一帧的间隙。先记录双平台失败，再将隐藏旧观察提前到刷新排队时，并在接收旧结果后、绘制前复核。沿用单槽、合并事件、完整结果对草稿的原有清理与断线丢弃；不丢弃错误或绕过撤销。
+2. O2 在聊天内分别说明 Stale、Offline、文本状态和恢复动作，明确设备重新出现不授予发送权限。在设备区解释当前键消失的关窗。复用当前控件与有界状态，无消息副本或身份日志。合成快照组合搜索、状态排序、同键返回、同端点换键、未读及草稿，使用 egui 编辑和 Enter 检查离线与恢复，不提交真实文本。
+3. O3 核对原样回归、双平台 PR 产品与 Desktop 工作流、合并后独立 main，复查 Linux 隔离 06C、06G 与进程重连，归档证据。设备变化可能连续发生，只有被 UI 消费的通知能触发失效，不承诺 IPC 原子同步。无网络调度、协议、日志、持久化、消息生命周期和授权规则变更。固定 P02 #249、P03 #535/#224，实机继续暂缓，两阶段保持开放。

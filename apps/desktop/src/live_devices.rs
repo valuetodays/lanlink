@@ -151,8 +151,12 @@ impl LiveDevices {
         }
         self.text.poll();
         self.panel.poll();
+        let view = &self.panel.reading.view;
         if self.schedule.take_query(self.panel.busy(), Instant::now()) {
             self.panel.refresh();
+        } else if self.schedule.queued && matches!(view, DeviceView::Snapshot(_)) {
+            // Even a reply just drained above can predate the queued change.
+            self.panel.begin_refresh();
         }
         invalidate_status
     }
@@ -190,6 +194,7 @@ impl LiveDevices {
             .clicked()
         {
             self.schedule.manual();
+            self.panel.begin_refresh();
         }
         if self.schedule.queued && !self.panel.busy() {
             ui.label("Device refresh queued");
@@ -269,6 +274,65 @@ mod tests {
             peer_changed,
             log_failed: false,
         }
+    }
+
+    fn connected_before_next_slot() -> LiveDevices {
+        let now = Instant::now();
+        let mut live = LiveDevices {
+            panel: DevicesPanel::default(),
+            text: TextStatus::default(),
+            watch: None,
+            schedule: Schedule::new(now),
+            watch_log_failed: false,
+        };
+        live.schedule.link = Link::Connected;
+        live.schedule.next_query = now + Duration::from_secs(60);
+        live.panel.queue_online_reply();
+        live.panel.poll();
+        assert!(matches!(live.panel.reading.view, DeviceView::Snapshot(_)));
+        live
+    }
+
+    #[test]
+    fn peer_change_hides_online_rows_before_next_slot() {
+        let mut live = connected_before_next_slot();
+        assert!(!live.apply_update(update(Link::Connected, false, true)));
+        assert!(!live.poll());
+        assert!(live.schedule.queued && !live.panel.busy());
+        live.panel.assert_refresh_hidden();
+    }
+
+    #[test]
+    fn queued_change_hides_completed_online_reply_before_draw() {
+        let mut live = connected_before_next_slot();
+        live.panel.reading.view = DeviceView::Checking;
+        live.panel.queue_online_reply();
+        assert!(!live.apply_update(update(Link::Connected, false, true)));
+        assert!(live.panel.busy());
+        assert!(!live.poll());
+        assert!(live.schedule.queued && !live.panel.busy());
+        live.panel.assert_refresh_hidden();
+    }
+
+    #[test]
+    fn refresh_click_hides_observations_in_the_click_frame() {
+        let mut live = connected_before_next_slot();
+        let ctx = egui::Context::default();
+        let mut frame = |events| {
+            let input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| live.draw(ui));
+            })
+        };
+        let output = frame(vec![]);
+        crate::inbox::tests::click(&output, "Refresh devices", |events| {
+            frame(events);
+        });
+        assert!(live.schedule.queued && !live.panel.busy());
+        live.panel.assert_refresh_hidden();
     }
 
     #[test]

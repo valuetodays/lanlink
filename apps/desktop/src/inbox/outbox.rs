@@ -218,6 +218,25 @@ impl Inbox {
         .then_some(session)
     }
 
+    fn subscription_hint(&self) -> &'static str {
+        use TextAvailability::{Active, Closed, Disabled, Pending};
+        if self.stopping() {
+            return "Stopping text subscription. Check messaging when it ends.";
+        }
+        match self.observed {
+            None => "Messaging status unavailable. Use Check messaging.",
+            Some(Disabled) => "Messaging disabled. An authorized daemon session is required.",
+            Some(Closed) => "Messaging closed. A new authorized session is required.",
+            Some(Active(_) | Pending) if self.worker.is_none() => {
+                "Not subscribed. Review permissions before choosing Start receiving."
+            }
+            Some(Active(_) | Pending) if self.session.is_none() => {
+                "Waiting for the text subscription."
+            }
+            Some(Active(_) | Pending) => "Session not confirmed. Use Check messaging.",
+        }
+    }
+
     pub fn compose(&mut self, ui: &mut egui::Ui, peer: &PeerKey, online: bool, draft: &mut Draft) {
         if self.outbox.waiting.len() >= IN_FLIGHT {
             ui.small("Send limit reached. Your draft is kept.");
@@ -226,10 +245,18 @@ impl Inbox {
         }
         let enter = draft.draw(ui);
         let Some(session) = self.send_session(online) else {
-            ui.small("Send requires an online device and active subscription. Check messaging.");
+            if online {
+                ui.small(self.subscription_hint());
+            } else {
+                ui.small("Wait for rediscovery, then check messaging and permissions.");
+            }
             return;
         };
-        ui.small("Plaintext UTF-8 with ACK. The daemon checks permission for this device.");
+        if draft.retrying() {
+            ui.small("Plaintext UTF-8 with ACK. Only Send again confirms a retry.");
+        } else {
+            ui.small("Enter to send. Plaintext UTF-8 with ACK. The daemon checks permission.");
+        }
         let body = draft.text_for(peer).unwrap_or_default();
         let enabled = !self.outbox.busy() && !body.trim().is_empty();
         let label = if draft.retrying() {

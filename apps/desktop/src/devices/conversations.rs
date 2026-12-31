@@ -73,6 +73,10 @@ impl DevicesPanel {
                     if self.draft.has_text(key) {
                         label.push_str("[Draft] ");
                     }
+                    if row.peer.state != PeerState::Online {
+                        label.push_str(state_label(row.peer.state));
+                        label.push(' ');
+                    }
                     label.push_str(&format!("{}\n{}", row.display_name(), key.endpoint));
                     let selected = self.conversation.as_ref() == Some(key);
                     let id = (
@@ -134,7 +138,11 @@ impl DevicesPanel {
             ui.label(format!("Host: {}", row.display_host()));
             ui.label(format!("Endpoint: {}", row.key.endpoint));
             ui.label(format!("Interface scope: {}", row.key.interface_scope));
-            ui.label(format!("State: {}", state_label(row.peer.state)));
+            ui.label(match row.peer.state {
+                PeerState::Online => "Online. Discovery does not grant messaging permission.",
+                PeerState::Stale => "Stale. No recent observation. Sending paused.",
+                PeerState::Offline => "Offline. Exit announced. Sending paused.",
+            });
             ui.separator();
             let key = row.key.clone();
             let online = row.peer.state == PeerState::Online;

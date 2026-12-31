@@ -68,6 +68,80 @@ fn requires_online_and_same_active_subscription() {
 }
 
 #[test]
+fn offline_enter_is_not_replayed_when_the_device_returns() {
+    let ctx = egui::Context::default();
+    let key = peer();
+    let mut inbox = Inbox::default();
+    let (release, wait) = sync_channel(1);
+    inbox.start(move |_, _| {
+        let _ = wait.recv_timeout(Duration::from_secs(5));
+        Ok(())
+    });
+    assert!(inbox.apply(Update::Accepted(7)));
+    inbox.observed = Some(Active(7));
+    let mut frame = |draft: &mut Draft, online, events| {
+        let input = egui::RawInput {
+            events,
+            ..Default::default()
+        };
+        let output = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                inbox.compose(ui, &key, online, draft);
+            });
+        });
+        assert!(inbox.history.phases().is_empty());
+        assert!(!inbox.outbox.busy());
+        output.shapes.iter().any(|shape| match &shape.shape {
+            egui::Shape::Text(t) => matches!(t.galley.text(), "Send" | "Send again"),
+            _ => false,
+        })
+    };
+    let editor = egui::Id::new("conversation-draft");
+    for retry in [false, true] {
+        let mut draft = Draft::default();
+        draft.bind(&ctx, Some(&key));
+        if retry {
+            assert!(draft.stage_retry(&ctx, &key, "fixture"));
+        }
+        assert!(frame(&mut draft, true, vec![]));
+        ctx.memory_mut(|memory| memory.request_focus(editor));
+        if !retry {
+            let paste = egui::Event::Paste("fixture".into());
+            assert!(frame(&mut draft, true, vec![paste]));
+        }
+        let enter = |pressed| egui::Event::Key {
+            key: egui::Key::Enter,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let keys = vec![enter(true), enter(false)];
+        assert!(!frame(&mut draft, false, keys));
+        assert!(ctx.memory(|memory| memory.has_focus(editor)));
+        assert!(frame(&mut draft, true, vec![]));
+        assert!(draft.text_for(&key) == Some("fixture"));
+        assert_eq!(draft.retrying(), retry);
+    }
+    release.send(()).unwrap();
+}
+
+#[test]
+fn recovery_guidance_separates_unavailable_closed_and_unsubscribed() {
+    let mut inbox = Inbox::default();
+    assert!(inbox.subscription_hint().contains("Check messaging"));
+    inbox.observed = Some(Disabled);
+    assert!(inbox.subscription_hint().contains("disabled"));
+    inbox.observed = Some(Closed);
+    assert!(inbox.subscription_hint().contains("new authorized session"));
+    for state in [Pending, Active(7)] {
+        inbox.observed = Some(state);
+        assert!(inbox.subscription_hint().contains("Start receiving"));
+        assert_eq!(inbox.send_session(true), None);
+    }
+}
+
+#[test]
 fn one_request_exact_target_and_early_terminal() {
     let mut out = Outbox::default();
     let mut log = History::default();
