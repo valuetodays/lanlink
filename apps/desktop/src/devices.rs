@@ -808,6 +808,7 @@ mod tests {
     use lanlink_core::peer_table::Peer;
     use std::net::{Ipv4Addr, SocketAddrV4};
 
+    mod details_chat;
     mod exit;
     mod filters;
     mod status_details;
