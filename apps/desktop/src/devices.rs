@@ -509,6 +509,7 @@ impl DevicesPanel {
             return;
         }
         let mut open = true;
+        let mut start_chat = false;
         let _ = egui::Window::new("Device details")
             .id(egui::Id::new("device_details"))
             .open(&mut open)
@@ -517,6 +518,16 @@ impl DevicesPanel {
             .show(ctx, |ui| {
                 if let Some(row) = self.selected_row() {
                     ui.label("Unauthenticated observation; not a verified identity.");
+                    // A held click must not transfer to a different observation.
+                    let key = &row.key;
+                    let id = (
+                        key.interface_scope,
+                        key.endpoint,
+                        &key.sender_name,
+                        &key.sender_host,
+                    );
+                    let response = ui.push_id(id, |ui| ui.button("Open conversation"));
+                    start_chat = response.inner.clicked();
                     ui.separator();
                     egui::ScrollArea::vertical()
                         .max_height(320.0)
@@ -532,6 +543,10 @@ impl DevicesPanel {
             });
         if !open {
             self.selected = None;
+        } else if start_chat {
+            self.clicks.cancel();
+            self.menu.dismiss(ctx);
+            self.conversation = self.selected.take();
         }
     }
 
@@ -808,6 +823,7 @@ mod tests {
     use lanlink_core::peer_table::Peer;
     use std::net::{Ipv4Addr, SocketAddrV4};
 
+    mod details_chat;
     mod exit;
     mod filters;
     mod status_details;
