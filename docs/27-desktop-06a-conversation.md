@@ -434,3 +434,19 @@ PR 合成 `42af5f966effcbe1504c01550b1bbc655cf1ec09` 与独立 main `129601a9e8c
 | Main | [#726](https://github.com/valuetodays/lanlink/actions/runs/52936909808) | [#335](https://github.com/valuetodays/lanlink/actions/runs/52936909795) | [182 通过](https://github.com/valuetodays/lanlink/actions/runs/52936909795/job/163893221055) | [186 通过，8 忽略](https://github.com/valuetodays/lanlink/actions/runs/52936909795/job/163893221060) | [06G](https://github.com/valuetodays/lanlink/actions/runs/52936909795/job/163893221208) |
 
 两轮均通过双平台 IPC 稳定性和自有 Daemon 强退重连。Ubuntu 无托盘 Xvfb 恢复、06C 手动重发与独立 ACK、GUI 和 CLI 共享会话异常退出及 E4e 恢复通过，06G 两轮均为 `busy=2 restored=2 enter=2 cli=1`。这些专项沿用原流程，未在真实系统窗口操作确认框。真实最小化、输入法、托盘、系统提醒和跨设备收发继续暂缓。保留 P02 #249 和 P03 #535/#224，两阶段仍开放。
+
+## 42. Desktop 06R 状态详情与会话隔离设计
+
+基线 `eae7880e61af2e578158a37e042aaf26f64c5eb4`，承接 [桌面计划 §14](25-parallel-development-and-desktop-plan.md#14-desktop-06q-退出确认与最小化)。本节记录待验证设计。
+
+### 42.1 状态与约束
+
+- main.rs 在绘制中央面板前根据退出确认和设置编辑状态禁用面板。Status details 按钮随后才调用 StatusDialog.open，工作区绘制后再由 dialogs.rs 显示 Modal。状态框已经抑制 Toast，但会话窗口通过 Context 创建。06Q 设备面板只有在父 UI 禁用或明确最小化时才暂停。需分别核查按钮释放当帧与后续帧，不能仅依据 Modal 的名称推断行为。
+- 从状态框打开当帧直到 OK 或 Escape 关闭当帧，保持后台收件、提醒消费与复位，遮挡期间不清未读、不修改草稿、不处理聊天提交。返回后仍须满足原可见性与焦点门禁，重发稿继续要求显式确认。订阅终止、撤销及断线仍按现有规则清理。退出确认优先，取消退出后不复活已关闭的状态框。
+- 状态详情仍只读，不新增刷新、IPC、网络、权限、日志、通知或自动聚焦行为。保持 06P、06Q 既有设置与退出路径，保留固定候选及实机验收边界。
+
+### 42.2 实施与验证顺序
+
+1. 06R1 提取主窗现有绘制步骤供无原生窗口的 egui 测试直接调用，不改变绘制顺序或门禁。使用测试快照、合成收件、无发送工作线程的会话。正常可见阅读作对照，实际点击 Status details，在释放当帧和持续显示期间收件。另行构造编辑器仍有焦点时的打开状态，检查 Enter 意图和粘贴，区分指针点击与焦点边界，不推断真实网络发送。
+2. 06R2 先核对 Windows、Ubuntu 失败位置和对照结果，再据实复用 06Q 暂停路径，原样复跑。补充实际点击 OK、Escape、失焦收件和恢复、订阅结束与退出确认接管测试，检查普通草稿及重发标记。避免在状态框另写未读、发送或草稿逻辑。
+3. 06R3 产品与 Desktop 两套 PR 工作流通过才合并。复核独立 main 两套工作流及日志，在本文件与 docs/25 记录实际断言及边界。合成窗口事件不代替真实窗口管理器、输入法、托盘或跨设备验收。
