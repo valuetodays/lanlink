@@ -450,3 +450,42 @@ PR 合成 `42af5f966effcbe1504c01550b1bbc655cf1ec09` 与独立 main `129601a9e8c
 1. 06R1 提取主窗现有绘制步骤供无原生窗口的 egui 测试直接调用，不改变绘制顺序或门禁。使用测试快照、合成收件、无发送工作线程的会话。正常可见阅读作对照，实际点击 Status details，在释放当帧和持续显示期间收件。另行构造编辑器仍有焦点时的打开状态，检查 Enter 意图和粘贴，区分指针点击与焦点边界，不推断真实网络发送。
 2. 06R2 先核对 Windows、Ubuntu 失败位置和对照结果，再据实复用 06Q 暂停路径，原样复跑。补充实际点击 OK、Escape、失焦收件和恢复、订阅结束与退出确认接管测试，检查普通草稿及重发标记。避免在状态框另写未读、发送或草稿逻辑。
 3. 06R3 产品与 Desktop 两套 PR 工作流通过才合并。复核独立 main 两套工作流及日志，在本文件与 docs/25 记录实际断言及边界。合成窗口事件不代替真实窗口管理器、输入法、托盘或跨设备验收。
+
+## 43. Desktop 06R 状态详情双平台复现与恢复证据
+
+[PR #275](https://github.com/valuetodays/lanlink/pull/275) 先提交[设计](https://github.com/valuetodays/lanlink/commit/e773cc48d58df39d5cbb9ba41aaed9b0c01fafbd)，随后[提取原主窗绘制步骤并新增三项回归](https://github.com/valuetodays/lanlink/commit/bc5bbc52c48da162768253419ce8d4526a2f4f64)。测试调用 Desktop.draw，沿用正式按钮、工作区与弹框的顺序。使用无托盘和实例锁的测试窗口、完整观察快照和合成收件，不创建发送工作线程。
+
+### 43.1 修复前
+
+PR 合成 `f1904986bbaf6c1ab67f47d8335620b70bd9dad1` 的[产品 #729](https://github.com/valuetodays/lanlink/actions/runs/52948578598) 通过，[Desktop #336](https://github.com/valuetodays/lanlink/actions/runs/52948578632) 失败。[Windows](https://github.com/valuetodays/lanlink/actions/runs/52948578632/job/163932249738) 与 [Ubuntu](https://github.com/valuetodays/lanlink/actions/runs/52948578632/job/163932249815) 分别通过原有常规测试 182 和 186 项，只有下列三项新增断言失败。未在此版本合并。
+
+| 场景 | 两平台修复前 | 原样复跑 |
+| --- | --- | --- |
+| 用 egui 实际点击 Status details，按钮释放当帧和下一帧各收一条 | 未读依次为 0、0 | 依次为 1、2，正常可见对照为 0 |
+| 普通草稿仍有焦点，直接调用 StatusDialog.open 并传入 Enter | 编辑器产生 1 次提交意图 | 遮挡时 0 次，正常对照 1 次 |
+| 相同焦点边界下传入粘贴事件 | 合成草稿从 6 字节增至 13 字节 | 原文不变 |
+
+后两项主动保留焦点以测试边界，没有证明每次指针点击都能留下输入焦点。提交意图计数在发送权限检查前，不能由此推断真实 IPC 已提交或消息已发出。
+
+### 43.2 修复和恢复
+
+[修复提交](https://github.com/valuetodays/lanlink/commit/a9fa1620c7b45648ffe5aca1069114ebc40324eb) 在中央面板开始绘制时检查已打开的状态框，并在 Status details 按钮触发时立即禁用后续工作区。这样能覆盖按钮释放当帧，沿用 06Q 的清理、挂起与焦点处理。关闭弹框的帧仍受保护，随后才重新走正常可见性判断。保留后台轮询、状态读取、06P 提醒消费与退出优先级，未修改网络调度、授权、日志或消息生命周期。
+
+[八项测试](../apps/desktop/src/devices/tests/status_details.rs) 中，前三项原样复跑，另五项覆盖以下路径。
+
+- 点击 OK 保留普通稿与完整设备键。返回后失焦时仍保留未读，重新聚焦且可见后才清零，编辑器未获焦时 Enter 不产生提交意图。
+- Escape 关闭后保留重发标志，编辑器重新聚焦后 Enter 仍不能确认重发。启用提醒后，遮挡期间失焦连续收件只发一次 Informational，聚焦只发一次 Reset，不抢焦点，关闭后不重放。
+- 订阅结束时立即清理未读和有效草稿，关闭弹框后不恢复旧稿。
+- 退出确认接管状态弹框。取消退出后状态弹框不重新出现，交接时保留未读。
+- 点击弹框背景关闭时不提前清未读，重新显示有效聊天后恢复阅读。
+
+### 43.3 合并门禁
+
+PR 合成 `df1040e1dbe8d3c9e9498343c585bbc362bbbefe` 与独立 main `85936a92ceaa04316f4a27a8c04c29404dd865d4` 各八个作业成功。两轮均执行格式检查、严格 Clippy 和 `cargo test --manifest-path apps/desktop/Cargo.toml --locked`。下表常规计数不累加进程与隔离专项。
+
+| 运行 | 产品 | Desktop | Windows 2022 常规 | Ubuntu 22.04 常规 | Linux 竞争 |
+| --- | --- | --- | --- | --- | --- |
+| PR | [#730](https://github.com/valuetodays/lanlink/actions/runs/52948944674) | [#337](https://github.com/valuetodays/lanlink/actions/runs/52948944807) | [190 通过](https://github.com/valuetodays/lanlink/actions/runs/52948944807/job/163933449629) | [194 通过，8 忽略](https://github.com/valuetodays/lanlink/actions/runs/52948944807/job/163933449277) | [06G](https://github.com/valuetodays/lanlink/actions/runs/52948944807/job/163933449593) |
+| Main | [#731](https://github.com/valuetodays/lanlink/actions/runs/52951386529) | [#338](https://github.com/valuetodays/lanlink/actions/runs/52951386471) | [190 通过](https://github.com/valuetodays/lanlink/actions/runs/52951386471/job/163941640138) | [194 通过，8 忽略](https://github.com/valuetodays/lanlink/actions/runs/52951386471/job/163941640514) | [06G](https://github.com/valuetodays/lanlink/actions/runs/52951386471/job/163941640513) |
+
+两轮均通过双平台 IPC 稳定性、自有 Daemon 强退重连，Ubuntu 06C 显式重发及独立 ACK、共享会话异常退出、E4e 恢复通过，06G 均为 `busy=2 restored=2 enter=2 cli=1`。上述专项没有在真实系统中操作状态详情。实机、输入法、托盘与跨设备验收继续暂缓，P02 #249 及 P03 #535/#224 保留，两阶段仍开放。
