@@ -59,7 +59,8 @@ impl Desktop {
             egui::Popup::close_all(ctx);
         }
         egui::CentralPanel::default().show(ctx, |ui| {
-            if self.exit_dialog.pending() || self.preferences.editing() {
+            let blocked = self.exit_dialog.pending() || self.preferences.editing();
+            if blocked || self.status_dialog.is_open() {
                 ui.disable();
             }
             ui.heading("LanLink");
@@ -79,6 +80,9 @@ impl Desktop {
             }
             if ui.button("Status details").clicked() {
                 self.status_dialog.open();
+                // The modal is drawn after the workspace. Suspend the chat
+                // on this release frame too, before it can mark rows read.
+                ui.disable();
             }
             ui.separator();
             draw_workspace(ui, &mut self.preferences, &mut self.devices);
