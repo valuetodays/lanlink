@@ -947,6 +947,25 @@ mod tests {
         assert!(!panel.busy());
     }
 
+    impl DevicesPanel {
+        pub(crate) fn queue_online_reply(&mut self) {
+            let (tx, rx) = sync_channel(1);
+            self.pending = Some(rx);
+            tx.send(Reading {
+                view: DeviceView::Snapshot(snapshot(&[PeerState::Online])),
+                log_failed: false,
+            })
+            .unwrap();
+        }
+
+        pub(crate) fn assert_refresh_hidden(&self) {
+            assert_eq!(self.reading.view, DeviceView::Checking);
+            assert!(self.list.indices().is_empty());
+            assert!(self.conversation_row().is_none());
+            assert!(self.selected_row().is_none());
+        }
+    }
+
     fn accept_view(panel: &mut DevicesPanel, view: DeviceView) {
         let (tx, rx) = sync_channel(1);
         panel.pending = Some(rx);
