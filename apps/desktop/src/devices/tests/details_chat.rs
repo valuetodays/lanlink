@@ -185,7 +185,11 @@ fn switching_from_an_existing_chat_keeps_ordinary_and_retry_drafts_separate() {
     panel.conversation = Some(a.clone());
     settle(&ctx, &mut panel);
     ctx.memory_mut(|m| m.request_focus(egui::Id::new("conversation-draft")));
-    frame(&ctx, &mut panel, vec![egui::Event::Paste("ordinary".into())]);
+    frame(
+        &ctx,
+        &mut panel,
+        vec![egui::Event::Paste("ordinary".into())],
+    );
     assert_eq!(panel.draft.text_for(&a), Some("ordinary"));
 
     // Exercise the actual detail control independently of floating window overlap.
