@@ -3,6 +3,8 @@ use std::fs;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
+mod alerts;
+
 pub(super) struct Sandbox(PathBuf);
 
 impl Sandbox {

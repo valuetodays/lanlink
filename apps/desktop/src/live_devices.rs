@@ -76,7 +76,7 @@ pub struct LiveDevices {
 }
 
 impl LiveDevices {
-    #[cfg(all(test, target_os = "linux"))]
+    #[cfg(test)]
     pub(crate) fn native_panel(&mut self) -> &mut DevicesPanel {
         &mut self.panel
     }
@@ -122,6 +122,10 @@ impl LiveDevices {
 
     pub fn message_alerts(&mut self) -> &mut bool {
         &mut self.panel.inbox.alerts
+    }
+
+    pub fn update_alerts(&mut self, ctx: &egui::Context) {
+        self.panel.update_alerts(ctx);
     }
 
     pub fn draw_toast(&mut self, ctx: &egui::Context) {
@@ -273,6 +277,12 @@ mod tests {
             resync,
             peer_changed,
             log_failed: false,
+        }
+    }
+
+    impl LiveDevices {
+        pub(crate) fn settings_fixture() -> Self {
+            connected_before_next_slot()
         }
     }
 

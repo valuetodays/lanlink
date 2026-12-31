@@ -36,6 +36,20 @@ struct Desktop {
     frames: u32,
 }
 
+fn draw_workspace(
+    ui: &mut egui::Ui,
+    preferences: &mut preferences::Session,
+    devices: &mut LiveDevices,
+) {
+    preferences.draw(ui, devices.message_alerts());
+    if !preferences.editing() {
+        devices.draw(ui);
+    }
+    // Consume after any visible chat has marked its rows read. The settings
+    // dialog hides chats but must not defer attention or its reset.
+    devices.update_alerts(ui.ctx());
+}
+
 impl eframe::App for Desktop {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.panel.poll();
@@ -71,10 +85,7 @@ impl eframe::App for Desktop {
                 self.status_dialog.open();
             }
             ui.separator();
-            self.preferences.draw(ui, self.devices.message_alerts());
-            if !self.preferences.editing() {
-                self.devices.draw(ui);
-            }
+            draw_workspace(ui, &mut self.preferences, &mut self.devices);
         });
         if self.exit_dialog.pending() {
             self.exit_dialog.draw(ctx);
