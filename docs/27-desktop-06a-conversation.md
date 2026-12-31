@@ -401,3 +401,36 @@ PR 合成 b157f9bf 和独立 main `03665927d101b3ac46f9542fc79cc9f441002d2d` 各
 1. 06Q1 在 devices/tests 下用完整快照、合成收件、真实 egui 帧和关闭事件建立正常阅读、正常 Enter 对照。分别检查打开当帧、持续待决与最小化。只在测试构建观察编辑器提交意图，不建立发送工作线程，不向真实 IPC 提交。先在 Windows、Ubuntu 运行，区分断言失败与构建失败。
 2. 06Q2 依复现范围在桌面绘制入口隔离交互，原样复跑。补充实际点击 Cancel、Minimize、手动重发稿、重新聚焦编辑、提醒和失效清理。保持退出确认按钮、设置编辑优先级及托盘恢复路径。无新增协议、定时器、网络参数、授权或日志。
 3. 06Q3 产品及 Desktop PR 门禁全绿才合并，独立核对 main 两套工作流，并在本文件和 docs/25 归档。合成输入不证明操作系统投递、真实输入法、跨设备误发或托盘行为。实机继续暂缓，固定候选和阶段状态不变。
+
+## 41. Desktop 06Q 退出确认与最小化复现及自动化证据
+
+[PR #273](https://github.com/valuetodays/lanlink/pull/273) 依次提交 [设计](https://github.com/valuetodays/lanlink/commit/27c545929ef1f0df6c5840efd53081043d66d2e9)、[回归测试](https://github.com/valuetodays/lanlink/commit/dd5be0a2ae2804e735d0df046e342b0b781232db)、[修复与恢复测试](https://github.com/valuetodays/lanlink/commit/0213428ad642600a893dec3ffecaa12652eac94d)。
+
+### 41.1 修复前
+
+PR 合成 `bda434d3e1c594a7599bec444ab750ff1a3aa4bd` 的 [产品 #724](https://github.com/valuetodays/lanlink/actions/runs/52933552107) 通过。[Desktop #333](https://github.com/valuetodays/lanlink/actions/runs/52933552108) 在 [Windows](https://github.com/valuetodays/lanlink/actions/runs/52933552108/job/163882004830) 和 [Ubuntu](https://github.com/valuetodays/lanlink/actions/runs/52933552108/job/163882005071) 分别通过原有 176、180 项常规测试，均仅下列三项新断言失败。未在红灯时合并。
+
+| 合成 egui 帧 | 双平台修复前 | 原测试修复后 |
+| --- | --- | --- |
+| 正常可见会话先读一条，关闭请求当帧及下一帧各收到一条 | 两帧未读均为 0 | 先 1 后 2 |
+| 聚焦编辑器，已有普通草稿，关闭请求与 Enter 同帧 | 产生一次提交意图，与正常 Enter 对照相同 | 关闭当帧 0 次，正常对照 1 次 |
+| 视口已报告最小化，焦点标志仍为真 | 当帧未读被清为 0 | 最小化和恢复后仍失焦时保持 1，重新聚焦且可见后为 0 |
+
+测试在 Draft.draw 返回后、会话权限与工作线程检查前计数。未创建发送工作线程，不接触真实用户 IPC。证据只到编辑器提交意图，不能据此推断有消息发出、送达或被阅读。
+
+### 41.2 修复与恢复边界
+
+- 中央面板的禁用没有传递到通过 Context 创建的聊天窗口。设备面板现在先处理订阅结束清稿，再检查父 UI 是否禁用或视口是否明确报告最小化。命中时关闭设备菜单，取消待决的设备行点击，停止绘制设备列表、详情及聊天。释放草稿焦点和临时预编辑状态，普通遮挡不丢弃正文、撤销记录或重发标志。
+- [六项回归](../apps/desktop/src/devices/tests/exit.rs) 保留前三项断言。新增测试点击确认框的 Cancel 和 Minimize。取消后同一会话保留原稿，确认期间的粘贴无效，输入框重新取得焦点后能继续编辑并用 Enter 产生新意图。最小化再恢复时重发稿仍需显式确认。订阅在确认期间结束时，未读与草稿立即清理，取消后不复活。
+- 已启用提醒时，明确最小化按后台处理，即使焦点标志滞后。连续两条新收件只请求一次 Informational，恢复聚焦只发一次 Reset，不请求 Focus。未报告最小化时保留原焦点判断。复用 06P 提醒消费路径与原有轮询，不新增 IPC、依赖、日志或网络调度。
+
+### 41.3 合并门禁
+
+PR 合成 `42af5f966effcbe1504c01550b1bbc655cf1ec09` 与独立 main `129601a9e8c009cf0ee6a7fda390cef808d98822` 各八个作业成功。两轮包含格式、严格 Clippy 和 `cargo test --manifest-path apps/desktop/Cargo.toml --locked`。下表常规计数不重复累加进程或隔离专项。
+
+| 运行 | 产品 | Desktop | Windows 2022 常规 | Ubuntu 22.04 常规 | Linux 竞争 |
+| --- | --- | --- | --- | --- | --- |
+| PR | [#725](https://github.com/valuetodays/lanlink/actions/runs/52934283109) | [#334](https://github.com/valuetodays/lanlink/actions/runs/52934283237) | [182 通过](https://github.com/valuetodays/lanlink/actions/runs/52934283237/job/163884450042) | [186 通过，8 忽略](https://github.com/valuetodays/lanlink/actions/runs/52934283237/job/163884449950) | [06G](https://github.com/valuetodays/lanlink/actions/runs/52934283237/job/163884449939) |
+| Main | [#726](https://github.com/valuetodays/lanlink/actions/runs/52936909808) | [#335](https://github.com/valuetodays/lanlink/actions/runs/52936909795) | [182 通过](https://github.com/valuetodays/lanlink/actions/runs/52936909795/job/163893221055) | [186 通过，8 忽略](https://github.com/valuetodays/lanlink/actions/runs/52936909795/job/163893221060) | [06G](https://github.com/valuetodays/lanlink/actions/runs/52936909795/job/163893221208) |
+
+两轮均通过双平台 IPC 稳定性和自有 Daemon 强退重连。Ubuntu 无托盘 Xvfb 恢复、06C 手动重发与独立 ACK、GUI 和 CLI 共享会话异常退出及 E4e 恢复通过，06G 两轮均为 `busy=2 restored=2 enter=2 cli=1`。这些专项沿用原流程，未在真实系统窗口操作确认框。真实最小化、输入法、托盘、系统提醒和跨设备收发继续暂缓。保留 P02 #249 和 P03 #535/#224，两阶段仍开放。
