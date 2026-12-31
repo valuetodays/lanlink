@@ -50,12 +50,8 @@ fn draw_workspace(
     devices.update_alerts(ui.ctx());
 }
 
-impl eframe::App for Desktop {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        self.panel.poll();
-        if self.devices.poll() {
-            self.panel.invalidate();
-        }
+impl Desktop {
+    fn draw(&mut self, ctx: &egui::Context) {
         self.exit_dialog.intercept_close(ctx);
         self.shell.update(ctx, &mut self.exit_dialog);
         if self.exit_dialog.pending() {
@@ -63,7 +59,8 @@ impl eframe::App for Desktop {
             egui::Popup::close_all(ctx);
         }
         egui::CentralPanel::default().show(ctx, |ui| {
-            if self.exit_dialog.pending() || self.preferences.editing() {
+            let blocked = self.exit_dialog.pending() || self.preferences.editing();
+            if blocked || self.status_dialog.is_open() {
                 ui.disable();
             }
             ui.heading("LanLink");
@@ -83,6 +80,9 @@ impl eframe::App for Desktop {
             }
             if ui.button("Status details").clicked() {
                 self.status_dialog.open();
+                // The modal is drawn after the workspace. Suspend the chat
+                // on this release frame too, before it can mark rows read.
+                ui.disable();
             }
             ui.separator();
             draw_workspace(ui, &mut self.preferences, &mut self.devices);
@@ -98,6 +98,16 @@ impl eframe::App for Desktop {
             }
             self.status_dialog.draw(ctx, self.panel.reading);
         }
+    }
+}
+
+impl eframe::App for Desktop {
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.panel.poll();
+        if self.devices.poll() {
+            self.panel.invalidate();
+        }
+        self.draw(ctx);
         // Poll the bounded mailbox while the window is idle; no IPC here.
         ctx.request_repaint_after(Duration::from_millis(100));
         if self.panel.busy() {

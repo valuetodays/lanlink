@@ -810,6 +810,7 @@ mod tests {
 
     mod exit;
     mod filters;
+    mod status_details;
 
     fn snapshot(states: &[PeerState]) -> PeerSnapshot {
         let rows = states
