@@ -39,7 +39,7 @@ impl DeviceView {
         match self {
             Self::Idle => "Devices not checked".to_owned(),
             Self::Checking => "Checking devices...".to_owned(),
-            Self::Disabled => "Discovery disabled".to_owned(),
+            Self::Disabled => "Discovery disabled. Review discovery settings.".to_owned(),
             Self::Snapshot(snapshot) if snapshot.total() == 0 => {
                 "Discovery enabled; no devices observed".to_owned()
             }
@@ -48,6 +48,9 @@ impl DeviceView {
             }
             Self::Failed(ErrorCode::ResourceLimit) => {
                 "Device query reached a resource limit. Use Refresh devices to retry.".to_owned()
+            }
+            Self::Failed(ErrorCode::AccessDenied) => {
+                "Device query denied. Check local access to the daemon.".to_owned()
             }
             Self::Failed(error) => {
                 format!("Device query failed: {}", Status::Failed(*error).label())
@@ -299,6 +302,7 @@ pub struct DevicesPanel {
     menu: DeviceMenu,
     clicks: RowClicks,
     conversation: Option<PeerKey>,
+    chat_missing: bool,
     recent: Vec<PeerKey>,
     draft: Draft,
     pub inbox: Inbox,
@@ -320,6 +324,7 @@ impl Default for DevicesPanel {
             menu: DeviceMenu::default(),
             clicks: RowClicks::default(),
             conversation: None,
+            chat_missing: false,
             recent: Vec::new(),
             draft: Draft::default(),
             inbox: Inbox::default(),
@@ -393,6 +398,7 @@ impl DevicesPanel {
         self.draft.clear_all();
         self.menu.invalidate();
         self.clicks.cancel();
+        self.chat_missing = false;
         self.reading.view = DeviceView::Idle;
         self.list.clear_rows();
         self.selected = None;
@@ -429,6 +435,10 @@ impl DevicesPanel {
                         self.selected = None;
                     }
                     if self.conversation_row().is_none() {
+                        if self.conversation.is_some() {
+                            let view = &self.reading.view;
+                            self.chat_missing = matches!(view, DeviceView::Snapshot(_));
+                        }
                         self.close_conversation();
                     }
                 }
@@ -531,6 +541,7 @@ impl DevicesPanel {
         if self.conversation.is_none() {
             return;
         }
+        self.chat_missing = false;
         let mut open = true;
         let _ = egui::Window::new("Conversation")
             .id(egui::Id::new("device_conversation"))
@@ -610,6 +621,10 @@ impl DevicesPanel {
             .ctx()
             .options(|options| options.input_options.max_double_click_delay);
         if let DeviceView::Snapshot(snapshot) = &self.reading.view {
+            if self.chat_missing {
+                ui.label("Chat closed. The device left the list and its draft was cleared.");
+                ui.small("If it returns, verify the device and open the chat again.");
+            }
             ui.label("Unauthenticated observations; not verified identities.");
             ui.label(format!(
                 "Showing {} of {}",

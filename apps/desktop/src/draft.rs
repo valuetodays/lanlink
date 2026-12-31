@@ -196,9 +196,9 @@ impl Draft {
             return false;
         }
         if self.retrying() {
-            ui.label("Possible duplicate. Check the recipient and text, then click Send again.");
+            ui.label("Possible duplicate. Check the recipient and text before resending.");
         } else {
-            ui.label("Draft · Enter to send · Shift+Enter for a new line");
+            ui.label("Draft · Shift+Enter for a new line");
         }
         ui.small("Switching keeps drafts. Closing clears this one. Stop or disconnect clears all.");
         let enter = self.input.prepare(ui);
