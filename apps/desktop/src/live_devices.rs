@@ -151,8 +151,12 @@ impl LiveDevices {
         }
         self.text.poll();
         self.panel.poll();
+        let view = &self.panel.reading.view;
         if self.schedule.take_query(self.panel.busy(), Instant::now()) {
             self.panel.refresh();
+        } else if self.schedule.queued && matches!(view, DeviceView::Snapshot(_)) {
+            // Even a reply just drained above can predate the queued change.
+            self.panel.begin_refresh();
         }
         invalidate_status
     }
@@ -190,6 +194,7 @@ impl LiveDevices {
             .clicked()
         {
             self.schedule.manual();
+            self.panel.begin_refresh();
         }
         if self.schedule.queued && !self.panel.busy() {
             ui.label("Device refresh queued");

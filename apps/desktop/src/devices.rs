@@ -353,16 +353,20 @@ impl DevicesPanel {
         self.refresh_with(move || read_devices(&output))
     }
 
-    fn refresh_with(&mut self, query: impl FnOnce() -> Reading + Send + 'static) -> bool {
-        if self.busy() {
-            return false;
-        }
-        // Drop the old snapshot before the new query; never present stale
-        // observations as current during checking, disconnect or failure.
+    // A queued refresh can wait for the next slot. Hide the observation now,
+    // keeping the exact bindings until a complete result resolves them.
+    pub(super) fn begin_refresh(&mut self) {
         self.menu.invalidate();
         self.clicks.cancel();
         self.reading.view = DeviceView::Checking;
         self.list.clear_rows();
+    }
+
+    fn refresh_with(&mut self, query: impl FnOnce() -> Reading + Send + 'static) -> bool {
+        if self.busy() {
+            return false;
+        }
+        self.begin_refresh();
         self.discard_pending = false;
         let (tx, rx) = sync_channel(1);
         match thread::Builder::new()
