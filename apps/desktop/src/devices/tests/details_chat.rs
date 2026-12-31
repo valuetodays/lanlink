@@ -132,7 +132,10 @@ fn refresh_during_click_requires_a_fresh_action() {
         frame(&ctx, &mut panel, events);
     });
     assert_eq!(panel.conversation.as_ref(), Some(&key));
-    assert_eq!(panel.conversation_row().unwrap().peer.state, PeerState::Stale);
+    assert_eq!(
+        panel.conversation_row().unwrap().peer.state,
+        PeerState::Stale
+    );
 }
 
 #[test]
@@ -167,4 +170,96 @@ fn filtered_detail_restores_exact_retry_without_consuming_unread() {
     assert_eq!(panel.inbox.unread(&second), 0);
     assert_eq!(panel.list.query, "absent");
     assert_eq!(panel.inbox.enter_intents, 0);
+}
+
+#[test]
+fn switching_from_an_existing_chat_keeps_ordinary_and_retry_drafts_separate() {
+    let ctx = egui::Context::default();
+    let mut panel = DevicesPanel::default();
+    let mut rows = snapshot(&[PeerState::Online; 2]).rows().to_vec();
+    rows[1].key.endpoint = rows[0].key.endpoint;
+    rows[1].key.sender_host = b"other".to_vec();
+    let a = rows[0].key.clone();
+    let b = rows[1].key.clone();
+    accept_view(&mut panel, DeviceView::Snapshot(snapshot_rows(rows)));
+    panel.conversation = Some(a.clone());
+    settle(&ctx, &mut panel);
+    ctx.memory_mut(|m| m.request_focus(egui::Id::new("conversation-draft")));
+    frame(&ctx, &mut panel, vec![egui::Event::Paste("ordinary".into())]);
+    assert_eq!(panel.draft.text_for(&a), Some("ordinary"));
+
+    // Exercise the actual detail control independently of floating window overlap.
+    let open = |panel: &mut DevicesPanel, key: &PeerKey| {
+        panel.selected = Some(key.clone());
+        let details = |panel: &mut DevicesPanel, events| {
+            let input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            ctx.run(input, |ctx| panel.draw_details(ctx))
+        };
+        for _ in 0..3 {
+            details(panel, vec![]);
+        }
+        let output = details(panel, vec![]);
+        assert!(!panel.clicks.click(&a, false, 0.0, 1.0));
+        let popup = egui::Id::new("details-menu");
+        panel.menu.open_for(&a, popup, &ctx);
+        click(&output, OPEN, |events| {
+            details(panel, events);
+        });
+        assert_eq!(panel.conversation.as_ref(), Some(key));
+        assert!(panel.selected.is_none());
+        assert!(!panel.menu.matches(&a, popup));
+        assert!(panel.clicks.due(2.0).is_none());
+        settle(&ctx, panel);
+    };
+    open(&mut panel, &b);
+    assert_eq!(panel.draft.text_for(&b), Some(""));
+    assert!(panel.draft.stage_retry(&ctx, &b, "retry"));
+    open(&mut panel, &a);
+    assert_eq!(panel.draft.text_for(&a), Some("ordinary"));
+    assert!(!panel.draft.retrying());
+    open(&mut panel, &b);
+    open(&mut panel, &b);
+    assert_eq!(panel.draft.text_for(&b), Some("retry"));
+    assert!(panel.draft.retrying());
+    assert!(panel.draft.has_text(&a));
+    assert_eq!(panel.recent, [a, b]);
+    assert_eq!(panel.inbox.enter_intents, 0);
+}
+
+#[test]
+fn loss_of_target_before_release_never_reopens_details_or_chat() {
+    let mut replacement = snapshot(&[PeerState::Online]).rows()[0].clone();
+    replacement.key.sender_host.push(b'x');
+    for view in [
+        Some(DeviceView::Snapshot(snapshot_rows(vec![replacement]))),
+        Some(DeviceView::Snapshot(snapshot(&[]))),
+        Some(DeviceView::Disabled),
+        Some(DeviceView::Failed(ErrorCode::AccessDenied)),
+        Some(DeviceView::Failed(ErrorCode::ResourceLimit)),
+        None,
+    ] {
+        let ctx = egui::Context::default();
+        let (mut panel, _) = selected(PeerState::Online);
+        let output = settle(&ctx, &mut panel);
+        let mut update = Some(view);
+        click(&output, OPEN, |events| {
+            frame(&ctx, &mut panel, events);
+            if let Some(change) = update.take() {
+                match change {
+                    Some(view) => accept_view(&mut panel, view),
+                    None => panel.invalidate(),
+                }
+            }
+        });
+        assert!(panel.conversation.is_none());
+        assert!(panel.selected.is_none());
+        assert!(!visible(&settle(&ctx, &mut panel), OPEN));
+        let fresh = snapshot(&[PeerState::Online]);
+        accept_view(&mut panel, DeviceView::Snapshot(fresh));
+        assert!(!visible(&settle(&ctx, &mut panel), OPEN));
+        assert!(panel.conversation.is_none());
+    }
 }
