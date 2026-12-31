@@ -797,6 +797,8 @@ mod tests {
     use lanlink_core::peer_table::Peer;
     use std::net::{Ipv4Addr, SocketAddrV4};
 
+    mod filters;
+
     fn snapshot(states: &[PeerState]) -> PeerSnapshot {
         let rows = states
             .iter()
