@@ -135,3 +135,133 @@ fn minimized_with_lagging_focus_keeps_unread_until_visible() {
     }
     assert_eq!(window.unread(), 0);
 }
+
+impl Window {
+    fn release_enter(&mut self) {
+        let release = egui::Event::Key {
+            key: egui::Key::Enter,
+            physical_key: None,
+            pressed: false,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        self.frame(false, true, vec![release]);
+    }
+
+    fn choose(&mut self, label: &str) -> bool {
+        assert!(self.exit.pending());
+        for _ in 0..2 {
+            self.frame(false, true, vec![]);
+        }
+        let output = self.frame(false, true, vec![]);
+        let mut minimized = false;
+        crate::inbox::tests::click(&output, label, |events| {
+            let output = self.frame(false, true, events);
+            for command in &output.viewport_output[&egui::ViewportId::ROOT].commands {
+                match command {
+                    egui::ViewportCommand::Minimized(true) => minimized = true,
+                    egui::ViewportCommand::Close => panic!("unexpected close"),
+                    _ => {}
+                }
+            }
+        });
+        assert!(!self.exit.pending());
+        minimized
+    }
+
+    fn attention(&mut self, focused: bool) -> Vec<egui::UserAttentionType> {
+        let output = self.frame(false, focused, vec![]);
+        output.viewport_output[&egui::ViewportId::ROOT]
+            .commands
+            .iter()
+            .filter_map(|command| match command {
+                egui::ViewportCommand::RequestUserAttention(kind) => Some(*kind),
+                egui::ViewportCommand::Focus => panic!("unexpected focus"),
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+#[test]
+fn exit_cancel_preserves_draft_and_requires_fresh_editor_focus() {
+    let mut window = Window::new();
+    window.edit();
+    window.receive(1);
+    window.frame(true, true, vec![egui::Event::Paste("ignored".into())]);
+    assert_eq!(window.enter(false), 0);
+    window.release_enter();
+    assert!(window.exit.pending());
+    assert!(!window.choose("Cancel"));
+    assert_eq!(window.unread(), 1);
+    for _ in 0..3 {
+        window.frame(false, true, vec![]);
+    }
+    assert_eq!(window.unread(), 0);
+    assert_eq!(window.enter(false), 0);
+    window.release_enter();
+    let panel = window.live.native_panel();
+    assert_eq!(panel.conversation.as_ref(), Some(&window.key));
+    assert_eq!(panel.draft.text_for(&window.key), Some("sample"));
+    window
+        .ctx
+        .memory_mut(|m| m.request_focus(egui::Id::new("conversation-draft")));
+    window.frame(false, true, vec![egui::Event::Paste("x".into())]);
+    let draft = &window.live.native_panel().draft;
+    assert_eq!(draft.text_for(&window.key).unwrap().len(), 7);
+    assert_eq!(window.enter(false), 1);
+}
+
+#[test]
+fn exit_minimize_preserves_retry_and_coalesces_attention_until_restore() {
+    use egui::UserAttentionType::{Informational, Reset};
+
+    let mut window = Window::new();
+    *window.live.message_alerts() = true;
+    let draft = &mut window.live.native_panel().draft;
+    assert!(draft.stage_retry(&window.ctx, &window.key, "retry"));
+    window.frame(true, true, vec![]);
+    assert!(window.choose("Minimize"));
+    window.minimized = true;
+    window.receive(1);
+    // The OS may still report focus on the first minimized frame.
+    assert_eq!(window.attention(true), [Informational]);
+    window.receive(2);
+    assert!(window.attention(false).is_empty());
+    assert_eq!(window.unread(), 2);
+    window.minimized = false;
+    assert_eq!(window.attention(true), [Reset]);
+    for _ in 0..3 {
+        assert!(window.attention(true).is_empty());
+    }
+    assert_eq!(window.unread(), 0);
+    window
+        .ctx
+        .memory_mut(|m| m.request_focus(egui::Id::new("conversation-draft")));
+    assert_eq!(window.enter(false), 0);
+    window.release_enter();
+    let draft = &window.live.native_panel().draft;
+    assert!(draft.retrying());
+    assert_eq!(draft.text_for(&window.key), Some("retry"));
+}
+
+#[test]
+fn exit_pending_still_clears_drafts_on_subscription_end() {
+    let mut window = Window::new();
+    window.edit();
+    window.receive(1);
+    window.frame(true, true, vec![]);
+    let panel = window.live.native_panel();
+    assert!(panel.draft.has_text(&window.key));
+    panel.inbox.reset();
+    window.frame(false, true, vec![]);
+    assert!(window.exit.pending());
+    assert_eq!(window.unread(), 0);
+    assert!(!window.live.native_panel().draft.has_text(&window.key));
+    assert!(!window.choose("Cancel"));
+    for _ in 0..3 {
+        window.frame(false, true, vec![]);
+    }
+    let draft = &window.live.native_panel().draft;
+    assert_eq!(draft.text_for(&window.key), Some(""));
+}
