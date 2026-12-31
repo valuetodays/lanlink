@@ -1698,6 +1698,84 @@ mod tests {
     }
 
     #[test]
+    fn presence_changes_rebuild_projection_without_losing_the_bound_retry() {
+        use PeerState::{Offline, Online, Stale};
+        let mut panel = DevicesPanel::default();
+        let ctx = egui::Context::default();
+        let first = snapshot(&[Online, Online]);
+        let key = first.rows()[0].key.clone();
+        panel.list.query = "HOST".into();
+        panel.list.sort = Sort::State;
+        accept_view(&mut panel, DeviceView::Snapshot(first));
+        panel.selected = Some(key.clone());
+        panel.conversation = Some(key.clone());
+        panel.draft.bind(&ctx, Some(&key));
+        assert!(panel.draft.stage_retry(&ctx, &key, "retry"));
+        for state in [Stale, Online, Offline, Online] {
+            let popup = egui::Id::new("presence");
+            panel.menu.open_for(&key, popup, &ctx);
+            assert!(!panel.clicks.click(&key, false, 0.0, 1.0));
+            panel.begin_refresh();
+            panel.assert_refresh_hidden();
+            assert!(!panel.menu.matches(&key, popup));
+            assert!(panel.clicks.due(2.0).is_none());
+            let view = DeviceView::Snapshot(snapshot(&[state, Online]));
+            accept_view(&mut panel, view);
+            let order = match state {
+                Online => [0, 1],
+                _ => [1, 0],
+            };
+            assert_eq!(panel.list.indices(), &order);
+            panel.list.filter = Filter::Online;
+            panel.rebuild_list();
+            assert_eq!(panel.list.indices().contains(&0), state == Online);
+            assert_eq!(panel.selected_row().unwrap().peer.state, state);
+            assert_eq!(panel.conversation_row().unwrap().peer.state, state);
+            assert!(panel.draft.text_for(&key) == Some("retry"));
+            assert!(panel.draft.retrying());
+            assert!(!panel.chat_missing);
+            panel.list.filter = Filter::All;
+        }
+    }
+
+    #[test]
+    fn missing_chat_does_not_transfer_drafts_or_unread_to_a_replacement() {
+        use crate::inbox::tests::receive_for_sidebar;
+        let ctx = egui::Context::default();
+        let mut panel = DevicesPanel::default();
+        let initial = snapshot(&[PeerState::Online; 2]);
+        let mut rows = initial.rows().to_vec();
+        let old = rows[0].key.clone();
+        let kept = rows[1].key.clone();
+        accept_view(&mut panel, DeviceView::Snapshot(initial));
+        for key in [&kept, &old] {
+            panel.conversation = Some(key.clone());
+            panel.draft.bind(&ctx, Some(key));
+            assert!(panel.draft.stage_retry(&ctx, key, "pending"));
+        }
+        receive_for_sidebar(&mut panel.inbox, &old, 1);
+        rows[0].key.sender_host.push(b'x');
+        let replacement = rows[0].key.clone();
+        accept_view(&mut panel, DeviceView::Snapshot(snapshot_rows(rows)));
+        assert!(panel.chat_missing && panel.conversation.is_none());
+        assert!(!panel.draft.has_text(&old));
+        assert!(!panel.draft.has_text(&replacement));
+        assert!(panel.draft.has_text(&kept));
+        assert_eq!(panel.inbox.unread(&replacement), 0);
+        assert_eq!(panel.inbox.unread(&old), 1);
+        assert_eq!(panel.threads().count(), 1);
+        let fresh = snapshot(&[PeerState::Online; 2]);
+        accept_view(&mut panel, DeviceView::Snapshot(fresh));
+        assert!(panel.conversation.is_none());
+        assert!(!panel.draft.has_text(&old));
+        assert_eq!(panel.inbox.unread(&old), 1);
+        panel.invalidate();
+        assert!(!panel.chat_missing);
+        assert_eq!(panel.inbox.unread(&old), 0);
+        assert!(!panel.draft.has_text(&kept));
+    }
+
+    #[test]
     fn disconnected_worker_clears_pending() {
         let mut panel = DevicesPanel::default();
         let (tx, rx) = sync_channel(1);
