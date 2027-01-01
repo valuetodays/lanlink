@@ -35,7 +35,7 @@ fn settle(ctx: &egui::Context, panel: &mut DevicesPanel) -> egui::FullOutput {
     frame(ctx, panel, vec![])
 }
 
-fn selected(state: PeerState) -> (DevicesPanel, PeerKey) {
+pub(super) fn selected(state: PeerState) -> (DevicesPanel, PeerKey) {
     let fresh = snapshot(&[state]);
     let key = fresh.rows()[0].key.clone();
     let mut panel = DevicesPanel::default();

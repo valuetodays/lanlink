@@ -824,6 +824,7 @@ mod tests {
     use std::net::{Ipv4Addr, SocketAddrV4};
 
     mod details_chat;
+    mod details_copy;
     mod exit;
     mod filters;
     mod status_details;
