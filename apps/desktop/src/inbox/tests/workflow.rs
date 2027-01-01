@@ -7,9 +7,10 @@ const LOCAL_OFF: &str = "Desktop is not subscribed.";
 const MISMATCH: &str = "Desktop subscription does not match the daemon. Sending paused.";
 
 fn shows(output: &egui::FullOutput, label: &str) -> bool {
-    output.shapes.iter().any(|shape| {
-        matches!(&shape.shape, egui::Shape::Text(t) if t.galley.text() == label)
-    })
+    output
+        .shapes
+        .iter()
+        .any(|shape| matches!(&shape.shape, egui::Shape::Text(t) if t.galley.text() == label))
 }
 
 #[derive(Default)]
