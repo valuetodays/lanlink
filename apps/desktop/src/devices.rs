@@ -855,6 +855,7 @@ mod tests {
     mod details_copy;
     mod exit;
     mod filters;
+    mod search_keys;
     mod status_details;
 
     fn snapshot(states: &[PeerState]) -> PeerSnapshot {
