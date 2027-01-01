@@ -282,3 +282,43 @@ fn backdrop_click_dismisses_status_without_reading_the_chat_underneath() {
     window.settle();
     assert_eq!(window.unread(), 0);
 }
+
+#[test]
+fn modal_opening_on_release_blocks_details_copy_until_a_new_click() {
+    for exit in [false, true] {
+        let mut window = Window::new();
+        window.edit();
+        window.app.devices.native_panel().selected = Some(window.key.clone());
+        let output = window.settle();
+        let mut releasing = false;
+        click(&output, "Copy IP address", |events| {
+            if releasing {
+                if exit {
+                    window.app.exit_dialog.request();
+                } else {
+                    window.app.status_dialog.open();
+                }
+            }
+            let frame = window.frame(true, events);
+            assert!(frame.platform_output.commands.is_empty());
+            releasing = true;
+        });
+        let blocked = window.settle();
+        assert!(blocked.platform_output.commands.is_empty());
+        assert_eq!(window.app.exit_dialog.pending(), exit);
+        assert_eq!(window.app.status_dialog.is_open(), !exit);
+        window.press(egui::Key::Escape);
+        let output = window.settle();
+        assert!(output.platform_output.commands.is_empty());
+        let mut copies = 0;
+        click(&output, "Copy IP address", |events| {
+            let frame = window.frame(true, events);
+            copies += frame.platform_output.commands.len();
+        });
+        assert_eq!(copies, 1);
+        let panel = window.app.devices.native_panel();
+        assert_eq!(panel.conversation.as_ref(), Some(&window.key));
+        assert_eq!(panel.selected.as_ref(), Some(&window.key));
+        assert_eq!(panel.draft.text_for(&window.key), Some("sample"));
+    }
+}
