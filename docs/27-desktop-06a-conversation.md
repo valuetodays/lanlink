@@ -514,3 +514,34 @@ PR 合成 `df1040e1dbe8d3c9e9498343c585bbc362bbbefe` 与独立 main `85936a92cea
 2. 只修复已确认的风险并补充指引。沿用单次显式订阅、只读状态查询、会话匹配、单个发送工作槽和原清理顺序。不得记录正文或会话编号，不改授权、IPC、网络调度、超时、重试和候选。
 3. 扩展现有 Linux 隔离 shared_clients 用例。在 CLI 单次接收仍等待首包时，Desktop 主动停止并等工作线程退出，核对 Daemon 仍为 Active，再显式订阅。保留随后双端收件、CLI 退出、反序 ACK、撤销、强退与日志检查。不放宽原有隔离和时间限制。
 4. 双平台产品及 Desktop PR 门禁通过后合并，独立核对 main 日志并归档。保留 P02 #249、P03 #535/#224 和所有实机项，两个阶段继续开放。
+
+## 45. Desktop 06S 双平台复现与共享会话验证
+
+[PR #282](https://github.com/valuetodays/lanlink/pull/282) 先记录[设计](https://github.com/valuetodays/lanlink/commit/ffe2e3f1a4d0cb58dede52e809a9861fcb5566e0)，再将接收按钮的动作交给可观察的回调。正式入口仍调用原先的订阅实现。常规测试只收集界面动作，避免在测试错误点击时订阅本机服务。
+
+### 45.1 修复前的证据
+
+- [Desktop #352](https://github.com/valuetodays/lanlink/actions/runs/53093085440) 两平台停在测试辅助函数的 rustfmt 换行检查，未执行功能断言。
+- [格式修正后的测试提交](https://github.com/valuetodays/lanlink/commit/53a30963faf85ae6ca80b9dced58f8fde40ff87f) 的 PR 合成 `6c0eabfb47240ece04c00dc01ca8d5b8da4e9346` 通过[产品 #752](https://github.com/valuetodays/lanlink/actions/runs/53093477910)。Desktop #353 的 [Windows](https://github.com/valuetodays/lanlink/actions/runs/53093477916/job/164410127571) 为 210 通过、6 失败，[Ubuntu](https://github.com/valuetodays/lanlink/actions/runs/53093477916/job/164410127781) 为 214 通过、6 失败，另 8 项常规忽略。7 项新增中，在线设备无消息授权状态时不显示接收或发送按钮的对照已通过。
+- 两项失败复现旧点击产生订阅意图。按下时为 Active 的会话，释放前读数换号，或读数暂时失效再恢复原值，旧按钮都可能把释放交给当前目标。此测试没有联网，不能据此推断实际建立了订阅或绕过了 Daemon 的权限检查。
+- 一项失败复现订阅重置后旧工作槽仍显示正在提交。另三项分别缺少本地未订阅、停止后仍未订阅、会话不匹配的明确提示。原有会话号不一致时的发送限制已经生效，未观察到自动重订阅。
+
+### 45.2 修复和复跑
+
+[界面修复](https://github.com/valuetodays/lanlink/commit/46a9c3a7d400f213572c54ec9a787f96f9fc6a9b) 在消息状态读数发生变化时更新按钮使用的本地序号。清除读数后再次出现同一值也需要重新操作。序号只用于界面交互，不作为身份或授权。保留原会话核对及只读复查。发送请求被清理后，旧线程退出前仍占用工作槽，界面说明正在等待旧线程结束。迟到回复不恢复记录或撤销结果未知警告。
+
+原样复跑 [6 项操作测试](../apps/desktop/src/inbox/tests/workflow.rs) 和 [1 项旧发送反馈测试](../apps/desktop/src/inbox/outbox/tests.rs)。另增 [1 项消息状态与接收按钮测试](../apps/desktop/src/text_status.rs)，检查不可用、关闭、未启用、超时、查询拒绝、Pending 及 Active。新点击、状态恢复、停止、重新确认同一会话均有覆盖。
+
+PR 合成 `bf8c90d73fdaf0a38c864fc73e6e9e00ceeb502e` 和独立 main `249536301d1e4f113a775c9636797fb46d581070` 各通过产品 2 个、Desktop 6 个作业。两轮分别执行格式检查、严格 Clippy、`cargo test --manifest-path apps/desktop/Cargo.toml --locked`、实际进程和隔离专项。常规忽略项不计入通过数。
+
+| 运行 | 产品 | Desktop | Windows 2022 | Ubuntu 22.04 | 快照专项 | 文本专项 |
+| --- | --- | --- | --- | --- | --- | --- |
+| PR | [#753](https://github.com/valuetodays/lanlink/actions/runs/53093951700) | [#354](https://github.com/valuetodays/lanlink/actions/runs/53093951693) | [217 通过](https://github.com/valuetodays/lanlink/actions/runs/53093951693/job/164411616331) | [221 通过，8 忽略](https://github.com/valuetodays/lanlink/actions/runs/53093951693/job/164411616357) | [快照与竞争](https://github.com/valuetodays/lanlink/actions/runs/53093951693/job/164411616364) | [首发与单向文本](https://github.com/valuetodays/lanlink/actions/runs/53093951693/job/164411616402) |
+| Main | [#754](https://github.com/valuetodays/lanlink/actions/runs/53096069591) | [#355](https://github.com/valuetodays/lanlink/actions/runs/53096069673) | [217 通过](https://github.com/valuetodays/lanlink/actions/runs/53096069673/job/164418236142) | [221 通过，8 忽略](https://github.com/valuetodays/lanlink/actions/runs/53096069673/job/164418235866) | [快照与竞争](https://github.com/valuetodays/lanlink/actions/runs/53096069673/job/164418236094) | [首发与单向文本](https://github.com/valuetodays/lanlink/actions/runs/53096069673/job/164418236099) |
+
+### 45.3 CLI 持有订阅时 Desktop 停止与重新接入
+
+- [扩展的 shared_clients 用例](../apps/desktop/src/inbox/tests/private_receive.rs)由现有 tools/desktop/verify_status.py 和 Linux 私有网络控制器执行。使用 Release CLI、Desktop 与 Daemon 测试进程、真实本机 IPC 和隔离网络对端。沿用原命名空间检查、超时和收尾条件。
+- 两轮 Ubuntu 的 Desktop 作业均打印 `[PASS] 06S Desktop stopped, CLI held Active, explicit Desktop rejoin`。CLI 显式启动单次接收后，Desktop 通过实际 egui 按钮接入同一会话。Desktop 点击 Stop and clear，等本地接收线程结束后核对清稿信号和无错误退出，重新查询仍为原 Active。只绘制界面没有新订阅，点击 Start receiving 后才重新握手。
+- 随后两端收到同一入站包 201。单次 CLI 接收结束后，Desktop 和 CLI 的发送按反序 ACK 分别确认，包 203 作为顺序屏障。原撤销及异常退出用例保留。双平台自有 Daemon 强退重连、IPC 稳定性、Ubuntu 06C 手动重发、E4e 及 06G 均通过，06G 两轮为 `busy=2 restored=2 enter=2 cli=1`。ACK 匹配不证明身份、送达或已读。
+- 单测中的跨读数点击和迟到回复为可控合成场景，未在真实设备上制造会话切换。实机、Windows D2c 正例和第三方兼容继续暂缓。未改授权、协议、网络调度、日志、持久化或固定候选。P02 #249 与 P03 #535/#224 保留，两阶段仍开放。
