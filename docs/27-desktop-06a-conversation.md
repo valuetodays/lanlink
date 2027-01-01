@@ -489,3 +489,28 @@ PR 合成 `df1040e1dbe8d3c9e9498343c585bbc362bbbefe` 与独立 main `85936a92cea
 | Main | [#731](https://github.com/valuetodays/lanlink/actions/runs/52951386529) | [#338](https://github.com/valuetodays/lanlink/actions/runs/52951386471) | [190 通过](https://github.com/valuetodays/lanlink/actions/runs/52951386471/job/163941640138) | [194 通过，8 忽略](https://github.com/valuetodays/lanlink/actions/runs/52951386471/job/163941640514) | [06G](https://github.com/valuetodays/lanlink/actions/runs/52951386471/job/163941640513) |
 
 两轮均通过双平台 IPC 稳定性、自有 Daemon 强退重连，Ubuntu 06C 显式重发及独立 ACK、共享会话异常退出、E4e 恢复通过，06G 均为 `busy=2 restored=2 enter=2 cli=1`。上述专项没有在真实系统中操作状态详情。实机、输入法、托盘与跨设备验收继续暂缓，P02 #249 及 P03 #535/#224 保留，两阶段仍开放。
+
+## 44. Desktop 06S 从发现到收发的状态与操作设计（2027-01-01，实施前）
+
+基线 `870c2b164adafb7a9aa00ddffd5b63227d674c7a`，承接 [桌面计划 §21.3](25-parallel-development-and-desktop-plan.md)。先核对三个独立条件。设备快照给出观测状态，Check messaging 查询 Daemon 的消息状态，Start receiving 是 Desktop 本地的显式订阅。CLI 也能持有同一会话的订阅。Active 不能证明本窗口已订阅，设备 Online 不能证明有发送权限。
+
+### 44.1 操作路径和待验证风险
+
+| 路径 | 界面与操作要求 |
+| --- | --- |
+| 普通启动或仅发现 | 设备可见时仍可编辑草稿。消息 Disabled 不给启动订阅或发送按钮。查询中、不可用、超时、拒绝和关闭应有各自的状态说明 |
+| Pending 或 CLI 已激活 | 在主窗明确 Desktop 尚未订阅。保留明文及授权范围提示。只允许针对当前观测主动开始。握手尚未完成、会话不一致或本地停止中都不能发送 |
+| 正常收发 | 只在 Online、订阅线程有效且本地会话与 Active 一致时提供发送。Daemon 仍复核权限。Stale、Offline 不发送，重发仍要明确确认 |
+| Stop and clear | 明确停止与清空的是本地订阅。CLI 仍持有订阅时，Desktop 不自动重入。最后一个订阅释放后的实际状态以重新查询为准 |
+| 拒绝、撤销或断开 | 清稿及清除历史按既有规则。保留结果未知警告，禁止自动重发。连接恢复后等新快照与消息状态，仍需主动订阅 |
+
+- inbox.rs 的 Start receiving 目前使用按钮位置生成的 ID。待测按下到释放之间从 Pending 变为 Active、Active 会话换号，以及读数失效后原值返回时，旧点击能否启动未确认的订阅。用无副作用的动作返回值观测，测试不触达本机 IPC。
+- inbox/outbox.rs 的 reset 会清除 requesting，保留 pending 等待旧线程结束。compose 只检查 pending 时可能把旧操作误报为正在提交。需验证旧工作槽确实阻止重复提交，迟到回复不能恢复旧状态。
+- live_devices.rs、text_status.rs、inbox.rs 共同绘制主窗。核对 Disabled、Closed、检查失败、CLI 已激活但本地未接收、会话不一致及正常订阅时实际显示的提示和按钮，避免仅从聊天窗口推断全局状态。
+
+### 44.2 分批实施和验收
+
+1. 提取现有订阅按钮的界面动作，保留原逻辑。用 egui 按下和释放、受控通道和合成完整键，在 Windows 与 Ubuntu 运行回归。分开记录旧行为、缺少的提示和测试本身的错误。
+2. 只修复已确认的风险并补充指引。沿用单次显式订阅、只读状态查询、会话匹配、单个发送工作槽和原清理顺序。不得记录正文或会话编号，不改授权、IPC、网络调度、超时、重试和候选。
+3. 扩展现有 Linux 隔离 shared_clients 用例。在 CLI 单次接收仍等待首包时，Desktop 主动停止并等工作线程退出，核对 Daemon 仍为 Active，再显式订阅。保留随后双端收件、CLI 退出、反序 ACK、撤销、强退与日志检查。不放宽原有隔离和时间限制。
+4. 双平台产品及 Desktop PR 门禁通过后合并，独立核对 main 日志并归档。保留 P02 #249、P03 #535/#224 和所有实机项，两个阶段继续开放。
