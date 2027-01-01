@@ -221,7 +221,7 @@ A–F 是本文件的局部 backlog ID，非 docs/01 的 F01–F03 产品 ID。P
 | B01 | 设备列表展示 | P0 | 已接入 | 完整快照虚拟列表，devices.rs |
 | B02 | 在线、离线、失联状态展示 | P0 | 已接入 | Online、Stale、Offline，真实断链待验 |
 | B03 | 设备列表实时更新 | P0 | 已接入 | watch 合并变化后重查，live_devices.rs |
-| B04 | 搜索与过滤 | P1 | 已接入 | 名称、主机、端点及状态，刷新中可编辑，27 §21 |
+| B04 | 搜索与过滤 | P1 | 已接入 | 名称、主机、端点及状态，刷新中可编辑，方向键显式选择，见 27 §21 和本文 §20～21 |
 | B05 | 排序 | P1 | 已接入 | 状态、名称、数值端点，device_list.rs |
 | B06 | 设备详情弹框 | P1 | 已接入 | 按完整设备键展示只读详情，支持打开会话与复制地址，§4、§16～19 |
 | B07 | 双击设备打开聊天窗口 | P0 | 已接入 | 双击打开单会话，devices.rs |
@@ -440,3 +440,37 @@ A–F 是本文件的局部 backlog ID，非 docs/01 的 F01–F03 产品 ID。P
 1. 在 devices/tests 下用真实 egui 焦点、按键、输入法事件和合成快照测试。检查唯一匹配直接 Enter 无动作、上下移动和边界、过滤与数值排序、同端点不同键、焦点和失效恢复。验证较长虚拟列表中的目标能滚入视野。
 2. 在 devices.rs 与 devices 子模块内处理搜索框局部输入，复用 device_list.rs 的投影与既有详情，不引入第二份设备列表。若发现既有缺陷，先保留双平台复现，再修复复跑。
 3. PR 和独立 main 分别检查产品与 Desktop 双平台、常规日志及隔离专项。实机中文候选、系统焦点与真实多屏继续暂缓，不替换 P02、P03 候选。
+
+## 21. Desktop 01B4c 键盘搜索复现与自动化证据
+
+[PR #280](https://github.com/valuetodays/lanlink/pull/280) 按[设计](https://github.com/valuetodays/lanlink/commit/e1decdc884f37f258567a698b27f2dff34cace46)先提交[六项测试](https://github.com/valuetodays/lanlink/commit/39371b31a0640848c194445cd4646f93ad636ff5)。按键输入经 egui 处理，框架会从按下和释放序列计算 repeat，故[长按测试](https://github.com/valuetodays/lanlink/commit/97c4b4d9e63937faa025788d09a8aa49bfe9b99c)改为在第一次 Enter 尚未释放时再次按下，避免依赖手填的重复标志。
+
+### 21.1 失败与修正
+
+- 改动前的 Desktop [#347](https://github.com/valuetodays/lanlink/actions/runs/53083407226) 和 [#348](https://github.com/valuetodays/lanlink/actions/runs/53083578895) 结果一致。[Windows](https://github.com/valuetodays/lanlink/actions/runs/53083578895/job/164378718502) 原有 203 项通过，[Ubuntu](https://github.com/valuetodays/lanlink/actions/runs/53083578895/job/164378718825) 原有 207 项通过，另 8 项常规忽略。两边均只有新增的 6 项失败。5 项停在未选中就按 Enter 后的焦点断言，另 1 项按 ↑ 后第 32 行仍不在裁剪区域内。这些断言只证明旧搜索框丢失焦点和缺少键盘定位，未发现原版自动打开聊天的证据。
+- [实现](https://github.com/valuetodays/lanlink/commit/b07c3181e379e12c3a787e33b9e6e703174ff68a)后的 [#349](https://github.com/valuetodays/lanlink/actions/runs/53084159546) 在 Windows 通过 208 项、Ubuntu 通过 212 项，各剩 1 项失败。测试误将三行中连续两次 ↑ 的预期位置写为末行，实际第一次选末行，第二次上移到中间行。[修正测试](https://github.com/valuetodays/lanlink/commit/38d02a2b168738303bbe701621708b15ee4bbfe7)保留两次 ↑ 的操作，按设计核对中间行，并补充单次 ↑ 以及 ↑ 后按 ↓ 均选末行。未改产品逻辑。上述失败版本均未单独合并。
+
+### 21.2 完整门禁与边界
+
+PR 合成 `76010ee65f4828506e42a6b1eaf90a039e60b557` 和独立 main `c3fac91b51904cc00795ef0740ce50e073987c11` 各通过产品 2 个作业和 Desktop 6 个作业。执行格式检查、严格 Clippy、`cargo test --manifest-path apps/desktop/Cargo.toml --locked` 和现有进程及隔离专项。两轮都核对了 6 项键盘用例和 §19 的 7 项详情复制用例。
+
+| 运行 | 产品 | Desktop | Windows 2022 | Ubuntu 22.04 | 快照专项 | 文本专项 |
+| --- | --- | --- | --- | --- | --- | --- |
+| PR | [#747](https://github.com/valuetodays/lanlink/actions/runs/53084435474) | [#350](https://github.com/valuetodays/lanlink/actions/runs/53084435482) | [209 通过](https://github.com/valuetodays/lanlink/actions/runs/53084435482/job/164381428113) | [213 通过，8 忽略](https://github.com/valuetodays/lanlink/actions/runs/53084435482/job/164381428379) | [快照与竞争](https://github.com/valuetodays/lanlink/actions/runs/53084435482/job/164381428471) | [首发与单向文本](https://github.com/valuetodays/lanlink/actions/runs/53084435482/job/164381428491) |
+| Main | [#748](https://github.com/valuetodays/lanlink/actions/runs/53086189595) | [#351](https://github.com/valuetodays/lanlink/actions/runs/53086189498) | [209 通过](https://github.com/valuetodays/lanlink/actions/runs/53086189498/job/164386990849) | [213 通过，8 忽略](https://github.com/valuetodays/lanlink/actions/runs/53086189498/job/164386990860) | [快照与竞争](https://github.com/valuetodays/lanlink/actions/runs/53086189498/job/164386990575) | [首发与单向文本](https://github.com/valuetodays/lanlink/actions/runs/53086189498/job/164386990839) |
+
+- [键盘输入和定位](../apps/desktop/src/devices/search.rs)只在搜索框有焦点时处理。完整键用于匹配，行号仅用于本次滚动。选中后按 Enter 打开详情，清除键盘选择。已有会话、设备行双击、右键菜单、详情复制与显式打开聊天仍走原路径。
+- [合成按键测试](../apps/desktop/src/devices/tests/search_keys.rs)覆盖空结果、唯一匹配、筛选排序、同端点不同主机、两端停止、输入修改、同端点换键、刷新中与恢复后、离开焦点、合成输入、按住 Enter 和同帧混合输入。900 × 320 逻辑尺寸下按 ↑，验证第 32 行文字中心进入裁剪区，随后 Enter 命中该设备。测试未产生复制或聊天 Enter 提交意图。
+- 两轮双平台 IPC 稳定性与强退重连通过，Ubuntu 06C、共享会话、E4e 通过，06G 均为 `busy=2 restored=2 enter=2 cli=1`。这些专项不替代实机输入法、剪贴板、真实跨机和多屏验收。P02 #249 和 P03 #535/#224 保留，两阶段开放。B04、B06 均属已有功能，§8 统计仍为 45/5/13。
+
+### 21.3 下一步核查
+
+下一批优先检查从发现设备到收发文本的完整操作流程。普通启动和仅发现模式都不开启文本，Windows 私网正例仍待验。当前设备在线、Daemon 的消息状态和 Desktop 是否已订阅分别由设备快照、text_status.rs 和 inbox.rs 提供。设备能打开详情或会话，不能据此判断已获发送权限。
+
+建议在已有测试环境核对以下路径。先复核实际显示与可操作项，再判断是否需要修改。
+
+1. 普通启动、仅发现、消息状态检查失败时，用户能否区分地址可见、消息未启用与本次查询失败。
+2. 在授权的隔离环境中，CLI 保持或释放订阅时，GUI 显式开始接收、停止并清空后，能否区分本地订阅与 Daemon 会话状态。
+3. 断线或权限撤销后，能否明确判断需要重新检查和主动订阅，并保留结果未知警告。禁止自动恢复授权、订阅或发送。
+
+本批未改动上述流程，未将核查项认定为缺陷。

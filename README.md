@@ -62,6 +62,8 @@ lanlink-daemon --foreground --text INDEX IPV4/PREFIX NAME HOST --ack-plaintext -
 
 在 Devices 中，**Clear** 只清空搜索词。搜索或状态筛选隐藏了设备时，点 **Show all** 可清空搜索并切回全部状态，保留原排序和当前会话。数量旁的 **Hidden unread** 和 **Hidden drafts** 分别统计被筛掉的设备上仍保留的未读消息和非空草稿。刷新中或设备查询受限时，请等完整列表恢复后再查找。
 
+在搜索框中输入内容只会过滤列表。即使只有一个结果，也要先按 **↓** 选中首行或按 **↑** 选中末行，再按 **Enter** 打开设备详情。继续按方向键可逐行移动，到列表边界时停留。修改搜索条件、切换排序、离开搜索框或刷新设备后，需要重新选择。
+
 单击设备打开 **Device details**。可选 **Open conversation** 进入会话，或用 **Copy IP address** 请求复制 IPv4 地址、用 **Copy endpoint** 请求复制 IPv4 地址和端口（例如 `192.0.2.1:2425`）。右键菜单也提供这两种复制操作。提示 **copy requested** 只表示已发出请求，系统剪贴板内容请自行核对。
 
 列表筛选隐藏设备行后，已打开的详情仍可操作。Online、Stale、Offline 都能复制最近观测到的地址，地址不能证明对端身份或当前可达。刷新期间请等待，列表恢复后重新点击。复制不会切换聊天或关闭详情。
