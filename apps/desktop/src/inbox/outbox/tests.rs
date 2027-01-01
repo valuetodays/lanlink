@@ -379,3 +379,50 @@ fn resource_refusal_does_not_direct_the_user_to_permissions() {
     assert!(result.label().contains("resource limit"));
     assert!(!out.busy() && out.waiting.is_empty());
 }
+
+#[test]
+fn disconnected_submission_is_not_presented_as_a_new_send() {
+    let ctx = egui::Context::default();
+    let mut draft = Draft::default();
+    let key = peer();
+    draft.bind(&ctx, Some(&key));
+    let mut inbox = Inbox::default();
+    let (reply, pending) = sync_channel(1);
+    let phase = Rc::new(Cell::new(Phase::Requesting));
+    inbox.outbox.requesting = Some((7, Rc::clone(&phase)));
+    inbox.outbox.pending = Some(pending);
+    let mut frame = |inbox: &mut Inbox| {
+        let output = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                inbox.controls(ui, None);
+                inbox.compose(ui, &key, true, &mut draft);
+            });
+        });
+        output
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::Text(t) => Some(t.galley.text().to_owned()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let submitting = "Submitting to the daemon...".to_owned();
+    let draining = "Waiting for the previous send worker to finish.".to_owned();
+    assert!(frame(&mut inbox).contains(&submitting));
+    inbox.reset();
+    let interrupted = frame(&mut inbox);
+    assert!(inbox.outbox.busy() && inbox.outbox.interrupted);
+    assert!(!interrupted.contains(&submitting));
+    assert!(interrupted.contains(&draining));
+    let warning = "Send outcome unknown.";
+    assert!(interrupted.iter().any(|line| line.starts_with(warning)));
+    reply.send(Ok(id(1))).unwrap();
+    assert!(!inbox.poll());
+    assert!(!inbox.outbox.busy());
+    let ready = frame(&mut inbox);
+    assert!(!ready.contains(&draining));
+    assert!(ready.iter().any(|line| line.starts_with(warning)));
+    assert_eq!(phase.get(), Phase::Requesting);
+    assert_eq!(inbox.history.len(), 0);
+}

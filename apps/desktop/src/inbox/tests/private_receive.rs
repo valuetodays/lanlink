@@ -252,6 +252,31 @@ fn shared_crash() {
     exercise(Case::Crash);
 }
 
+fn rejoin_while_cli_listens(ctx: &egui::Context, inbox: &mut Inbox) {
+    let state = Active(1);
+    let output = controls(ctx, inbox, vec![], state);
+    click(&output, "Stop and clear", |events| {
+        let _ = controls(ctx, inbox, events, state);
+    });
+    assert!(inbox.stopping() && inbox.session.is_none());
+    until(inbox, |i| i.worker.is_none());
+    assert!(inbox.error.is_none() && inbox.take_clear_drafts());
+    assert_eq!(text::status("after-stop"), Ok(state));
+
+    // Render the active daemon without a local worker before another click.
+    let passive = controls(ctx, inbox, vec![], state);
+    assert!(inbox.worker.is_none() && inbox.session.is_none());
+    let inactive = passive.shapes.iter().any(|shape| match &shape.shape {
+        egui::Shape::Text(t) => t.galley.text() == "Desktop is not subscribed.",
+        _ => false,
+    });
+    assert!(inactive);
+    click_receive(ctx, inbox, state);
+    until(inbox, |i| i.session == Some(1));
+    assert_eq!(text::status("after-rejoin"), Ok(state));
+    println!("[PASS] 06S Desktop stopped, CLI held Active, explicit Desktop rejoin");
+}
+
 fn exercise(case: Case) {
     let mut peer = PeerKey {
         interface_scope: private_scope(),
@@ -270,6 +295,9 @@ fn exercise(case: Case) {
     until(&mut inbox, |i| {
         i.session == Some(1) && text::status("active") == Ok(Active(1))
     });
+    if case == Case::Shared {
+        rejoin_while_cli_listens(&ctx, &mut inbox);
+    }
     println!("C1B2_ACTIVE");
     io::stdout().flush().unwrap();
 

@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 #[cfg(target_os = "linux")]
 pub(crate) mod private_receive;
+mod workflow;
 
 pub(crate) fn key() -> PeerKey {
     PeerKey {

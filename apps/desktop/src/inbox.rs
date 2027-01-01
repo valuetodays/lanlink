@@ -21,6 +21,7 @@ mod timing;
 
 const MAILBOX: usize = 32;
 const RECENT: usize = 64;
+const SESSION_MISMATCH: &str = "Desktop subscription does not match the daemon. Sending paused.";
 
 struct Incoming {
     message: TextReceivedEvent,
@@ -50,6 +51,7 @@ impl Drop for Worker {
 pub struct Inbox {
     worker: Option<Worker>,
     observed: Option<TextAvailability>,
+    start_revision: u64,
     outbox: outbox::Outbox,
     session: Option<u64>,
     history: history::History,
@@ -170,6 +172,22 @@ impl Inbox {
     }
 
     pub fn controls(&mut self, ui: &mut egui::Ui, status: Option<TextAvailability>) {
+        self.controls_with(ui, status, |inbox, observed| {
+            inbox.start(move |stop, tx| receive::listen(observed, stop, tx));
+        });
+    }
+
+    fn controls_with(
+        &mut self,
+        ui: &mut egui::Ui,
+        status: Option<TextAvailability>,
+        start: impl FnOnce(&mut Self, TextAvailability),
+    ) {
+        // A release must belong to the observation the user pressed on.
+        // Clearing a reading also invalidates a later return to the same value.
+        if self.observed != status {
+            self.start_revision = self.start_revision.wrapping_add(1);
+        }
         self.observed = status;
         if self.outbox.interrupted {
             ui.label("Send outcome unknown. No automatic retry. Resending may duplicate it.");
@@ -178,9 +196,13 @@ impl Inbox {
             ui.label("Stopping text subscription...");
         } else if self.worker.is_some() {
             ui.horizontal_wrapped(|ui| {
-                if self.session.is_some() {
-                    let total = self.history.len();
-                    ui.label(format!("Subscribed · {total} messages in memory"));
+                if let Some(local) = self.session {
+                    if matches!(status, Some(TextAvailability::Active(id)) if id != local) {
+                        ui.label(SESSION_MISMATCH);
+                    } else {
+                        let total = self.history.len();
+                        ui.label(format!("Desktop subscribed · {total} messages in memory"));
+                    }
                 } else {
                     ui.label("Requesting text subscription...");
                 }
@@ -196,9 +218,12 @@ impl Inbox {
         } else if let Some(observed @ (TextAvailability::Pending | TextAvailability::Active(_))) =
             status
         {
+            ui.label("Desktop is not subscribed.");
             ui.small("May activate plaintext messaging for all peers authorized by the daemon.");
-            if ui.button("Start receiving").clicked() {
-                self.start(move |stop, tx| receive::listen(observed, stop, tx));
+            let id = ("start-receiving", self.start_revision);
+            let response = ui.push_id(id, |ui| ui.button("Start receiving"));
+            if response.inner.clicked() {
+                start(self, observed);
             }
         }
         if let Some(error) = self.error {
