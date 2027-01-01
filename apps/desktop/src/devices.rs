@@ -1,5 +1,6 @@
 //! Read-only, complete device observations via the native typed IPC client.
 mod conversations;
+mod search;
 
 use crate::device_list::{DeviceList, Filter, Sort};
 use crate::draft::Draft;
@@ -301,6 +302,7 @@ pub struct DevicesPanel {
     pending: Option<Receiver<Reading>>,
     discard_pending: bool,
     list: DeviceList,
+    navigation: search::Navigation,
     // One volatile observation key, never a sorted/filtered row index.
     selected: Option<PeerKey>,
     // A refresh can start and finish between the press and release frames.
@@ -326,6 +328,7 @@ impl Default for DevicesPanel {
             pending: None,
             discard_pending: false,
             list: DeviceList::default(),
+            navigation: search::Navigation::default(),
             selected: None,
             detail_epoch: 0,
             menu: DeviceMenu::default(),
@@ -373,6 +376,7 @@ impl DevicesPanel {
     // A queued refresh can wait for the next slot. Hide the observation now,
     // keeping the exact bindings until a complete result resolves them.
     pub(super) fn begin_refresh(&mut self) {
+        self.navigation.target = None;
         self.detail_epoch = self.detail_epoch.wrapping_add(1);
         self.menu.invalidate();
         self.clicks.cancel();
@@ -407,6 +411,7 @@ impl DevicesPanel {
     }
 
     pub fn invalidate(&mut self) {
+        self.navigation.target = None;
         self.detail_epoch = self.detail_epoch.wrapping_add(1);
         self.inbox.reset();
         self.draft.clear_all();
@@ -477,6 +482,7 @@ impl DevicesPanel {
     }
 
     fn rebuild_list(&mut self) {
+        self.navigation.target = None;
         match &self.reading.view {
             DeviceView::Snapshot(snapshot) => self.list.rebuild(snapshot.rows()),
             _ => self.list.clear_rows(),
@@ -650,6 +656,7 @@ impl DevicesPanel {
         if !ui.is_enabled() || ui.input(|i| i.viewport().minimized == Some(true)) {
             self.menu.dismiss(ui.ctx());
             self.clicks.cancel();
+            self.navigation = search::Navigation::default();
             self.draft.suspend(ui.ctx());
             return;
         }
@@ -658,6 +665,7 @@ impl DevicesPanel {
         if self.reading.log_failed {
             ui.label("Device query file logging unavailable");
         }
+        let mut reveal = None;
         // Local controls can stay focused without exposing any old rows.
         if matches!(
             &self.reading.view,
@@ -665,6 +673,8 @@ impl DevicesPanel {
                 | DeviceView::Checking
                 | DeviceView::Failed(ErrorCode::ResourceLimit)
         ) {
+            let editor = egui::Id::new("device-search");
+            let command = self.navigation.input(ui, editor);
             let previous_filter = self.list.filter;
             let previous_sort = self.list.sort;
             let mut changed = false;
@@ -672,7 +682,7 @@ impl DevicesPanel {
                 changed |= ui
                     .add(
                         egui::TextEdit::singleline(&mut self.list.query)
-                            .id(egui::Id::new("device-search"))
+                            .id(editor)
                             .hint_text("Search name, host, IP")
                             .char_limit(256),
                     )
@@ -702,7 +712,13 @@ impl DevicesPanel {
             });
             if changed || self.list.filter != previous_filter || self.list.sort != previous_sort {
                 self.controls_changed(ui.ctx());
+            } else if !ui.memory(|m| m.has_focus(editor)) {
+                self.navigation = search::Navigation::default();
+            } else if let Some(command) = command {
+                reveal = self.navigate(command);
             }
+        } else {
+            self.navigation = search::Navigation::default();
         }
         self.draw_results(ui);
         let mut menu_drawn = false;
@@ -714,11 +730,18 @@ impl DevicesPanel {
         if let DeviceView::Snapshot(snapshot) = &self.reading.view {
             if !self.list.indices().is_empty() {
                 ui.label("Click: details; double-click: conversation; right-click: actions.");
+                ui.small("In search: Up/Down to select a device, Enter for details.");
             }
             ui.label("State | Name | Endpoint | Interface | Host");
             let row_height = ui.text_style_height(&egui::TextStyle::Body);
             let indices = self.list.indices();
-            egui::ScrollArea::vertical().show_rows(ui, row_height, indices.len(), |ui, range| {
+            let mut list = egui::ScrollArea::vertical();
+            if let Some(index) = reveal {
+                let stride = row_height + ui.spacing().item_spacing.y;
+                let offset = (index as f32 + 0.5) * stride - ui.available_height() * 0.5;
+                list = list.vertical_scroll_offset(offset.max(0.0));
+            }
+            list.show_rows(ui, row_height, indices.len(), |ui, range| {
                 for index in range {
                     let row = &snapshot.rows()[indices[index]];
                     let mut text = row_text(row);
@@ -732,6 +755,10 @@ impl DevicesPanel {
                     } else if received > 0 {
                         text = format!("[{received} received] {text}");
                     }
+                    let mut label = egui::RichText::new(text.clone());
+                    if self.navigation.target.as_ref() == Some(&row.key) {
+                        label = label.background_color(ui.visuals().selection.bg_fill);
+                    }
                     // Stable widget identity across filter/sort/refresh, including
                     // peers sharing an endpoint or display name.
                     let response = ui
@@ -744,7 +771,7 @@ impl DevicesPanel {
                             ),
                             |ui| {
                                 ui.add(
-                                    egui::Label::new(text.clone())
+                                    egui::Label::new(label)
                                         .truncate()
                                         .sense(egui::Sense::click()),
                                 )
