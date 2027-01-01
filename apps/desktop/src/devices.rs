@@ -104,6 +104,15 @@ enum RowAction {
 }
 
 impl RowAction {
+    fn copy_buttons(ui: &mut egui::Ui, action: &mut Option<Self>) {
+        if ui.button("Copy IP address").clicked() {
+            *action = Some(Self::CopyIp);
+        }
+        if ui.button("Copy endpoint").clicked() {
+            *action = Some(Self::CopyEndpoint);
+        }
+    }
+
     fn toast(self) -> Option<ToastKind> {
         match self {
             Self::CopyIp => Some(ToastKind::IpCopyRequested),
@@ -248,12 +257,7 @@ impl DeviceMenu {
             if ui.button("Device details").clicked() {
                 action = Some(RowAction::Details);
             }
-            if ui.button("Copy IP address").clicked() {
-                action = Some(RowAction::CopyIp);
-            }
-            if ui.button("Copy endpoint").clicked() {
-                action = Some(RowAction::CopyEndpoint);
-            }
+            RowAction::copy_buttons(ui, &mut action);
             if action.is_some() {
                 ui.close();
             }
@@ -299,6 +303,8 @@ pub struct DevicesPanel {
     list: DeviceList,
     // One volatile observation key, never a sorted/filtered row index.
     selected: Option<PeerKey>,
+    // A refresh can start and finish between the press and release frames.
+    detail_epoch: u64,
     menu: DeviceMenu,
     clicks: RowClicks,
     conversation: Option<PeerKey>,
@@ -321,6 +327,7 @@ impl Default for DevicesPanel {
             discard_pending: false,
             list: DeviceList::default(),
             selected: None,
+            detail_epoch: 0,
             menu: DeviceMenu::default(),
             clicks: RowClicks::default(),
             conversation: None,
@@ -366,6 +373,7 @@ impl DevicesPanel {
     // A queued refresh can wait for the next slot. Hide the observation now,
     // keeping the exact bindings until a complete result resolves them.
     pub(super) fn begin_refresh(&mut self) {
+        self.detail_epoch = self.detail_epoch.wrapping_add(1);
         self.menu.invalidate();
         self.clicks.cancel();
         self.reading.view = DeviceView::Checking;
@@ -399,6 +407,7 @@ impl DevicesPanel {
     }
 
     pub fn invalidate(&mut self) {
+        self.detail_epoch = self.detail_epoch.wrapping_add(1);
         self.inbox.reset();
         self.draft.clear_all();
         self.menu.invalidate();
@@ -509,7 +518,7 @@ impl DevicesPanel {
             return;
         }
         let mut open = true;
-        let mut start_chat = false;
+        let mut action = None;
         let _ = egui::Window::new("Device details")
             .id(egui::Id::new("device_details"))
             .open(&mut open)
@@ -521,13 +530,20 @@ impl DevicesPanel {
                     // A held click must not transfer to a different observation.
                     let key = &row.key;
                     let id = (
+                        self.detail_epoch,
                         key.interface_scope,
                         key.endpoint,
                         &key.sender_name,
                         &key.sender_host,
                     );
-                    let response = ui.push_id(id, |ui| ui.button("Open conversation"));
-                    start_chat = response.inner.clicked();
+                    ui.push_id(id, |ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            if ui.button("Open conversation").clicked() {
+                                action = Some(RowAction::Conversation);
+                            }
+                            RowAction::copy_buttons(ui, &mut action);
+                        });
+                    });
                     ui.separator();
                     egui::ScrollArea::vertical()
                         .max_height(320.0)
@@ -543,10 +559,22 @@ impl DevicesPanel {
             });
         if !open {
             self.selected = None;
-        } else if start_chat {
+        } else if let Some(action) = action {
+            let Some(row) = self.selected_row().cloned() else {
+                return;
+            };
             self.clicks.cancel();
             self.menu.dismiss(ctx);
-            self.conversation = self.selected.take();
+            apply_row_action(
+                action,
+                &row,
+                &mut self.selected,
+                &mut self.conversation,
+                ctx,
+            );
+            if let Some(kind) = action.toast() {
+                self.notify(kind);
+            }
         }
     }
 
