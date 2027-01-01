@@ -223,7 +223,7 @@ A–F 是本文件的局部 backlog ID，非 docs/01 的 F01–F03 产品 ID。P
 | B03 | 设备列表实时更新 | P0 | 已接入 | watch 合并变化后重查，live_devices.rs |
 | B04 | 搜索与过滤 | P1 | 已接入 | 名称、主机、端点及状态，刷新中可编辑，27 §21 |
 | B05 | 排序 | P1 | 已接入 | 状态、名称、数值端点，device_list.rs |
-| B06 | 设备详情弹框 | P1 | 已接入 | 按完整设备键展示只读详情，支持打开会话，§4、§16～17 |
+| B06 | 设备详情弹框 | P1 | 已接入 | 按完整设备键展示只读详情，支持打开会话与复制地址，§4、§16～19 |
 | B07 | 双击设备打开聊天窗口 | P0 | 已接入 | 双击打开单会话，devices.rs |
 | B08 | 设备右键菜单 | P1 | 已接入 | 会话、详情和复制地址，系统剪贴板待验 |
 | C01 | 独立聊天窗口 | P0 | 部分 | 独立 egui 浮窗，非独立系统窗口，27 §1 |
@@ -402,3 +402,41 @@ A–F 是本文件的局部 backlog ID，非 docs/01 的 F01–F03 产品 ID。P
 1. 先在 devices/tests 下用合成快照和 egui 实际按下、释放、后续空帧检查命令数量、精确内容、提示、三种状态和隐藏行。以未实现时的结果校验测试。若发现现有功能缺陷，先保留双平台回归证据。
 2. 在 devices.rs 接入共用动作，验证不同键各字段、相同端点、刷新排队与在途、跨刷新同键、失效与恢复。检查普通稿与重发稿、未读、窄窗换行和长名称。通过 Desktop.draw 检查退出确认及状态详情遮挡。保留 Open conversation、双击和菜单回归。
 3. 按现有工作流执行格式、严格 Clippy、锁定依赖的常规测试及进程和隔离专项。PR 产品和 Desktop 双平台全绿后再合并，独立复核 main 的两套运行和测试日志，再补充本文件的 B06 与证据。§8 统计口径不变。P02 #249、P03 #535/#224 保留，两阶段仍开放。系统剪贴板、真实桌面和跨设备实机继续暂缓。
+
+## 19. Desktop 01B5c 设备详情复制自动化证据
+
+[PR #279](https://github.com/valuetodays/lanlink/pull/279) 先提交[设计](https://github.com/valuetodays/lanlink/commit/ee32e75d24367f54304abc6050e2ce54ab64892a)和[七项测试](https://github.com/valuetodays/lanlink/commit/83018eb2c73e244ae5e64cd39af2e629315caf6b)，再提交[实现](https://github.com/valuetodays/lanlink/commit/52ee7aa7d23675653f9b2044a1e345f983eb89bc)。设备详情和右键菜单共用复制按钮、RowAction、数值格式与 Toast。详情操作区在滚动字段之前，宽度不足时换行。刷新开始或连接失效时更新控件 ID 中的序号，避免相同完整键在释放前重新出现时接续先前的点击。序号仅用于当前进程的界面交互。
+
+### 19.1 先测后实现
+
+- 测试提交的 PR 合成 `995f56bf81ef0827a3e027f78fe676483c803c17` 通过[#741](https://github.com/valuetodays/lanlink/actions/runs/53080182565) 产品检查。[Desktop #344 Windows](https://github.com/valuetodays/lanlink/actions/runs/53080182543/job/164367829256) 原有 196 项通过，[Ubuntu](https://github.com/valuetodays/lanlink/actions/runs/53080182543/job/164367829222) 原有 200 项通过，另 8 项常规忽略。两平台均只有新增 7 项失败，其中 6 项未找到按钮，窄窗用例找不到 Copy endpoint 的文字位置。此结果确认原版缺少入口，未单独合并。
+- 原样复跑 [详情复制测试](../apps/desktop/src/devices/tests/details_copy.rs) 和 [主窗遮挡测试](../apps/desktop/src/devices/tests/status_details.rs)。PR 合成 `22faaf91282c2ed927d0be7ee7e9e461a6928e1f` 和独立 main `fb6f0d7ebed6d2891c52376541f1b01552da9dba` 均执行格式检查、严格 Clippy、`cargo test --manifest-path apps/desktop/Cargo.toml --locked`、实际进程及隔离专项。两轮各 8 个作业成功。
+
+| 运行 | 产品 | Desktop | Windows 2022 | Ubuntu 22.04 | 快照专项 | 文本专项 |
+| --- | --- | --- | --- | --- | --- | --- |
+| PR | [#742](https://github.com/valuetodays/lanlink/actions/runs/53080631497) | [#345](https://github.com/valuetodays/lanlink/actions/runs/53080631533) | [203 通过](https://github.com/valuetodays/lanlink/actions/runs/53080631533/job/164369289196) | [207 通过，8 忽略](https://github.com/valuetodays/lanlink/actions/runs/53080631533/job/164369289025) | [快照与竞争](https://github.com/valuetodays/lanlink/actions/runs/53080631533/job/164369289342) | [首发与单向文本](https://github.com/valuetodays/lanlink/actions/runs/53080631533/job/164369289350) |
+| Main | [#743](https://github.com/valuetodays/lanlink/actions/runs/53082305502) | [#346](https://github.com/valuetodays/lanlink/actions/runs/53082305539) | [203 通过](https://github.com/valuetodays/lanlink/actions/runs/53082305539/job/164374695606) | [207 通过，8 忽略](https://github.com/valuetodays/lanlink/actions/runs/53082305539/job/164374695528) | [快照与竞争](https://github.com/valuetodays/lanlink/actions/runs/53082305539/job/164374695541) | [首发与单向文本](https://github.com/valuetodays/lanlink/actions/runs/53082305539/job/164374695683) |
+
+### 19.2 操作范围和限制
+
+- 在 Online、Stale、Offline 上逐帧检查按下、释放及后续空帧。明确激活一次只请求一条 CopyText，示例为 `192.0.2.1` 或 `192.0.2.1:2425`，不含其他字段。只显示对应的 copy requested 提示。详情仍打开，不触发聊天或提交。240 × 520 逻辑尺寸、名称与主机各 32 字节时检查换行并实际点击端点按钮。
+- 分别改变名称、主机、接口范围、IP 和端口，旧按下不能提交，新操作才可复制。刷新排队、受控在途查询以及两帧之间同键刷新完毕都使旧操作失效。同端点换键、空快照、发现关闭、权限拒绝、资源受限与连接失效后没有命令或新复制提示。新快照不会重开旧详情。
+- 将搜索、状态筛选和端点排序同时应用到两台设备，列表零匹配时仍复制所选第二台的地址。该用例独立绘制详情，保留第一台聊天、重发确认、两份草稿与两台各一条未读，取消待决单击。聊天正常可见时仍按 06H、06Q、06R 判断阅读。主窗测试在释放当帧分别打开退出确认和状态详情，关闭后重新点击才有命令，已有会话和普通稿保留。原详情聊天、双击和右键菜单测试通过。
+- 两轮均通过双平台 IPC 稳定性、自有 Daemon 强退重连与 Ubuntu 06C 显式重发、独立 ACK、GUI/CLI 共享会话、E4e 恢复。06G 均为 `busy=2 restored=2 enter=2 cli=1`。隔离专项沿用既有流程，未操作真实系统剪贴板。未变更网络策略、授权、日志、配置或固定候选。P02 #249、P03 #535/#224 继续保留，两阶段仍开放。§8 保持 45 项已接入、5 项部分覆盖、13 项待做。
+
+## 20. Desktop 01B4c 搜索结果键盘操作（2027-01-01，实施前）
+
+基线 `fb6f0d7ebed6d2891c52376541f1b01552da9dba`。回看 §6～8 的 63 项，图片、文件和原生多窗等仍暂缓。日常从查找设备到核对身份、再进入已有会话的路径中，B04 支持连续输入，B05 负责排序，B06 已有详情操作，但搜索框与结果间缺少显式键盘选择。优先补这一段，避免把每个匹配自动当成操作目标。
+
+### 20.1 维护者决定与操作
+
+- 搜索只过滤列表，单一结果也不预选。搜索框持有焦点时，第一次按 ↓ 选中当前投影首行，↑ 选中末行。继续按键按当前筛选和排序移动，到边界停留。非空、空查询与零结果使用同一规则。高亮和滚动仅供定位，方向键不打开窗口。
+- 只有先用方向键明确选中，随后单独按 Enter 才打开该设备详情。再次打开会话或复制地址仍需明确操作。无选择时 Enter 不打开设备、不发送、不让搜索框失焦。已有鼠标单击、双击和右键操作保留。提示文字说明按键，保留 Tab 等常规焦点操作。
+- 键盘目标与已打开的详情、会话分开，用完整 PeerKey 绑定。搜索编辑、清空、筛选或排序变化、Show all、刷新排队与查询、快照替换、连接失效和焦点离开时取消高亮。恢复时不自动选中。不得从旧位置、同端点其他键或同帧新结果推断。选择后打开详情取消待决设备行点击。
+- 不接管聊天、设置、弹框、菜单及最小化期间的操作。保护输入法合成、提交和取消，忽略重复 Enter 与修饰键组合，不在一次输入中同时选中并打开。沿用 06O、06Q、06R 交互边界。保留草稿、重发确认和未读规则，不增 IPC、持久化、授权或日志。
+
+### 20.2 分批验证
+
+1. 在 devices/tests 下用真实 egui 焦点、按键、输入法事件和合成快照测试。检查唯一匹配直接 Enter 无动作、上下移动和边界、过滤与数值排序、同端点不同键、焦点和失效恢复。验证较长虚拟列表中的目标能滚入视野。
+2. 在 devices.rs 与 devices 子模块内处理搜索框局部输入，复用 device_list.rs 的投影与既有详情，不引入第二份设备列表。若发现既有缺陷，先保留双平台复现，再修复复跑。
+3. PR 和独立 main 分别检查产品与 Desktop 双平台、常规日志及隔离专项。实机中文候选、系统焦点与真实多屏继续暂缓，不替换 P02、P03 候选。
