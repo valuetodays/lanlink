@@ -146,4 +146,43 @@ mod tests {
             assert_eq!(status.disabled(), reading == Ok(Disabled));
         }
     }
+
+    #[test]
+    fn only_pending_and_active_checks_offer_explicit_reception() {
+        use TextAvailability::{Active, Closed, Disabled, Pending};
+
+        let ctx = egui::Context::default();
+        let mut inbox = crate::inbox::Inbox::default();
+        let mut status = TextStatus::default();
+        let denied = Some(Err(ErrorCode::AccessDenied));
+        let timeout = Some(Err(ErrorCode::Timeout));
+        for (reading, expected, start) in [
+            (None, "Messaging status unavailable", false),
+            (Some(Ok(Disabled)), "Messaging disabled", false),
+            (Some(Ok(Closed)), "Messaging session closed", false),
+            (timeout, "Messaging status timed out", false),
+            (denied, "Messaging status access denied", false),
+            (Some(Ok(Pending)), "Messaging pending", true),
+            (Some(Ok(Active(7))), "Daemon messaging active", true),
+        ] {
+            status.reading = reading;
+            let output = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    status.draw(ui, true);
+                    inbox.controls(ui, status.observed());
+                });
+            });
+            let visible = |prefix: &str| {
+                output.shapes.iter().any(|shape| match &shape.shape {
+                    egui::Shape::Text(t) => t.galley.text().starts_with(prefix),
+                    _ => false,
+                })
+            };
+            assert!(visible(expected));
+            assert!(visible("Check messaging"));
+            assert_eq!(visible("Start receiving"), start);
+            assert!(!visible("Stop and clear"));
+            assert!(!status.queued && status.pending.is_none());
+        }
+    }
 }

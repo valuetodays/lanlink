@@ -225,7 +225,7 @@ impl Inbox {
         }
         match self.observed {
             None => "Messaging status unavailable. Use Check messaging.",
-            Some(Disabled) => "Messaging disabled. An authorized daemon session is required.",
+            Some(Disabled) => "Messaging disabled. Discovery alone does not enable text.",
             Some(Closed) => "Messaging closed. A new authorized session is required.",
             Some(Active(_) | Pending) if self.worker.is_none() => {
                 "Not subscribed. Review permissions before choosing Start receiving."
@@ -240,8 +240,10 @@ impl Inbox {
     pub fn compose(&mut self, ui: &mut egui::Ui, peer: &PeerKey, online: bool, draft: &mut Draft) {
         if self.outbox.waiting.len() >= IN_FLIGHT {
             ui.small("Send limit reached. Your draft is kept.");
-        } else if self.outbox.pending.is_some() {
+        } else if self.outbox.requesting.is_some() {
             ui.small("Submitting to the daemon...");
+        } else if self.outbox.pending.is_some() {
+            ui.small("Waiting for the previous send worker to finish.");
         }
         let enter = draft.draw(ui);
         #[cfg(test)]
