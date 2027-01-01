@@ -170,6 +170,17 @@ impl Inbox {
     }
 
     pub fn controls(&mut self, ui: &mut egui::Ui, status: Option<TextAvailability>) {
+        self.controls_with(ui, status, |inbox, observed| {
+            inbox.start(move |stop, tx| receive::listen(observed, stop, tx));
+        });
+    }
+
+    fn controls_with(
+        &mut self,
+        ui: &mut egui::Ui,
+        status: Option<TextAvailability>,
+        start: impl FnOnce(&mut Self, TextAvailability),
+    ) {
         self.observed = status;
         if self.outbox.interrupted {
             ui.label("Send outcome unknown. No automatic retry. Resending may duplicate it.");
@@ -198,7 +209,7 @@ impl Inbox {
         {
             ui.small("May activate plaintext messaging for all peers authorized by the daemon.");
             if ui.button("Start receiving").clicked() {
-                self.start(move |stop, tx| receive::listen(observed, stop, tx));
+                start(self, observed);
             }
         }
         if let Some(error) = self.error {
