@@ -167,14 +167,11 @@ fn composition_repeats_and_mixed_frames_cannot_open_a_device() {
     search.focus();
     search.no_target();
     search.frame(vec![key(Key::ArrowUp), key(Key::Enter)]);
-    search.frame(vec![release(Key::ArrowUp), release(Key::Enter)]);
+    // Keep Enter held. egui derives repeat from consecutive presses.
+    search.frame(vec![release(Key::ArrowUp)]);
     assert!(search.panel.selected.is_none());
     search.press(Key::ArrowDown);
-    let mut repeat = key(Key::Enter);
-    if let Event::Key { repeat, .. } = &mut repeat {
-        *repeat = true;
-    }
-    search.frame(vec![repeat]);
+    search.frame(vec![key(Key::Enter)]);
     search.frame(vec![release(Key::Enter)]);
     assert!(search.panel.selected.is_none());
     search.press(Key::Enter);
