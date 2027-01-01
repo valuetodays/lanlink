@@ -102,7 +102,9 @@ fn moves_through_filtered_sorted_keys_and_stops_at_both_ends() {
     fourth.key.interface_scope += 1;
     rows.push(fourth);
     for (keys, index) in [
-        (vec![Key::ArrowUp, Key::ArrowUp], 2),
+        (vec![Key::ArrowUp], 2),
+        (vec![Key::ArrowUp, Key::ArrowDown], 2),
+        (vec![Key::ArrowUp, Key::ArrowUp], 1),
         (vec![Key::ArrowDown, Key::ArrowUp], 0),
         (vec![Key::ArrowDown, Key::ArrowDown], 1),
         (vec![Key::ArrowUp, Key::ArrowDown, Key::ArrowUp], 1),
