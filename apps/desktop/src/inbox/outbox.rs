@@ -253,7 +253,18 @@ impl Inbox {
         } else if self.outbox.pending.is_some() {
             ui.small("Waiting for the previous send worker to finish.");
         }
-        let enter = draft.draw(ui);
+        // A press belongs to one recipient and one confirmation mode.
+        // The text editor keeps its explicit ID and resets on Draft::bind.
+        let target = (
+            peer.interface_scope,
+            peer.endpoint,
+            &peer.sender_name,
+            &peer.sender_host,
+            self.session,
+            draft.retrying(),
+        );
+        let editor = ui.push_id(("draft", target), |ui| draft.draw(ui));
+        let enter = editor.inner;
         #[cfg(test)]
         if enter {
             self.enter_intents += 1;
@@ -278,8 +289,9 @@ impl Inbox {
         } else {
             "Send"
         };
-        let clicked = ui.add_enabled(enabled, egui::Button::new(label)).clicked();
-        (enabled && (clicked || enter)).then_some(session)
+        let button = egui::Button::new(label);
+        let submit = ui.push_id((label, target), |ui| ui.add_enabled(enabled, button));
+        (enabled && (submit.inner.clicked() || enter)).then_some(session)
     }
 
     pub fn compose(&mut self, ui: &mut egui::Ui, peer: &PeerKey, online: bool, draft: &mut Draft) {
