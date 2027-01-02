@@ -31,7 +31,10 @@ fn check_collision(interface: bool) {
         second.key.sender_host = b"other".to_vec();
     }
     let rows = vec![first.clone(), second.clone()];
-    accept_view(&mut panel, DeviceView::Snapshot(snapshot_rows(rows.clone())));
+    accept_view(
+        &mut panel,
+        DeviceView::Snapshot(snapshot_rows(rows.clone())),
+    );
     for (row, body) in [(&first, "one"), (&second, "two")] {
         panel.conversation = Some(row.key.clone());
         panel.draft.bind(&ctx, Some(&row.key));
