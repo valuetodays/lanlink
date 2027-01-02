@@ -18,6 +18,8 @@ use std::thread;
 use std::time::Instant;
 
 #[cfg(test)]
+mod recipient;
+#[cfg(test)]
 mod tests;
 
 type Reply = Result<MessageId, ErrorCode>;
@@ -237,7 +239,13 @@ impl Inbox {
         }
     }
 
-    pub fn compose(&mut self, ui: &mut egui::Ui, peer: &PeerKey, online: bool, draft: &mut Draft) {
+    fn compose_intent(
+        &mut self,
+        ui: &mut egui::Ui,
+        peer: &PeerKey,
+        online: bool,
+        draft: &mut Draft,
+    ) -> Option<u64> {
         if self.outbox.waiting.len() >= IN_FLIGHT {
             ui.small("Send limit reached. Your draft is kept.");
         } else if self.outbox.requesting.is_some() {
@@ -256,7 +264,7 @@ impl Inbox {
             } else {
                 ui.small("Wait for rediscovery, then check messaging and permissions.");
             }
-            return;
+            return None;
         };
         if draft.retrying() {
             ui.small("Plaintext UTF-8 with ACK. Only Send again confirms a retry.");
@@ -271,8 +279,12 @@ impl Inbox {
             "Send"
         };
         let clicked = ui.add_enabled(enabled, egui::Button::new(label)).clicked();
-        if enabled
-            && (clicked || enter)
+        (enabled && (clicked || enter)).then_some(session)
+    }
+
+    pub fn compose(&mut self, ui: &mut egui::Ui, peer: &PeerKey, online: bool, draft: &mut Draft) {
+        if let Some(session) = self.compose_intent(ui, peer, online, draft)
+            && let Some(body) = draft.text_for(peer)
             && let Some(worker) = &self.worker
         {
             let cancel = worker.cancel.clone();
