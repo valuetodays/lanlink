@@ -559,3 +559,31 @@ PR 合成 `bf8c90d73fdaf0a38c864fc73e6e9e00ceeb502e` 和独立 main `249536301d1
 1. T1 在 inbox/outbox.rs 分离现有绘制和提交边界，保留原条件，单测只取提交意图。使用合成订阅和两份独立草稿，按下后替换当前完整键，释放不能发送、重发或清理另一份草稿。新点击应仅作用于当前会话。设备测试构造同名、同端点、不同主机或接口的近期会话，核查窄栏、搜索无匹配、资源拒绝与手动恢复。先跑双平台，保留失败和通过的对照。
 2. T2 对已证实的按钮问题用完整键区分控件，隔离重发与普通动作。保持 Enter、输入法、撤销、离线和订阅限制。devices/conversations.rs 仅对会话列表内共用端点的记录补充可直接阅读的主机和接口，复用安全转义，允许换行。不增加持久身份、正文副本、网络、日志或剪贴板操作。不改变列表排序、已读、清稿、授权和发送语义。
 3. T3 原样复跑，检查 PR 双平台产品及 Desktop 全部作业，合并后复核独立 main 和隔离专项，再归档结果。真实输入设备、DPI、跨机通信继续暂缓。固定候选与正式调度保持不变。
+
+## 47. Desktop 06T 收件人核对与跨会话操作验证
+
+### 47.1 双平台复现
+
+[PR #284](https://github.com/valuetodays/lanlink/pull/284) 先提交[设计](https://github.com/valuetodays/lanlink/commit/3685670e688d8150ee213a194000851e82aae775)，再在 [outbox](../apps/desktop/src/inbox/outbox.rs) 拆出提交前的界面判断。生产路径仍核对在线、同一活动订阅、编辑状态和工作槽。测试仅记录界面返回的提交意图及其目标，不进入 IPC。
+
+- [Desktop #356](https://github.com/valuetodays/lanlink/actions/runs/53258512473) 的两个常规作业在 rustfmt 换行检查停止。只将测试的快照参数拆行后，[测试提交](https://github.com/valuetodays/lanlink/commit/e9909e920aa9d62bfe4f281a238a59448088fb5a)的合成版本 `789399c889ebdff34a20088ce5b30f7edf3de42c` 通过[产品 #758](https://github.com/valuetodays/lanlink/actions/runs/53258600863)。
+- Desktop #357 的 [Windows](https://github.com/valuetodays/lanlink/actions/runs/53258600814/job/164932176586) 为 217 通过、6 失败，[Ubuntu](https://github.com/valuetodays/lanlink/actions/runs/53258600814/job/164932176558) 为 221 通过、6 失败，另 8 项常规忽略。失败均为本批新增。
+- [4 项编辑区回归](../apps/desktop/src/inbox/outbox/recipient.rs)在相同布局下分别只替换主机、端口、接口或名称。按下 Send 后换主机或端口、按下 Send again 后换接口，释放均产生对第二个收件人的提交意图。按下 Clear draft 后换名称，释放清空了第二份重发稿。测试直接在两帧之间切换收件人，未在原生窗口中复现这一切换过程，未观察真实误发。
+- [2 项会话列表回归](../apps/desktop/src/devices/tests/recipients.rs)使用同名同端点的两份重发稿。资源拒绝后重新取得完整快照，即使搜索无匹配，会话列表仍能解析两份记录，但原常驻文字未提供区分主机或接口所需的信息。
+
+### 47.2 修复与原样复跑
+
+[操作保护](https://github.com/valuetodays/lanlink/commit/10f0c86858238d67ee9920faf5c7580d23f3b35d)为编辑区和提交按钮分别设定 egui 控件范围，包含完整 PeerKey、当前订阅会话及重发标志。提交按钮还区分 Send 与 Send again。编辑器仍用原显式 ID，换键时由 Draft::bind 清理焦点和撤销历史。旧释放不再提交或清空另一份草稿。重新点击仅作用于第二个目标，切回后第一份内容与重发标志仍在。
+
+[会话列表](https://github.com/valuetodays/lanlink/commit/c53fc3b095119fff9c892521db727ee679d52711)只统计当前可解析的会话。共用 IPv4 和端口的条目补充接口范围和转义主机并允许换行。180 逻辑点宽的合成侧栏检查两条文字均未省略，点击第一条恢复对应重发稿，另一份仍保留。无共用端点时沿用原显示。搜索、详情与聊天标题已能核对四个字段，未改变方向键选择、Enter 开详情或未读条件。
+
+PR 合成 `cecd5d179c44d34d19a2cc956fd7f2806a58f590`，独立 main `87eb530564226e0d7812fdf160e9065441a388ff`。Windows 2022 和 Ubuntu 22.04 均执行 rustfmt、严格 Clippy、`cargo test --manifest-path apps/desktop/Cargo.toml --locked`，上述 6 项测试原样通过。每轮产品 2 个作业与 Desktop 6 个作业均成功。
+
+| 运行 | 产品 | Desktop | Windows | Ubuntu |
+| --- | --- | --- | --- | --- |
+| PR | [#759](https://github.com/valuetodays/lanlink/actions/runs/53259604882) | [#358](https://github.com/valuetodays/lanlink/actions/runs/53259604934) | [223 通过](https://github.com/valuetodays/lanlink/actions/runs/53259604934/job/164935347319) | [227 通过，8 忽略](https://github.com/valuetodays/lanlink/actions/runs/53259604934/job/164935347393) |
+| Main | [#760](https://github.com/valuetodays/lanlink/actions/runs/53261701512) | [#359](https://github.com/valuetodays/lanlink/actions/runs/53261701454) | [223 通过](https://github.com/valuetodays/lanlink/actions/runs/53261701454/job/164941992489) | [227 通过，8 忽略](https://github.com/valuetodays/lanlink/actions/runs/53261701454/job/164941992220) |
+
+隔离专项与常规计数分开。两轮 Ubuntu 的 06C 手动重发、06S 显式重新订阅、共享会话收发及异常退出均通过。06G 的 [PR](https://github.com/valuetodays/lanlink/actions/runs/53259604934/job/164935347458) 和 [Main](https://github.com/valuetodays/lanlink/actions/runs/53261701454/job/164941992429) 均记录 `busy=2 restored=2 enter=2 cli=1`。双平台强退重连与 IPC 稳定性通过。
+
+未改协议、网络调度、授权、日志、持久化或实际提交路径的 IPC 参数。观察字段不能认证身份，ACK 匹配不保证送达或已读。跨设备实机、原生输入、DPI 和第三方兼容仍待验收。P02 #249 和 P03 #535/#224 固定候选保持不变，两阶段仍开放。
