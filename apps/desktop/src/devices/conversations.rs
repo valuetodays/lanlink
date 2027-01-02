@@ -1,6 +1,6 @@
 //! Window-local navigation. Only the current complete observation can resolve a key.
 use super::*;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 const RECENT_LIMIT: usize = 16;
 
@@ -73,8 +73,12 @@ impl DevicesPanel {
             .id_salt("chat_list")
             .max_height(height)
             .show(ui, |ui| {
-                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
-                for row in self.threads() {
+                let rows: Vec<_> = self.threads().collect();
+                let mut counts = BTreeMap::new();
+                for row in &rows {
+                    *counts.entry(row.key.endpoint).or_insert(0) += 1;
+                }
+                for row in rows {
                     let key = &row.key;
                     let unread = self.inbox.unread(key);
                     let mut label = String::new();
@@ -89,6 +93,14 @@ impl DevicesPanel {
                         label.push(' ');
                     }
                     label.push_str(&format!("{}\n{}", row.display_name(), key.endpoint));
+                    let shared = counts.get(&key.endpoint).is_some_and(|n| *n > 1);
+                    let mode = if shared {
+                        let host = row.display_host();
+                        label.push_str(&format!("\nscope {} · {host}", key.interface_scope));
+                        egui::TextWrapMode::Wrap
+                    } else {
+                        egui::TextWrapMode::Truncate
+                    };
                     let selected = self.conversation.as_ref() == Some(key);
                     let id = (
                         key.interface_scope,
@@ -96,7 +108,10 @@ impl DevicesPanel {
                         &key.sender_name,
                         &key.sender_host,
                     );
-                    let response = ui.push_id(id, |ui| ui.selectable_label(selected, label));
+                    let response = ui.push_id(id, |ui| {
+                        ui.style_mut().wrap_mode = Some(mode);
+                        ui.selectable_label(selected, label)
+                    });
                     if target.as_ref() == Some(key) {
                         response.inner.scroll_to_me(Some(egui::Align::Center));
                     }
